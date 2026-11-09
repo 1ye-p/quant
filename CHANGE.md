@@ -1,0 +1,19 @@
+# CHANGE
+
+> cQuant 批次级变更权威流水账。规范见 [docs/agents/TEAM_DESIGN.md](docs/agents/TEAM_DESIGN.md) §5。
+> 根 `CLAUDE.md` 的「变更记录」表保留项目级里程碑视角；本文件记录每个研发批次的完整流水（含验证证据）。
+
+---
+
+## [2026-11-10] Agent Teams 研发体系建立 + 三路调研 + 续用决策（类型: docs）
+
+- **执行**：Team Lead（inline 执行；子代理因 API 429 [1113] 不可用，按 TEAM_DESIGN §6 降级条款运行）
+- **变更**：
+  - **代码库健康盘点**（2026-11-09 执行，只读）：26 模块 ~78k 行、235 测试文件、在案问题闭环率 10/10；定位 walk-forward 滑窗空结果 bug 完整根因链 R1-R5——切分失败被吞成 completed 空结果（`bt_analyzer/walk_forward_refit.py:384-398` + `backtest_vector/run.py:826-836`）、按自然日切分导致短区间必触发、配置面死字段（window_type/step_days/purge_window）、单测测死代码（`_generate_splits_static` 仅测试调用）
+  - **框架全景调研 + 参考资料消化**（curl + GitHub API 实测）：依赖三大外部件（qlib 5.0万⭐/vectorbt/akshare）全部活跃维护；quant-handbook（Polars+DuckDB+PIT+Purged CV+Barra/cvxpy）与本项目架构完全同构，印证「差距在正确性可信度，不在架构」
+  - **续用 vs 重建正式结论**：续用现有工程 + S0 稳定性收口先行（用户批准 2026-11-10）
+  - **团队方案落盘** `docs/agents/TEAM_DESIGN.md`：7 类角色、worktree 隔离 + 文件所有权黄金规则、G1-G6 质量门禁（新增 G3 生产装配冒烟、G4 配置面接线证据）、CHANGE.md 规范、自适应并发与降级策略
+  - **6 个 worker 角色定义** 落 `.claude/agents/`（data/factor/ml/backtest/platform/web-engineer）
+  - **S0-T1 任务卡**：WF 滑窗空结果修复（`docs/plans/2026-11-10-s0-t1-wf-empty-result-fix.md`），根因到行级、零决策、含 G3 冒烟测试要求
+- **验证**：本批无代码变更（纯调研 + 体系文档）；GitHub 维护状态经 api.github.com 实测（2026-11-09）；参考资料内容经 curl 抓取原文核验；盘点结论全部附 file:line 证据
+- **关联**：`docs/research/2026-11-09-codebase-health-survey.md` · `docs/research/2026-11-09-landscape-and-references.md` · `docs/agents/TEAM_DESIGN.md`

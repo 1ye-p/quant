@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import uuid
@@ -18,6 +19,22 @@ router = APIRouter(prefix="/ml", tags=["ml"])
 
 
 from cquant.api_server.schemas.common import WalkForwardConfig
+
+
+# --- ML trainer whitelist (single source of truth) --------------------------
+# The execution layer (_run_ml_job) supports exactly these trainers. The UI's
+# modelsCatalog advertises many more (catboost/lstm/transformer/...); before
+# S0-T6 those were accepted (202) and then failed asynchronously. Both the
+# request-time validation in submit_ml_job and the execution-layer dispatch
+# below derive from this one mapping, so they cannot drift apart.
+_TRAINER_REGISTRY: dict[str, tuple[str, str]] = {
+    # trainer name -> (import path, class name); imported lazily so
+    # xgboost/lightgbm are only loaded when a job actually runs.
+    "xgb": ("cquant.ml_lab.trainers.xgb", "XGBTrainer"),
+    "lgbm": ("cquant.ml_lab.trainers.lgbm", "LGBMTrainer"),
+    "xgb_clf": ("cquant.ml_lab.trainers.xgb_classifier", "XGBClassifierTrainer"),
+}
+_SUPPORTED_TRAINERS = frozenset(_TRAINER_REGISTRY)
 
 
 class PredictRequest(BaseModel):
@@ -44,7 +61,7 @@ class BatchPredictRequest(BaseModel):
 
 
 class MLJobBody(BaseModel):
-    trainer: str                    # 'xgb' | 'lgbm' | 'xgb_clf'
+    trainer: str                    # must be in _SUPPORTED_TRAINERS
     feature_set_version: str
     target_name: str = "ret_5d"
     params: dict = {}
@@ -237,6 +254,17 @@ async def submit_ml_job(
     catalog: CatalogDep,
 ) -> dict:
     """Submit an async ML training job."""
+    # G5 (fail fast): reject unsupported trainers at request time instead of
+    # accepting (202) and failing asynchronously minutes later.
+    if body.trainer not in _SUPPORTED_TRAINERS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Unsupported trainer {body.trainer!r}. Supported trainers: "
+                f"{', '.join(sorted(_SUPPORTED_TRAINERS))}."
+            ),
+        )
+
     job_id = str(uuid.uuid4())
     now = datetime.now(tz=timezone.utc).isoformat()
 
@@ -592,17 +620,15 @@ def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
             "UPDATE meta_ml_jobs SET status = 'running' WHERE job_id = ?", [job_id]
         )
 
-        if body.trainer == "xgb":
-            from cquant.ml_lab.trainers.xgb import XGBTrainer
-            trainer = XGBTrainer()
-        elif body.trainer == "lgbm":
-            from cquant.ml_lab.trainers.lgbm import LGBMTrainer
-            trainer = LGBMTrainer()
-        elif body.trainer == "xgb_clf":
-            from cquant.ml_lab.trainers.xgb_classifier import XGBClassifierTrainer
-            trainer = XGBClassifierTrainer()
-        else:
-            raise ValueError(f"Unknown trainer: {body.trainer!r}")
+        if body.trainer not in _SUPPORTED_TRAINERS:
+            raise ValueError(
+                f"Unknown trainer: {body.trainer!r}. "
+                f"Supported: {sorted(_SUPPORTED_TRAINERS)}"
+            )
+        # Lazy import via the registry keeps xgboost/lightgbm unloaded until
+        # a supported job actually runs.
+        module_path, class_name = _TRAINER_REGISTRY[body.trainer]
+        trainer = getattr(importlib.import_module(module_path), class_name)()
 
         from cquant.ml_lab.datasets import MLDataset
 

@@ -227,6 +227,10 @@ class BacktestRunSpec:
     combo_method: str = "equal_weight"
     # Universe filtering
     universe_id: str = "all"
+    # S0-T4: 临时自定义股票池（主路径）——显式资产列表，不持久化。
+    # 非 None 时优先于 universe_id（路由层已保证两者互斥）；解析走
+    # resolve_explicit_assets（跳过预设过滤，仍做指数剔除等清洗）。
+    custom_asset_ids: list[str] | None = None
     # P0': rebalance frequency wired through to engine BacktestSpec
     rebalance_frequency: str = "1d"  # '1d' | '1w' | '1mo'
     # Cross-sectional scoring integration
@@ -1060,10 +1064,19 @@ class BacktestRunner:
 
     def _load_prices(self, spec: BacktestRunSpec, warmup_days: int = 0) -> pl.DataFrame:
         from cquant.backtest_vector.prices import adjusted_ohlc_sql
-        from cquant.backtest_vector.universe import resolve_universe
+        from cquant.backtest_vector.universe import (
+            resolve_explicit_assets,
+            resolve_universe,
+        )
 
         universe_id = getattr(spec, 'universe_id', None) or "all"
-        asset_ids = resolve_universe(self._catalog, universe_id)
+        # S0-T4: 显式资产列表（临时池）优先于 universe_id 预设解析。
+        # resolve_explicit_assets 对空结果显式抛错（G5：禁止静默跑空）。
+        custom_ids = getattr(spec, "custom_asset_ids", None)
+        if custom_ids:
+            asset_ids = resolve_explicit_assets(self._catalog, custom_ids)
+        else:
+            asset_ids = resolve_universe(self._catalog, universe_id)
 
         # Warmup prefix: fetch extra calendar days before start_date so the
         # engine can hand the strategy `warmup_days` TRADING days of history

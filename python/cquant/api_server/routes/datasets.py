@@ -195,8 +195,32 @@ async def list_universes(catalog: CatalogDep) -> dict:
         total_assets = int(count_df["n"][0]) if not count_df.is_empty() else 0
     except Exception:
         total_assets = 0
+    # S0-T4: 保存池激活——GET 并入 meta_custom_universes 条目（此前只写不读，
+    # POST 存的池在列表里不可见）。表不存在（从未创建过池）时返回空列表。
+    import json as _json
+
+    custom_items: list[dict] = []
+    try:
+        pools = catalog.query(
+            "SELECT universe_id, name, asset_ids FROM meta_custom_universes "
+            "ORDER BY created_at"
+        )
+        for row in pools.iter_rows(named=True):
+            try:
+                asset_count = len(_json.loads(row["asset_ids"]))
+            except (TypeError, _json.JSONDecodeError):
+                asset_count = 0
+            custom_items.append({
+                "id": row["universe_id"],
+                "name": row["name"],
+                "description": f"自定义 · {asset_count} 只股票",
+                "asset_count": asset_count,
+            })
+    except Exception:
+        custom_items = []
     return {
         "predefined": predefined,
+        "custom": custom_items,
         "total_assets": total_assets,
     }
 

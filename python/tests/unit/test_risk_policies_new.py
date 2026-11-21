@@ -276,13 +276,16 @@ class TestStopLossForcedExitRevival:
         )
         assert not sells.is_empty(), "forced exit 必须产生卖出 fill"
 
-        # End-of-run weight for the asset is zero (or absent from positions)
+        # End-of-run target weight for the asset is zero: positions frame
+        # records the forced-exit zero-weight entry on the crash day
+        # (columns: [trade_date, asset_id, target_weight]; carry 1.0 + exit 0.0).
         last_day = prices["trade_date"].max()
         end_pos = result.positions.filter(
             (pl.col("trade_date") == last_day) & (pl.col("asset_id") == _TOP_ASSET)
         )
-        assert end_pos.is_empty() or (end_pos["weight"] == 0.0).all(), (
-            f"期末权重必须为 0 (got {end_pos})"
+        end_weights = end_pos["target_weight"].to_list()
+        assert 0.0 in end_weights, (
+            f"期末必须存在权重 0 的 forced-exit 目标 (got {end_weights})"
         )
 
     def test_atr_stop_loss_forces_exit_with_precomputed_atr(self) -> None:

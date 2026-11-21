@@ -85,6 +85,8 @@ export const WalkForwardConfigSchema = z.object({
   window_type: z.enum(['expanding', 'sliding']),
   step_days: z.number().optional(),
   purge_window: z.number(),
+  // S0-T5 G4: 每折训练窗口占比（0.1-0.9），直达 WalkForwardRefit
+  train_ratio: z.number().min(0.1).max(0.9).optional(),
 })
 
 export type WalkForwardConfig = z.infer<typeof WalkForwardConfigSchema>
@@ -104,7 +106,6 @@ export const BacktestCreateParamsSchema = z.object({
   label_name: z.string().optional(),
   train_end_date: z.string().optional(),
   walk_forward: WalkForwardConfigSchema.optional(),
-  eval_mode: z.string().optional(),
   ml_config: z
     .object({
       train_mode: z.enum(['existing', 'new']),

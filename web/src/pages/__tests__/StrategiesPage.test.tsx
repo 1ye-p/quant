@@ -94,7 +94,7 @@ describe('StrategiesPage', () => {
     expect(screen.getByText(/JSON/)).toBeInTheDocument()
   })
 
-  it('renders market rules block with default values', async () => {
+  it('hides dead config blocks (market_rule / filters / sizer) — S0-T5 honesty batch', async () => {
     renderWithProviders(<StrategiesPage />)
     // Wait for page to load
     await waitFor(() => {
@@ -106,12 +106,21 @@ describe('StrategiesPage', () => {
     await waitFor(() => {
       fireEvent.click(screen.getByText('可视化构建'))
     })
+    // 三区块 UI 整体删除：不再渲染
     await waitFor(() => {
-      expect(screen.getByText('市场规则')).toBeInTheDocument()
+      expect(screen.queryByText('市场规则')).not.toBeInTheDocument()
     })
-    const marketSelect = screen.getByDisplayValue('A 股')
-    expect(marketSelect).toBeInTheDocument()
-    const adjSelect = screen.getByDisplayValue('前复权')
-    expect(adjSelect).toBeInTheDocument()
+    expect(screen.queryByText('过滤选项')).not.toBeInTheDocument()
+    expect(screen.queryByText(/仓位管理器/)).not.toBeInTheDocument()
+    // 切回 JSON 模式：生成的 config 不再写入死 key（filters / market_rule / sizer*）
+    fireEvent.click(screen.getByText('JSON 编辑'))
+    const editor = await screen.findByTestId('monaco-editor') as HTMLTextAreaElement
+    await waitFor(() => {
+      const config = JSON.parse(editor.value)
+      expect(Object.keys(config)).not.toContain('market_rule')
+      expect(Object.keys(config)).not.toContain('sizer')
+      expect(Object.keys(config)).not.toContain('sizer_params')
+      expect(Object.keys(config)).not.toContain('filters')
+    })
   })
 })

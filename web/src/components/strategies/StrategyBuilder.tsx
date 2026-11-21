@@ -14,7 +14,6 @@ import { GlobalRiskConfig } from '@/components/strategies/GlobalRiskConfig'
 import { FactorCorrelationHint } from '@/components/strategies/FactorCorrelationHint'
 import { IndicatorParamConfig } from '@/components/strategies/IndicatorParamConfig'
 import {
-  sizerDisplayName, sizerDisplayDesc,
   policyDisplayName, policyDisplayDesc,
   paramLabel,
 } from '@/lib/i18nRisk'
@@ -37,8 +36,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
   const [penaltyPerMissing, setPenaltyPerMissing] = useState(String(parsed.penalty_per_missing ?? 0.5))
   const [topN, setTopN] = useState(String(parsed.top_n ?? 10))
   const [rebalance, setRebalance] = useState(parsed.rebalance_frequency ?? '1d')
-  const [sizer, setSizer] = useState(parsed.sizer ?? 'equal_weight')
-  const [sizerParams, setSizerParams] = useState<Record<string, string>>(parsed.sizer_params ?? {})
   const [selectedPolicies, setSelectedPolicies] = useState<string[]>(
     parsed.risk_policies ?? (parsed.risk_limits?.max_position_pct ? ['position_limit'] : [])
   )
@@ -84,8 +81,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
     take_profit_tiers: parsed.risk_policy_params?.global_stop?.take_profit_tiers ?? null,
     tier_rearm_buffer: parsed.risk_policy_params?.global_stop?.tier_rearm_buffer ?? null,
   })
-  const [market, setMarket] = useState(parsed.market_rule?.market ?? 'CN')
-  const [adjType, setAdjType] = useState(parsed.market_rule?.adj_type ?? 'forward')
   // IndicatorSignal state
   const [entryConditions, setEntryConditions] = useState<string[]>(
     parsed.entry_conditions ?? ['']
@@ -94,9 +89,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
     parsed.exit_conditions ?? ['']
   )
   const [maxPositions, setMaxPositions] = useState(String(parsed.max_positions ?? 10))
-  const [filterST, setFilterST] = useState(parsed.filters?.exclude_st ?? true)
-  const [filterSuspended, setFilterSuspended] = useState(parsed.filters?.exclude_suspended ?? true)
-  const [filterLimitUpDown, setFilterLimitUpDown] = useState(parsed.filters?.exclude_limit_up_down ?? true)
   const [editorMode, setEditorMode] = useState<'ui' | 'code'>('ui')
   const [showTemplates, setShowTemplates] = useState(false)
   const [indicatorParamOverrides, setIndicatorParamOverrides] = useState<Record<string, Record<string, number>>>({})
@@ -110,11 +102,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
   const { data: policies } = useQuery({
     queryKey: extendedQueryKeys.risk.policies(),
     queryFn: () => riskApi.policies(),
-  })
-
-  const { data: sizers } = useQuery({
-    queryKey: extendedQueryKeys.risk.sizers(),
-    queryFn: () => riskApi.sizers(),
   })
 
   const { data: universes } = useQuery({
@@ -133,7 +120,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
       factors: selectedFactors,
       factor_weights: factorWeights,
       missing_factor_handling: missingFactorHandling,
-      sizer,
     }
     if (missingFactorHandling === 'risk_penalty') {
       const numericValue = penaltyPerMissing === '' ? NaN : Number(penaltyPerMissing)
@@ -163,11 +149,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
       config.entry_conditions = entryConditions.filter(c => c.trim())
       config.exit_conditions = exitConditions.filter(c => c.trim())
       config.max_positions = Number(maxPositions) || 10
-      config.filters = {
-        exclude_st: filterST,
-        exclude_suspended: filterSuspended,
-        exclude_limit_up_down: filterLimitUpDown,
-      }
       // Extract indicator specs from DSL conditions
       const allDsl = [...entryConditions, ...exitConditions].filter(c => c.trim()).join(' ')
       const indicatorSpecs: { name: string; params: Record<string, number> }[] = []
@@ -194,9 +175,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
       if (indicatorSpecs.length > 0) {
         config.indicator_specs = indicatorSpecs
       }
-    }
-    if (Object.keys(sizerParams).length > 0) {
-      config.sizer_params = sizerParams
     }
     config.risk_limits = {
       max_position_pct: Number(maxPositionPct) || 0.10,
@@ -238,9 +216,8 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
         },
       }
     }
-    config.market_rule = { market, adj_type: adjType }
     onChange(JSON.stringify(config, null, 2))
-  }, [strategyType, selectedFactors, factorWeights, missingFactorHandling, penaltyPerMissing, topN, rebalance, sizer, sizerParams, selectedPolicies, policyParams, maxPositionPct, maxLeverage, shortN, topSectors, topNPerSector, comboMethod, subStrategyConfigs, universeId, customAssets, quickStopLoss, quickExitFraction, quickDrawdownBreaker, globalRisk, market, adjType, entryConditions, exitConditions, maxPositions, filterST, filterSuspended, filterLimitUpDown, indicatorParamOverrides])
+  }, [strategyType, selectedFactors, factorWeights, missingFactorHandling, penaltyPerMissing, topN, rebalance, selectedPolicies, policyParams, maxPositionPct, maxLeverage, shortN, topSectors, topNPerSector, comboMethod, subStrategyConfigs, universeId, customAssets, quickStopLoss, quickExitFraction, quickDrawdownBreaker, globalRisk, entryConditions, exitConditions, maxPositions, indicatorParamOverrides])
 
   // Handle template selection — populate entry/exit conditions
   const handleTemplateSelect = (tpl: StrategyTemplate) => {
@@ -248,8 +225,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
     setExitConditions(tpl.exit.length > 0 ? tpl.exit : [''])
     setShowTemplates(false)
   }
-
-  const selectedSizerInfo = sizers?.find(s => s.name === sizer)
 
   // Memoize active indicators extraction to avoid re-parsing DSL on every render
   const activeIndicators = useMemo(() => {
@@ -644,66 +619,17 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
             <input type="number" className="input w-full" value={maxPositions}
               onChange={e => setMaxPositions(e.target.value)} min={1} />
           </div>
-
-          {/* Filters */}
-          <div>
-            <label className="text-xs text-gray-500 font-medium mb-2 block">{t('component.strategies.builder.filters_title')}</label>
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={filterST}
-                  onChange={e => setFilterST(e.target.checked)} />
-                <span className="text-gray-700">{t('component.strategies.builder.exclude_st')}</span>
-              </label>
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={filterSuspended}
-                  onChange={e => setFilterSuspended(e.target.checked)} />
-                <span className="text-gray-700">{t('component.strategies.builder.exclude_suspended')}</span>
-              </label>
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={filterLimitUpDown}
-                  onChange={e => setFilterLimitUpDown(e.target.checked)} />
-                <span className="text-gray-700">{t('component.strategies.builder.exclude_limit_up_down')}</span>
-              </label>
-            </div>
-          </div>
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="text-xs text-gray-500 mb-1 block">{t('component.strategies.params.rebalance_frequency')}</label>
-          <select className="input w-full" value={rebalance} onChange={e => setRebalance(e.target.value)}>
-            <option value="1d">{t('component.strategies.builder.rebalance_daily')}</option>
-            <option value="1w">{t('component.strategies.builder.rebalance_weekly')}</option>
-            <option value="1mo">{t('component.strategies.builder.rebalance_monthly')}</option>
-          </select>
-        </div>
-        <div>
-          <label className="text-xs text-gray-500 mb-1 block">{t('component.strategies.builder.sizer_label')}</label>
-          <select className="input w-full" value={sizer} onChange={e => { setSizer(e.target.value); setSizerParams({}) }}>
-            {sizers?.map(s => (
-              <option key={s.name} value={s.name}>{sizerDisplayName(t, s.name, s.name)} — {sizerDisplayDesc(t, s.name, s.description)}</option>
-            )) ?? <option value="equal_weight">equal_weight</option>}
-          </select>
-        </div>
+      <div>
+        <label className="text-xs text-gray-500 mb-1 block">{t('component.strategies.params.rebalance_frequency')}</label>
+        <select className="input w-full" value={rebalance} onChange={e => setRebalance(e.target.value)}>
+          <option value="1d">{t('component.strategies.builder.rebalance_daily')}</option>
+          <option value="1w">{t('component.strategies.builder.rebalance_weekly')}</option>
+          <option value="1mo">{t('component.strategies.builder.rebalance_monthly')}</option>
+        </select>
       </div>
-
-      {/* Sizer params */}
-      {selectedSizerInfo && selectedSizerInfo.params.length > 0 && (
-        <div className="border rounded-lg p-3 bg-gray-50">
-          <div className="text-xs font-medium text-gray-600 mb-2">{t('component.strategies.builder.sizer_params')}</div>
-          <div className="grid grid-cols-2 gap-2">
-            {selectedSizerInfo.params.map(p => (
-              <div key={p.key}>
-                <label className="text-xs text-gray-500">{paramLabel('sizer', selectedSizerInfo.name, p.key, t, p.description)}</label>
-                <input className="input w-full" placeholder={String(p.default)}
-                  value={sizerParams[p.key] ?? ''}
-                  onChange={e => setSizerParams(prev => ({ ...prev, [p.key]: e.target.value }))} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Risk limits */}
       <div className="border rounded-lg p-3">
@@ -718,29 +644,6 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
             <label className="text-xs text-gray-500">{t('component.strategies.builder.max_leverage')}</label>
             <input type="number" className="input w-full" value={maxLeverage}
               onChange={e => setMaxLeverage(e.target.value)} min={0} max={5} step={0.1} />
-          </div>
-        </div>
-      </div>
-
-      {/* Market rule */}
-      <div className="border rounded-lg p-3">
-        <div className="text-xs font-medium text-gray-600 mb-2">{t('component.strategies.builder.market_rule')}</div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs text-gray-500">{t('component.strategies.builder.market_label')}</label>
-            <select className="input w-full" value={market} onChange={e => setMarket(e.target.value)}>
-              <option value="CN">{t('component.strategies.builder.market_cn')}</option>
-              <option value="US">{t('page.market.us')}</option>
-              <option value="HK">{t('page.market.hk')}</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-xs text-gray-500">{t('component.strategies.builder.adj_type')}</label>
-            <select className="input w-full" value={adjType} onChange={e => setAdjType(e.target.value)}>
-              <option value="forward">{t('page.market.adj_forward')}</option>
-              <option value="backward">{t('page.market.adj_backward')}</option>
-              <option value="none">{t('page.market.adj_none')}</option>
-            </select>
           </div>
         </div>
       </div>

@@ -35,36 +35,6 @@ export function MLLabPage() {
     queryFn: () => mlApi.experiments(50),
   })
 
-  const { data: modelsCatalog } = useQuery({
-    queryKey: extendedQueryKeys.ml.modelsCatalog(),
-    queryFn: () => mlApi.modelsCatalog(),
-    staleTime: 300_000,
-  })
-
-  const groupedModels = useMemo(() => {
-    if (!modelsCatalog) return []
-    const groups: Record<string, { name: string; display_name: string; engine: string; description: string }[]> = {}
-    const order = ['传统模型', '深度学习', '集成模型', '线性模型', '在线模型', '专用模型']
-    for (const info of Object.values(modelsCatalog)) {
-      const label = info.category_label || '其他'
-      if (!groups[label]) groups[label] = []
-      groups[label].push({
-        name: info.name,
-        display_name: info.display_name,
-        engine: info.engine,
-        description: info.description,
-      })
-    }
-    return order
-      .filter(label => groups[label])
-      .map(label => ({ label, models: groups[label] }))
-      .concat(
-        Object.entries(groups)
-          .filter(([label]) => !order.includes(label))
-          .map(([label, models]) => ({ label, models }))
-      )
-  }, [modelsCatalog])
-
   const { data: fi } = useQuery({
     queryKey: extendedQueryKeys.ml.featureImportance(selectedRun ?? ''),
     queryFn: () => mlApi.featureImportance(selectedRun!),
@@ -132,7 +102,6 @@ export function MLLabPage() {
             <div className="card">
               <h2 className="font-semibold text-gray-800 mb-4">{t('page.ml.section.submit_train')}</h2>
               <TrainForm
-                groupedModels={groupedModels}
                 onSubmitted={() => { refetch(); setActiveTab('experiments') }}
               />
             </div>

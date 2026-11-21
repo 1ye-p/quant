@@ -10,11 +10,10 @@ import { extendedQueryKeys } from '@/lib/queryKeys'
 import { toast } from 'sonner'
 
 interface TrainFormProps {
-  groupedModels: { label: string; models: { name: string; display_name: string; engine: string }[] }[]
   onSubmitted?: () => void
 }
 
-export function TrainForm({ groupedModels, onSubmitted }: TrainFormProps) {
+export function TrainForm({ onSubmitted }: TrainFormProps) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [trainer, setTrainer] = useState('xgb')
@@ -27,6 +26,14 @@ export function TrainForm({ groupedModels, onSubmitted }: TrainFormProps) {
   const [trainRatio, setTrainRatio] = useState(0.7)
   const [validRatio, setValidRatio] = useState(0.15)
   const [hyperParams, setHyperParams] = useState<Record<string, string>>({})
+
+  // S0-T5: trainer 下拉从后端白名单端点拉取（单一事实源
+  // _SUPPORTED_TRAINERS）——UI 可选项与执行层能力永远一致
+  const { data: supported } = useQuery({
+    queryKey: ['ml', 'supported-trainers'],
+    queryFn: () => mlApi.supportedTrainers(),
+    staleTime: 300_000,
+  })
 
   const { data: versions } = useQuery({
     queryKey: ['ml', 'versions'],
@@ -69,30 +76,13 @@ export function TrainForm({ groupedModels, onSubmitted }: TrainFormProps) {
       <div>
         <label className="text-xs text-gray-500 mb-1 block">{t('component.ml.train_form.label_model')}</label>
         <select className="input w-full" value={trainer} onChange={e => setTrainer(e.target.value)}>
-          {groupedModels.length > 0 ? (
-            groupedModels.map(group => (
-              <optgroup key={group.label} label={group.label}>
-                {group.models.map(m => (
-                  <option key={m.name} value={m.name}>
-                    {m.display_name}{m.engine === 'qlib' ? t('component.ml.train_form.qlib_tag') : ''}
-                  </option>
-                ))}
-              </optgroup>
-            ))
-          ) : (
-            <>
-              <optgroup label={t('component.ml.train_form.fallback_traditional')}>
-                <option value="xgb">XGBoost</option>
-                <option value="lgbm">LightGBM</option>
-                <option value="catboost">CatBoost</option>
-              </optgroup>
-              <optgroup label={t('component.ml.train_form.fallback_deep')}>
-                <option value="lstm">LSTM</option>
-                <option value="transformer">Transformer</option>
-              </optgroup>
-            </>
-          )}
+          {(supported?.trainers ?? []).map(tr => (
+            <option key={tr.name} value={tr.name}>{tr.display_name}</option>
+          ))}
         </select>
+        <p className="text-xs text-gray-400 mt-1">
+          {t('component.ml.train_form.supported_trainers_hint')}
+        </p>
       </div>
       <div>
         <label className="text-xs text-gray-500 mb-1 block">{t('component.ml.train_form.label_feature_set')}</label>

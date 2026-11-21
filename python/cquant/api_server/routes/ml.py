@@ -247,6 +247,47 @@ async def get_latest_predictions(
     return {"date": str(latest_date), "predictions": predictions}
 
 
+# S0-T5 单一事实源：执行层（_run_ml_job）与 UI 下拉（GET /ml/jobs/
+# supported-trainers）共用同一白名单——UI 永远与执行层一致，消除
+# 「模型目录数十种 / 实际能跑 3 种」的落差。新增 trainer 时只改这里。
+_TRAINER_DISPLAY_NAMES: dict[str, str] = {
+    "lgbm": "LightGBM",
+    "xgb": "XGBoost",
+    "xgb_clf": "XGBoost Classifier",
+}
+
+
+def _build_trainer(trainer_name: str):
+    """Instantiate a whitelisted trainer. Raises ValueError on unknown names."""
+    if trainer_name == "xgb":
+        from cquant.ml_lab.trainers.xgb import XGBTrainer
+        return XGBTrainer()
+    if trainer_name == "lgbm":
+        from cquant.ml_lab.trainers.lgbm import LGBMTrainer
+        return LGBMTrainer()
+    if trainer_name == "xgb_clf":
+        from cquant.ml_lab.trainers.xgb_classifier import XGBClassifierTrainer
+        return XGBClassifierTrainer()
+    raise ValueError(
+        f"Unknown trainer: {trainer_name!r}. Supported: {sorted(_TRAINER_DISPLAY_NAMES)}"
+    )
+
+
+@router.get("/jobs/supported-trainers")
+async def get_supported_trainers() -> dict:
+    """Whitelist of trainers the execution layer can actually run.
+
+    单一事实源 ``_SUPPORTED_TRAINERS``（名称集）+ ``_TRAINER_DISPLAY_NAMES``（显示名）。
+    UI 可选项与执行层能力永远一致。
+    """
+    return {
+        "trainers": [
+            {"name": name, "display_name": display}
+            for name, display in _TRAINER_DISPLAY_NAMES.items()
+        ]
+    }
+
+
 @router.post("/jobs", status_code=202)
 async def submit_ml_job(
     body: MLJobBody,
@@ -620,15 +661,7 @@ def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
             "UPDATE meta_ml_jobs SET status = 'running' WHERE job_id = ?", [job_id]
         )
 
-        if body.trainer not in _SUPPORTED_TRAINERS:
-            raise ValueError(
-                f"Unknown trainer: {body.trainer!r}. "
-                f"Supported: {sorted(_SUPPORTED_TRAINERS)}"
-            )
-        # Lazy import via the registry keeps xgboost/lightgbm unloaded until
-        # a supported job actually runs.
-        module_path, class_name = _TRAINER_REGISTRY[body.trainer]
-        trainer = getattr(importlib.import_module(module_path), class_name)()
+        trainer = _build_trainer(body.trainer)
 
         from cquant.ml_lab.datasets import MLDataset
 

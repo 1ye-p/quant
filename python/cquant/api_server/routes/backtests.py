@@ -260,7 +260,6 @@ class BacktestCreateBody(BaseModel):
     train_end_date: str = ""  # if set, backtest only runs on data after this date (OOS)
     # Walk-forward config (optional)
     walk_forward: WalkForwardConfig | None = None
-    eval_mode: str | None = None  # "train" | "valid" | "test" | "all"
     # MarketNeutral params
     short_n: int = 10
     # SectorRotation params
@@ -582,8 +581,22 @@ async def create_backtest(
 
     parsed = json.loads(strat_df["parsed_config"].item()) if strat_df["parsed_config"].item() else {}
 
-    # Use strategy config values as defaults, allow overrides from request body
-    top_n = body.top_n if body.top_n != 10 else parsed.get("top_n", 10)
+    # ML strategy params: read from strategy config first, then request body
+    # （需先于 top_n 解析——下方 max_positions 映射依赖 strategy_type）
+    strategy_type = body.strategy_type if body.strategy_type != "StaticTopN" else parsed.get("strategy_type", "StaticTopN")
+
+    # Use strategy config values as defaults, allow overrides from request body.
+    # 哨兵语义不变：显式 body.top_n != 10 恒优先。
+    if body.top_n != 10:
+        top_n = body.top_n
+    elif strategy_type in ("IndicatorSignal", "BreakoutPullback") and parsed.get("max_positions"):
+        # S0-T5 小接线：这两类策略在 UI 侧配置的是 max_positions（引擎内
+        # 持仓上限；run.py 用 spec.top_n 构造 strategy 的 max_positions），
+        # 哨兵位上优先取 max_positions，消除「UI 填了最大持仓数但回测
+        # 恒用默认 10」的死配置。
+        top_n = int(parsed["max_positions"])
+    else:
+        top_n = parsed.get("top_n", 10)
     sort_factor = body.sort_factor if body.sort_factor != "ret_20d" else (
         parsed.get("factors", ["ret_20d"])[0] if parsed.get("factors") else "ret_20d"
     )
@@ -601,9 +614,6 @@ async def create_backtest(
         factor_weights = _validate_factor_weights(factor_weights_raw, cfg_factors)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-    # ML strategy params: read from strategy config first, then request body
-    strategy_type = body.strategy_type if body.strategy_type != "StaticTopN" else parsed.get("strategy_type", "StaticTopN")
 
     # DSL spec: strategy config first (dslToStrategyConfig stores dsl_spec in
     # the saved config); an explicit non-None body value overrides for a
@@ -990,7 +1000,6 @@ async def create_backtest(
         strategy_type=strategy_type,
         model_version=model_version,
         label_name=label_name,
-        eval_mode=body.eval_mode,
         walk_forward=body.walk_forward,
         short_n=short_n,
         sector_map=sector_map,

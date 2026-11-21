@@ -163,13 +163,12 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
 
   const [splitMode, setSplitMode] = useState<'none' | 'oos' | 'walkforward'>('none')
   const [trainEndDate, setTrainEndDate] = useState('2024-01-01')
-  const [evalMode, setEvalMode] = useState<'test' | 'valid' | 'all'>('test')
 
   const [wfSplits, setWfSplits] = useState(3)
   const [wfGapDays, setWfGapDays] = useState(5)
   const [wfWindowType, setWfWindowType] = useState<'expanding' | 'sliding'>('expanding')
+  // S0-T5 G4: 训练占比（%），提交时换算为 0-1 的 train_ratio 直达 WalkForwardRefit
   const [wfTrainRatio, setWfTrainRatio] = useState(70)
-  const [wfValidRatio, setWfValidRatio] = useState(15)
 
   const { data: datasets } = useQuery({
     queryKey: queryKeys.datasets.list(10),
@@ -601,21 +600,15 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
           </div>
 
           {splitMode === 'oos' && (
-            <div className="grid grid-cols-2 gap-4 pl-4 border-l-2 border-blue-200">
+            <div className="pl-4 border-l-2 border-blue-200">
               <div>
                 <label className="block text-sm text-gray-600 mb-1">{t('component.backtest_run_modal.label.train_end_date')}</label>
                 <input type="date" className="input w-full" value={trainEndDate}
                   onChange={e => setTrainEndDate(e.target.value)} />
               </div>
-              <div>
-                <label className="block text-sm text-gray-600 mb-1">{t('component.backtest_run_modal.label.eval_mode')}</label>
-                <select className="input w-full" value={evalMode}
-                  onChange={e => setEvalMode(e.target.value as typeof evalMode)}>
-                  <option value="test">{t('component.backtest_run_modal.option.eval_test')}</option>
-                  <option value="valid">{t('component.backtest_run_modal.option.eval_valid')}</option>
-                  <option value="all">{t('component.backtest_run_modal.option.eval_all')}</option>
-                </select>
-              </div>
+              <p className="text-xs text-gray-400 mt-1">
+                {t('component.backtest_run_modal.hint.oos_train_end_only')}
+              </p>
             </div>
           )}
 
@@ -641,21 +634,16 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm text-gray-600 mb-1">{t('component.backtest_run_modal.param.train_pct')}</label>
                   <input type="number" className="input w-full" value={wfTrainRatio}
                     onChange={e => setWfTrainRatio(Number(e.target.value))} min={10} max={90} />
                 </div>
                 <div>
-                  <label className="block text-sm text-gray-600 mb-1">{t('component.backtest_run_modal.param.valid_pct')}</label>
-                  <input type="number" className="input w-full" value={wfValidRatio}
-                    onChange={e => setWfValidRatio(Number(e.target.value))} min={5} max={30} />
-                </div>
-                <div>
                   <label className="block text-sm text-gray-600 mb-1">{t('component.backtest_run_modal.param.test_pct')}</label>
                   <input type="number" className="input w-full" disabled
-                    value={100 - wfTrainRatio - wfValidRatio} />
+                    value={100 - wfTrainRatio} />
                 </div>
               </div>
             </div>
@@ -778,7 +766,6 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
                 }
                 if (splitMode === 'oos') {
                   body.train_end_date = trainEndDate
-                  body.eval_mode = evalMode
                 }
                 if (splitMode === 'walkforward') {
                   body.walk_forward = {
@@ -786,6 +773,9 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
                     gap_days: wfGapDays,
                     window_type: wfWindowType,
                     purge_window: 0,
+                    // S0-T5 G4: UI 训练占比（%）→ 0-1 train_ratio，
+                    // 经 WalkForwardConfig 直达 WalkForwardRefit
+                    train_ratio: wfTrainRatio / 100,
                   }
                 }
                 runMutation.mutate(body as any)

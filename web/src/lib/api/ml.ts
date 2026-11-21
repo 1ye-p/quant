@@ -53,6 +53,14 @@ export const mlApi = {
   submitJob: (body: TrainParams, config?: RequestConfig) =>
     api.post<{ job_id: string; status: string }>('/ml/jobs', body, config),
 
+  // S0-T5: 执行层白名单（单一事实源 _SUPPORTED_TRAINERS）——UI 下拉永远
+  // 与执行层一致，消除「模型目录数十种 / 能跑 3 种」的落差
+  supportedTrainers: (config?: RequestConfig) =>
+    api.get<{ trainers: { name: string; display_name: string }[] }>(
+      '/ml/jobs/supported-trainers',
+      config,
+    ),
+
   jobStatus: (id: string, config?: RequestConfig) =>
     api.get<MLJob>(`/ml/jobs/${id}`, config),
 

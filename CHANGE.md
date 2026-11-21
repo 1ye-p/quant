@@ -5,6 +5,19 @@
 
 ---
 
+## [2026-11-11] S0-T1 + S0-T6 合并：WF 滑窗空结果修复 + ML trainer 白名单（类型: fix/feat）
+
+- **执行**：backtest-engineer ×2（主体实施 + 中断后调和）、platform-engineer（T6）、Team Lead（QA 对照裁决/测试基建修复/合并）· worktree 隔离全流程；两次 API 中断（429[1113]→1311 模型资源包错配）后抢救完成
+- **变更**：
+  - **S0-T1**（13 文件 +747/-187，`4754142`）：切分失败显式化（不再吞成 completed 空结果，报「实际 N 个交易日/至少约 M 个」）；按交易日切分（新增 `trading_dates` 显式日历参数，`from_backtest_result` 从 portfolio_returns 供日历）；`window_type` 真接线（sliding/expanding）、`step_days`/`purge_window` 显式 422 unsupported；删除死代码 `_generate_splits_static`；fold 失败透出（`gold_wf_folds.failed_folds_json`，DDL 归位 `sql/duckdb/`）
+  - **S0-T6**（`970afb2`）：`_SUPPORTED_TRAINERS` 单一事实源 + `submit_ml_job` 请求时 422（白名单外 trainer 原先 202 后异步失败）
+  - **测试基建**：4 个 perf 测试的仓库目录名断言 → `pyproject.toml` 标记断言（兼容 worktree 隔离）
+- **验证**：S0-T1 目标 4 文件 68/68 绿（含 G3 生产装配冒烟三场景）；S0-T6 新测试 13/13 绿 + 全量串行重跑与 **main 基线对照组**（cd7a89d 干净 worktree）**零增量失败**——残留 ~59 个失败为 main 既有环境耦合债（api_server/query_browser/fundamentals/vibe 等，已立任务 #14 处置，证据 `/tmp/pytest_control.log`）
+- **语义变化警告**：①短区间 WF 提交从「completed 空结果」变为显式 failed + 原因；②validation suite 的 wf 步在短区间下 failed（job 整体仍 completed，其余步不受影响）——历史短区间 WF run 与新结果不可比
+- **关联**：`docs/plans/2026-11-10-s0-t1-wf-empty-result-fix.md` · `docs/plans/2026-11-10-s0-t6-ml-trainer-validation.md` · 根因链 `docs/research/2026-11-09-codebase-health-survey.md` §3
+
+---
+
 ## [2026-11-10] Agent Teams 研发体系建立 + 三路调研 + 续用决策（类型: docs）
 
 - **执行**：Team Lead（inline 执行；子代理因 API 429 [1113] 不可用，按 TEAM_DESIGN §6 降级条款运行）

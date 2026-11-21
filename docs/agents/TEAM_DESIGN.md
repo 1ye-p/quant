@@ -77,6 +77,8 @@ Team Lead：修复循环（≤2轮）→ 合并 main → 记 CHANGE.md → 向�
 4. **数据隔离**：一切测试/验证使用 fixtures 或独立 catalog 副本；**禁止直连生产 `data/catalog.duckdb` 写操作**（WAL 损坏 ×4 与 API 持锁的历史教训）
 5. **子模块纪律**：不改子模块（rust/lib/qlib/lib/vibe-trading）main 源码——需求先进 bridge 中间层；确需上游改动走 fork 分支 + upstream issue（先例：`docs/upstream/vibe-trading-orthogonalized-combination-issue.md`）
 6. **产物隔离**：中间产物（报告/spike 结果）落 `docs/research/`（带日期）；任务卡与审查报告落 `docs/plans/`；不散落仓库根目录
+7. **测试运行纪律**（2026-11-11 实战教训）：catalog 默认路径按 **cwd 相对解析**（`catalog.py:619` → `data/catalog.duckdb`）——① 在 worktree 内跑测试必须先 `cd` 进**该** worktree（Python 命令用绝对路径但 cwd 决定 catalog 落点）；② 全量测试套件**禁止并行**（TestClient 型测试的 app 启动事件会打开真 catalog，DuckDB 单写锁必撞，一撞就是整文件 setup 连坐）；③ 测试文件禁止断言仓库目录名（用 `pyproject.toml` 标记文件定位仓库根——worktree 目录名不叫 quant）
+8. **git 操作纪律**（2026-11-11 实战教训）：多 worktree 并存时 shell 的 cwd 会漂移——**一切 git 操作显式 `git -C <主工作区/worktree 绝对路径>`**，禁止裸 `git add/commit/merge/status`（本日教训：cwd 漂进对照组 worktree，合并落错了地方，靠 `--ff-only` 快进抢救）
 
 ## 四、质量门禁（合并检查单）
 

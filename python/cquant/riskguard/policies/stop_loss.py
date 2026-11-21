@@ -9,13 +9,16 @@ from cquant.core.enums import RiskDecisionType
 from cquant.core.types import OrderIntent, RiskDecision, RiskSnapshot
 from cquant.riskguard.models import RiskContext
 from cquant.riskguard.policies.base import RiskPolicy
-from cquant.riskguard.policies.forced_exit import ForcedExit
+from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
 
 
-class FixedStopLossPolicy(RiskPolicy):
+class FixedStopLossPolicy(RiskPolicy, ForcedExitPolicy):
     """Rejects further buys when a position's loss exceeds the stop threshold.
 
     Does not reject sells -- the purpose is to prevent adding to losing positions.
+    As a ``ForcedExitPolicy`` (S1-T1 revival), ``check_exits`` additionally
+    force-closes positions whose loss breaches the threshold via the engine's
+    daily forced-exit loop.
     """
 
     def __init__(self, stop_pct: float = -0.05, exit_fraction: float = 1.0) -> None:
@@ -120,7 +123,7 @@ class FixedStopLossPolicy(RiskPolicy):
         )
 
 
-class TrailingStopLossPolicy(RiskPolicy):
+class TrailingStopLossPolicy(RiskPolicy, ForcedExitPolicy):
     """Trailing stop-loss: triggers when price drops a fixed % from its peak since tracking began.
 
     Maintains peak prices per asset in memory (resets each session).

@@ -51,7 +51,9 @@ def _make_prices_rows(with_benchmark: bool) -> list[dict]:
                 "is_suspended": False, "source": "test",
             })
         if with_benchmark:
-            bp = 4000.0 * (1 + 0.0008) ** i
+            # 波动率非零的确定性基准（恒定收益会使方差为 0 → beta 恒 None）
+            bret = 0.0008 + 0.0006 * math.sin(i * 0.5)
+            bp = 4000.0 * (1 + bret) ** i
             rows.append({
                 "asset_id": BENCH, "trade_date": d,
                 "open": bp, "high": bp * 1.005, "low": bp * 0.995,

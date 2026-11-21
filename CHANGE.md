@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-11-11] S1-T3：TCA/压力测试空态引导 + 回测产出 e2e 冒烟（类型: feat）
+
+- **执行**：web-engineer（worktree，3 commits）+ Team Lead（独立复测/合并，`3e956e2`）
+- **变更**（7 文件 +509/-6）：TcaTab 三态空态分流（404 分析未生成 → 可操作引导 + 触发分析按钮；200 零成交；加载失败——G5「空态必须带原因与出路」）；RiskTab 压力测试 404 空态卡片（原静默消失）；e2e 冒烟走真实装配路径断言五项产出（fills/round-trips/tca/stress/fills_persisted）——**「回测产出可信」的最小端到端定义自此有自动化守卫**；i18n 16 键双语同步
+- **验证**：Lead 独立复测后端冒烟 3/3 + 前端 6/6；worker 侧 vitest 全量 248 绿 + tsc 0 错
+- **备注**：压力测试空态实际在 RiskTab（任务卡猜 AdvancedTab，worker 按实际处理并记录偏差）；`fills_persisted` 成功路径不写 true 只失败盖 false 的写侧语义留待后续
+- **关联**：`docs/plans/2026-11-11-s1-t3-tca-ux-smoke.md` · 侦察报告路 2
+
+---
+
 ## [2026-11-11] S0-T5：死配置诚实化批——S0 收口批收官（类型: feat）
 
 - **执行**：platform-engineer（worktree）+ Team Lead（合并冲突裁决/独立复测/合并，`5b90811`）

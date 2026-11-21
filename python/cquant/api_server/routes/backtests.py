@@ -278,6 +278,10 @@ class BacktestCreateBody(BaseModel):
     indicator_specs: list[dict] | None = None
     # Universe filtering
     universe_id: str = "all"
+    # S0-T4: 临时自定义股票池（主路径）——提交回测时直接携带资产列表，
+    # 不持久化。与 universe_id / dsl_spec.universe 互斥（同传 422）、
+    # 空列表 422。解析优先级：custom_asset_ids > universe_id > 默认。
+    custom_asset_ids: list[str] | None = None
     # Benchmark
     benchmark_asset_id: str = ""
     # Cross-sectional scoring integration
@@ -324,6 +328,8 @@ def _resolve_request_universe(
     未知 preset 名在此拦截并返回 400：引擎的 ``resolve_universe`` 对未知
     名字静默回退全市场，typo（如 "hs300" 应为 "idx_hs300"）会在错误的
     股票池上跑出看似合理的结果——正是 A2 批次要消除的静默错行为类别。
+    S0-T4 例外：``custom_*`` 前缀是保存池 ID（meta_custom_universes），
+    不在 UNIVERSE_PRESETS 中——放行给引擎解析（存在性由装配点 fail-fast）。
     """
     if body_universe_id != "all":
         resolved = body_universe_id
@@ -331,7 +337,7 @@ def _resolve_request_universe(
         dsl_universe = (dsl_spec or {}).get("universe", "all")
         resolved = dsl_universe if dsl_universe != "all" else parsed.get("universe_id", "all")
 
-    if resolved != "all":
+    if resolved != "all" and not resolved.startswith("custom_"):
         from cquant.backtest_vector.universe import UNIVERSE_PRESETS
 
         if resolved not in UNIVERSE_PRESETS:
@@ -725,6 +731,89 @@ async def create_backtest(
     exit_conditions = body.exit_conditions or parsed.get("exit_conditions", [])
     indicator_specs = body.indicator_specs or parsed.get("indicator_specs", [])
     universe_id = _resolve_request_universe(body.universe_id, dsl_spec, parsed)
+    # ── S0-T4: 自定义股票池双路径装配 ─────────────────────────────────────
+    # 路径 1（临时池主路径）：body.custom_asset_ids 显式资产列表，不持久化。
+    # body 未显式时继承策略配置的 custom_asset_ids（StrategyBuilder 保存的
+    # 自定义池——与 factor_weights 同一 config-priority 语义）。
+    # 路径 2（保存池）：universe_id 为 custom_* 前缀 → 引擎从
+    # meta_custom_universes 查表解析；此处 fail-fast 校验存在性（404），
+    # 不把「池不存在」留到异步 job 里才失败。
+    custom_asset_ids: list[str] | None = None
+    config_custom_ids = parsed.get("custom_asset_ids")
+    if body.custom_asset_ids is not None or config_custom_ids is not None:
+        source = (
+            "body.custom_asset_ids"
+            if body.custom_asset_ids is not None
+            else "策略配置 custom_asset_ids"
+        )
+        raw_ids = (
+            body.custom_asset_ids
+            if body.custom_asset_ids is not None
+            else config_custom_ids
+        )
+        if not raw_ids:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{source} 不能为空列表——空股票池不会被"
+                       f"静默回退全市场，请提供至少一个股票代码",
+            )
+        if body.universe_id != "all":
+            raise HTTPException(
+                status_code=422,
+                detail=f"custom_asset_ids 与 universe_id('{body.universe_id}') "
+                       f"互斥，两者同传语义不明——请只保留其一",
+            )
+        if parsed.get("universe_id", "all") not in (None, "all"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"custom_asset_ids 与策略配置 universe_id"
+                       f"('{parsed.get('universe_id')}') 互斥——请只保留其一",
+            )
+        dsl_universe_conflict = (dsl_spec or {}).get("universe", "all")
+        if dsl_universe_conflict != "all":
+            raise HTTPException(
+                status_code=422,
+                detail=f"custom_asset_ids 与 dsl_spec.universe"
+                       f"('{dsl_universe_conflict}') 互斥——请只保留其一",
+            )
+        # 归一化：strip / 去空 / 保序去重
+        seen_ids: set[str] = set()
+        custom_asset_ids = []
+        for raw_id in raw_ids:
+            aid = str(raw_id).strip()
+            if aid and aid not in seen_ids:
+                seen_ids.add(aid)
+                custom_asset_ids.append(aid)
+        if not custom_asset_ids:
+            raise HTTPException(
+                status_code=422,
+                detail="custom_asset_ids 解析后为空（全部为空白项）",
+            )
+        # fail-fast：资产清洗（无行情/指数剔除）在提交时校验，不进异步 job 才报错
+        from cquant.backtest_vector.universe import resolve_explicit_assets
+
+        try:
+            resolve_explicit_assets(catalog, custom_asset_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        universe_id = "all"  # 引擎按 custom_asset_ids 分支解析，不走预设
+    elif universe_id.startswith("custom_"):
+        try:
+            pool_df = catalog.query(
+                "SELECT name FROM meta_custom_universes WHERE universe_id = ?",
+                [universe_id],
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"自定义股票池 '{universe_id}' 不可用: {exc}",
+            )
+        if pool_df.is_empty():
+            raise HTTPException(
+                status_code=404,
+                detail=f"自定义股票池 '{universe_id}' 不存在——已拒绝执行，"
+                       f"不会静默回退全市场",
+            )
     missing_factor_strategy = body.missing_factor_strategy if body.missing_factor_strategy != "fill_0" else parsed.get("missing_factor_handling", "fill_0")
     penalty_per_missing = body.penalty_per_missing if body.penalty_per_missing != 0.5 else parsed.get("penalty_per_missing", 0.5)
 
@@ -890,6 +979,13 @@ async def create_backtest(
             # config=策略配置装配 / none=无风控）——回测可复现性前提
             "risk_source": risk_source,
             **_build_universe_tags(universe_id, dsl_spec),
+            # S0-T4: 临时池留痕——universe_id 固定 "all" 无信息量，
+            # 覆写为显式资产数（回测可复现性）
+            **(
+                {"universe_resolved": f"custom_asset_ids(n={len(custom_asset_ids)})"}
+                if custom_asset_ids
+                else {}
+            ),
         },
         strategy_type=strategy_type,
         model_version=model_version,
@@ -907,6 +1003,7 @@ async def create_backtest(
         exit_conditions=exit_conditions,
         indicator_specs=indicator_specs,
         universe_id=universe_id,
+        custom_asset_ids=custom_asset_ids,
         benchmark_asset_id=body.benchmark_asset_id,
         scoring_run_id=body.scoring_run_id,
         missing_factor_strategy=missing_factor_strategy,

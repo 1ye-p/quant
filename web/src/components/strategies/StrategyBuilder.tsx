@@ -127,7 +127,15 @@ export function StrategyBuilder({ initialConfig, onChange }: StrategyBuilderProp
     const config: Record<string, unknown> = {
       strategy_id: parsed.strategy_id ?? 'my_strategy',
       strategy_type: strategyType,
-      universe_id: universeId === 'custom' ? 'all' : universeId,
+      // S0-T4: 自定义池保存为 custom_asset_ids（此前被静默替换为 'all'，
+      // 回测时跑全市场）。空列表也如实保存——后端 422 显式报错，
+      // 不静默回退
+      ...(universeId === 'custom'
+        ? {
+            universe_id: 'all',
+            custom_asset_ids: customAssets.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+          }
+        : { universe_id: universeId }),
       rebalance_frequency: rebalance,
       top_n: Number(topN) || 10,
       factors: selectedFactors,

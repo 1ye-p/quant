@@ -126,6 +126,12 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
       : storedDefaults.rebalance_frequency ?? SAFE_DEFAULT_FREQ
   )
   const [customAssets, setCustomAssets] = useState('')
+  // S0-T4: 自定义池解析——逗号/中文逗号/空白分隔，strip + 去空。
+  // 空列表时禁用提交（不静默回退全市场）
+  const customAssetList = useMemo(
+    () => customAssets.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+    [customAssets],
+  )
   // UI 预选沪深300（服务端不做静默默认，用户可显式切回"无基准"）
   const [benchmarkId, setBenchmarkId] = useState('SSE:000300')
   const [scoringRunId, setScoringRunId] = useState('')
@@ -362,7 +368,18 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
                 value={customAssets}
                 onChange={e => setCustomAssets(e.target.value)}
                 placeholder="SSE:600036,SZSE:000001,SZSE:300750"
+                data-testid="custom-assets-input"
               />
+              {customAssetList.length === 0 && (
+                <p className="text-xs text-amber-600 mt-1" data-testid="custom-assets-empty-hint">
+                  {t('component.backtest_run_modal.warning.custom_assets_empty')}
+                </p>
+              )}
+              {customAssetList.length > 0 && (
+                <p className="text-xs text-gray-500 mt-1">
+                  {t('component.backtest_run_modal.warning.custom_assets_count', { n: customAssetList.length })}
+                </p>
+              )}
             </div>
           )}
           <div>
@@ -691,7 +708,7 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
           {!jobId && (
             <button
               className="btn-primary"
-              disabled={runMutation.isPending || !datasetVersion}
+              disabled={runMutation.isPending || !datasetVersion || (universeId === 'custom' && customAssetList.length === 0)}
               onClick={() => {
                 const body: Record<string, unknown> = {
                   strategy_id: strategyId,
@@ -701,7 +718,11 @@ export function BacktestRunModal({ strategyId, configText, onClose }: BacktestRu
                   top_n: Number(topN) || 10,
                   sort_factor: sortFactor,
                   strategy_type: parsed.strategy_type ?? 'StaticTopN',
-                  universe_id: universeId === 'custom' ? 'all' : universeId,
+                  // S0-T4: 自定义池放行为 custom_asset_ids（此前被静默替换为
+                  // 'all' 跑全市场）；空列表时按钮禁用，不会走到这里
+                  ...(universeId === 'custom'
+                    ? { universe_id: 'all', custom_asset_ids: customAssetList }
+                    : { universe_id: universeId }),
                   rebalance_frequency: rebalanceFrequency,
                   benchmark_asset_id: benchmarkId || "",
                   ...(scoringRunId ? { scoring_run_id: scoringRunId } : {}),

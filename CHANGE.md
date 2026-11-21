@@ -5,6 +5,17 @@
 
 ---
 
+## [2026-11-11] S1-T1：止损平仓语义复活——check_exits 死代码激活（类型: fix）
+
+- **执行**：backtest-engineer（worktree，TDD 红 `17631da` → 绿 `7373fee`）+ Team Lead（独立复测 21/21/合并，`18d7437`）
+- **变更**（4 文件 +209/-5，源码仅 +61/-8）：`Fixed/Trailing/ATRStopLossPolicy` 改双继承 `(RiskPolicy, ForcedExitPolicy)`——激活 engine forced-exit 循环死分支（engine.py:869-871）与 ATR 预计算（:856，原恒 False）；ATR 补 `get_state/set_state`；engine.py/run.py 零改动
+- **修复的静默错误**：修复前 stop 类只在 pretrade 挡加仓、**从不平仓**——用户勾选止损后仓位一路扛；修复后日频 forced-exit 真实触发（含 exit_fraction 部分平仓）
+- **验证**：TDD 红灯证据留存；risk 系 102 绿 + 基线 batch 72 绿 + perf_equiv 位级基线无需 regenerate（fixture 不挂风控，已核实）
+- **行为变更声明**：带 stop 类 policy 的历史回测结果将变化（平仓从死到活，特性修复）；同时挂 global_stop 的策略原本已兜底
+- **关联**：`docs/plans/2026-11-11-s1-t1-stop-loss-exit-revival.md` · 侦察报告路 4
+
+---
+
 ## [2026-11-11] S1-T3：TCA/压力测试空态引导 + 回测产出 e2e 冒烟（类型: feat）
 
 - **执行**：web-engineer（worktree，3 commits）+ Team Lead（独立复测/合并，`3e956e2`）

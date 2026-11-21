@@ -5,6 +5,17 @@
 
 ---
 
+## [2026-11-11] S0-T5：死配置诚实化批——S0 收口批收官（类型: feat）
+
+- **执行**：platform-engineer（worktree）+ Team Lead（合并冲突裁决/独立复测/合并，`5b90811`）
+- **变更**（17 文件 +605/-245 + 融合修复）：eval_mode 删除（OOS 统一走 train_end_date）；StrategyBuilder 删除 filters/market_rule/sizer 三死配置区块（-113 行）；max_positions→top_n 哨兵映射；**wfTrainRatio 真接线**（UI→`WalkForwardConfig.train_ratio`(0.1-0.9 校验)→run.py→`WalkForwardRefit`，G4 全链 + 生产装配断言；wfValidRatio 删除）；trainer 单一事实源（`GET /ml/jobs/supported-trainers` 端点 + TrainForm 端点拉取，消除「目录数十种/能跑 3 种」落差）；i18n 删 13 死键×2 增 2 键×2
+- **合并裁决**：worker worktree 基于 origin/main（落后本地 main）——手工融合 T1/T6 交叠三处：common.py docstring 合璧、run.py train_ratio 取 API 透传版、ml.py `_SUPPORTED_TRAINERS` 双重定义拆分（frozenset 名称集 + `_TRAINER_DISPLAY_NAMES` 显示名映射）；两处过时测试形状同步修正
+- **验证**：Lead 独立复测合并态 40/40 绿（honesty 13 + trainer 4 + WF 23）；机械验收 grep 三项零命中；前端 tsc 0 错 + vitest 242 绿（worker 侧）
+- **语义变化**：①wfTrainRatio 从装饰性变为真实生效（默认 0.7 不变）；②max_positions 与 top_n 并存时前者优先（符合 UI 语义）；③POST /ml/jobs 白名单外 trainer 请求期 422（原先后台失败）
+- **关联**：`docs/plans/2026-11-11-s0-t5-dead-config-honesty.md` · 审计风险#3-#8
+
+---
+
 ## [2026-11-11] S0-T4：自定义股票池闭环（类型: feat）
 
 - **执行**：platform-engineer（worktree，2 commits）+ Team Lead（独立复测/合并）

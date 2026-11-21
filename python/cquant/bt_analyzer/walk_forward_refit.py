@@ -20,6 +20,29 @@ from cquant.backtest_vector.metrics import BacktestMetrics, compute_metrics
 logger = logging.getLogger(__name__)
 
 
+def min_required_trading_days(
+    n_folds: int,
+    train_ratio: float,
+    min_fold_days: int,
+    gap_days: int = 0,
+) -> int:
+    """Minimum total trading days for a splittable walk-forward range.
+
+    Each fold consumes ``train_days + gap_days + test_days`` trading days
+    where train/test windows must each hold at least ``min_fold_days``
+    trading days. The last fold may absorb leftover days, so this is the
+    exact-fit minimum: with exactly this many trading days every fold gets
+    full-size train/test windows.
+    """
+    fold_days = 1
+    while True:
+        train_days = int(fold_days * train_ratio)
+        test_days = fold_days - train_days
+        if train_days >= min_fold_days and test_days >= min_fold_days:
+            return n_folds * (fold_days + gap_days)
+        fold_days += 1
+
+
 @dataclass
 class FoldResult:
     """Result of a single walk-forward fold."""
@@ -116,6 +139,7 @@ class WalkForwardRefit:
         refit_callback: Callable[[BacktestSpec, date, date], BacktestSpec] | None = None,
         engine: VectorBacktestEngine | None = None,
         min_fold_days: int = 20,
+        window_type: str = "sliding",
     ) -> None:
         """Initialize walk-forward re-fit analyzer.
 
@@ -123,17 +147,26 @@ class WalkForwardRefit:
             base_spec: Base backtest specification.
             n_folds: Number of walk-forward folds.
             train_ratio: Fraction of each fold used for training.
-            gap_days: Gap between train and test periods (to avoid lookahead bias).
+            gap_days: Gap between train and test periods, in trading days
+                (to avoid lookahead bias).
             refit_callback: Function to re-fit strategy parameters.
                           Takes (base_spec, train_start, train_end) and returns modified spec.
                           If None, uses the base spec without re-fitting.
             engine: Backtest engine instance.
-            min_fold_days: Minimum number of days in each fold.
+            min_fold_days: Minimum number of trading days in each of the
+                train and test windows.
+            window_type: ``"sliding"`` — each fold's train window slides
+                forward (historical behaviour); ``"expanding"`` — every
+                fold's train window starts at the range start and grows.
         """
         if n_folds < 2:
             raise ValueError("n_folds must be >= 2")
         if not 0.1 <= train_ratio <= 0.9:
             raise ValueError("train_ratio must be between 0.1 and 0.9")
+        if window_type not in ("sliding", "expanding"):
+            raise ValueError(
+                f"window_type must be 'sliding' or 'expanding', got {window_type!r}"
+            )
 
         self._base_spec = base_spec
         self._n_folds = n_folds
@@ -142,53 +175,89 @@ class WalkForwardRefit:
         self._refit_callback = refit_callback
         self._engine = engine or VectorBacktestEngine()
         self._min_fold_days = min_fold_days
+        self._window_type = window_type
+
+    def _trading_dates(self, start: date, end: date) -> list[date]:
+        """Sorted unique trading dates from ``base_spec.prices`` in [start, end]."""
+        prices = self._base_spec.prices
+        if prices is None or prices.is_empty() or "trade_date" not in prices.columns:
+            return []
+        window = prices.filter(
+            (pl.col("trade_date") >= start) & (pl.col("trade_date") <= end)
+        )
+        if window.is_empty():
+            return []
+        return (
+            window.get_column("trade_date").unique().sort().to_list()
+        )
 
     def _split_dates(
         self, start: date, end: date
     ) -> list[tuple[date, date, date, date]]:
-        """Split the date range into fold boundaries.
+        """Split the date range into fold boundaries (trading-day based).
+
+        ``min_fold_days`` / ``train_days`` / ``test_days`` / ``gap_days``
+        are all counted in TRADING days taken from the actual price
+        calendar (``base_spec.prices``), not calendar days.
 
         Returns:
             List of (train_start, train_end, test_start, test_end) tuples.
+
+        Raises:
+            ValueError: when the range cannot be split under the current
+                configuration. The message names the minimum number of
+                trading days required (S0-T1 R1/R2: split failures must be
+                explicit, never silently swallowed into an empty result).
         """
-        total_days = (end - start).days
-        if total_days < self._min_fold_days * 2:
+        dates = self._trading_dates(start, end)
+        n = len(dates)
+        required = min_required_trading_days(
+            n_folds=self._n_folds,
+            train_ratio=self._train_ratio,
+            min_fold_days=self._min_fold_days,
+            gap_days=self._gap_days,
+        )
+        if n < required:
             raise ValueError(
-                f"Date range too short ({total_days} days) for {self._n_folds} folds"
+                f"区间 {start}~{end} 按当前配置（n_folds={self._n_folds}, "
+                f"min_fold_days={self._min_fold_days}）不可切分：实际 {n} 个交易日，"
+                f"至少需要约 {required} 个交易日"
             )
 
-        # Calculate fold size
-        fold_days = total_days // self._n_folds
+        # Gap days are reserved between train and test inside every fold,
+        # so the budget for train+test windows is reduced accordingly.
+        fold_days = (n - self._gap_days * self._n_folds) // self._n_folds
         train_days = int(fold_days * self._train_ratio)
         test_days = fold_days - train_days
 
         if train_days < self._min_fold_days or test_days < self._min_fold_days:
             raise ValueError(
-                f"Fold size too small: train={train_days} days, test={test_days} days"
+                f"区间 {start}~{end} 按当前配置（n_folds={self._n_folds}, "
+                f"min_fold_days={self._min_fold_days}）不可切分：实际 {n} 个交易日，"
+                f"至少需要约 {required} 个交易日"
             )
 
         folds = []
-        current_start = start
+        cur = 0  # index into ``dates``
 
         for i in range(self._n_folds):
-            train_start = current_start
-            train_end = date.fromordinal(train_start.toordinal() + train_days - 1)
-            test_start = date.fromordinal(train_end.toordinal() + self._gap_days + 1)
-            test_end = date.fromordinal(test_start.toordinal() + test_days - 1)
+            # Expanding: train always starts at the range start. Sliding:
+            # train starts where the previous fold's test ended (+1).
+            train_start_idx = 0 if self._window_type == "expanding" else cur
+            train_end_idx = cur + train_days - 1
+            test_start_idx = train_end_idx + self._gap_days + 1
+            # Last fold absorbs any leftover trading days into its test window.
+            test_end_idx = n - 1 if i == self._n_folds - 1 else test_start_idx + test_days - 1
 
-            # Adjust last fold to include remaining days
-            if i == self._n_folds - 1:
-                test_end = end
+            folds.append((
+                dates[train_start_idx],
+                dates[train_end_idx],
+                dates[test_start_idx],
+                dates[test_end_idx],
+            ))
 
-            # Ensure we don't exceed the overall end date
-            if test_start > end:
-                break
-            test_end = min(test_end, end)
-
-            folds.append((train_start, train_end, test_start, test_end))
-
-            # Move to next fold
-            current_start = date.fromordinal(test_end.toordinal() + 1)
+            # Move to the trading day after this fold's test window.
+            cur = test_end_idx + 1
 
         return folds
 
@@ -381,21 +450,11 @@ class WalkForwardRefit:
             self._n_folds, start_date, end_date,
         )
 
-        # Split dates into folds
-        try:
-            fold_boundaries = self._split_dates(start_date, end_date)
-        except ValueError as e:
-            logger.error("Failed to split dates: %s", e)
-            return WalkForwardResult(
-                folds=[],
-                aggregated_metrics={},
-                oos_sharpe_mean=0.0,
-                oos_sharpe_std=0.0,
-                oos_sharpe_consistency=0.0,
-                total_folds=0,
-                successful_folds=0,
-                folds_df=pl.DataFrame(),
-            )
+        # S0-T1 R1: split failures must propagate. The previous behaviour
+        # swallowed the ValueError and returned a structurally-valid empty
+        # result, which upstream persisted as status='completed' with zero
+        # folds — a silent failure with no error surfaced to the user.
+        fold_boundaries = self._split_dates(start_date, end_date)
 
         # Run each fold
         folds = []

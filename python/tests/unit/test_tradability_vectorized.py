@@ -30,7 +30,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]  # .../quant
-assert _REPO_ROOT.name == "quant"
+assert (_REPO_ROOT / "pyproject.toml").is_file(), f"repo root not found above {__file__}"
 sys.path.insert(0, str(_REPO_ROOT / "python"))
 
 from cquant.backtest_vector.engine import VectorBacktestEngine  # noqa: E402

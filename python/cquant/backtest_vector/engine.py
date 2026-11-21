@@ -632,10 +632,23 @@ class VectorBacktestEngine:
                             ~pl.col("asset_id").is_in(suspended_today)
                         )
 
+                # S1-T2: universe 与基准分离——基准行（S1-T2 由 _load_prices
+                # 追查并入 prices，供 metrics/benchmark NAV 消费）绝不进入
+                # 选股候选：从策略上下文的 prices 与 features 两侧剔除。
+                features_for_ctx = spec.features
+                if spec.benchmark_asset_id:
+                    prices_for_ctx = prices_for_ctx.filter(
+                        pl.col("asset_id") != spec.benchmark_asset_id
+                    )
+                    if features_for_ctx is not None and not features_for_ctx.is_empty():
+                        features_for_ctx = features_for_ctx.filter(
+                            pl.col("asset_id") != spec.benchmark_asset_id
+                        )
+
                 ctx = StrategyContext(
                     as_of_date=td,
                     universe_id=spec.universe_id,
-                    features=spec.features,
+                    features=features_for_ctx,
                     prices=prices_for_ctx,
                     tradability=trad_today,
                     extra=spec.extra,

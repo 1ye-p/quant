@@ -39,11 +39,11 @@ from cquant.core.types import OrderIntent, RiskDecision, RiskSnapshot
 from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
 from cquant.riskguard.policies.stop_loss import TrailingStopLossPolicy
 from cquant.riskguard.policies.atr_stop_loss import ATRStopLossPolicy
+from cquant.riskguard.policies.base import RiskPolicy
 from cquant.riskguard.policies.global_stop import GlobalStopPolicy
 
 if TYPE_CHECKING:
     from cquant.portfolio_opt.base import PortfolioOptimizer
-    from cquant.riskguard.policies.base import RiskPolicy
     from cquant.riskguard.sizers.base import PositionSizer
 
 logger = logging.getLogger(__name__)
@@ -1134,12 +1134,26 @@ class VectorBacktestEngine:
         # Use incremental drawdown from NAV estimator (O(1) per call)
         drawdown = current_drawdown
 
-        # Create a risk snapshot with real values
+        # Create a risk snapshot with real values.
+        # S0-T3: gross/net leverage are computed from the *prior* holdings
+        # (accumulated positions) instead of the historical hard-coded 1.0.
+        # With the constant, LeverageLimitPolicy rejected every buy
+        # (snapshot 1.0 >= any limit <= 1.0) as soon as risk wiring
+        # attached a leverage_limit policy; using the merged target
+        # positions instead would double-count the candidate order itself.
+        if (
+            accumulated_positions is not None
+            and not accumulated_positions.is_empty()
+            and "market_value" in accumulated_positions.columns
+        ):
+            gross = float(accumulated_positions["market_value"].sum()) / float(spec.initial_cash)
+        else:
+            gross = 0.0
         snapshot = RiskSnapshot(
             snapshot_ts=datetime.combine(trade_date, datetime.min.time()),
             strategy_id=spec.strategy.strategy_id,
-            gross_leverage=1.0,
-            net_leverage=1.0,
+            gross_leverage=gross,
+            net_leverage=gross,  # long-only: net == gross
             drawdown=drawdown,
         )
 
@@ -1177,6 +1191,14 @@ class VectorBacktestEngine:
             decision_type = RiskDecisionType.APPROVED
 
             for policy in spec.risk_policies:
+                # S0-T3: ForcedExitPolicy instances (e.g. GlobalStopPolicy)
+                # act on existing positions via check_exits (daily loop
+                # above), not as pre-trade gates — skip them here. Before
+                # this guard, mixing policy types crashed with
+                # AttributeError ('...GlobalStopPolicy' object has no
+                # attribute 'evaluate').
+                if not isinstance(policy, RiskPolicy):
+                    continue
                 # Get price for this asset
                 decision = policy.evaluate(candidate, snapshot, ctx)
                 all_reasons.extend(decision.reasons)

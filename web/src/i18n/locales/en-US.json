@@ -606,6 +606,12 @@
       "underperform_benchmark": "Underperformed Benchmark",
       "custom_stress_test": "Custom Time Range Stress Test",
       "run_stress_test": "Run Stress Test",
+      "stress": {
+        "empty": {
+          "title": "Stress test unavailable: no portfolio return data",
+          "hint": "This run produced no portfolio return data (no fills / portfolio snapshots not persisted). Check the Fills tab first to confirm the backtest produced trades, then come back for stress testing."
+        }
+      },
       "custom_range_results": "Custom Range Results",
       "scenario_comparison": "Scenario Comparison Summary",
       "scenario": "Scenario",
@@ -808,7 +814,20 @@
       },
       "empty": {
         "loading": "Loading TCA data...",
-        "no_data": "No trade data available for cost analysis"
+        "no_data": "No trade data available for cost analysis",
+        "not_generated": "Cost analysis not generated yet",
+        "not_generated_hint": "The automatic post-backtest analysis may still be running or may have failed. Trigger the analysis suite (TCA is generated once it completes), or retry later.",
+        "load_failed": "Failed to load cost analysis data"
+      },
+      "btn": {
+        "trigger_analysis": "Trigger Analysis",
+        "retry": "Retry"
+      },
+      "hint": {
+        "trigger_submitted": "Analysis job submitted — refresh once it completes"
+      },
+      "error": {
+        "trigger_failed": "Failed to trigger analysis: {{message}}"
       }
     },
     "overfitting": {

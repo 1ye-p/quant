@@ -1,8 +1,10 @@
 import { MetricCard } from '../../components/ui/MetricCard'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
+import { toast } from 'sonner'
 import { backtestsApi } from '@/lib/api'
+import { ApiError } from '@/lib/api/errors'
 import { queryKeys } from '@/lib/queryKeys'
 import type { BacktestFill } from '@/lib/types'
 import {
@@ -20,11 +22,13 @@ function fmt(n: unknown, digits = 2): string {
 export function BacktestTcaTab() {
   const { t } = useTranslation()
   const { id: selectedId } = useParams<{ id: string }>()
+  const queryClient = useQueryClient()
 
-  const { data: tcaData, isLoading } = useQuery({
+  const { data: tcaData, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.backtests.tca(selectedId!),
     queryFn: () => backtestsApi.getTca(selectedId!),
     enabled: !!selectedId,
+    retry: false, // 404 (analysis not generated) is a terminal state, not transient
   })
 
   // Fetch fills for per-asset and per-time breakdowns
@@ -34,10 +38,68 @@ export function BacktestTcaTab() {
     enabled: !!selectedId,
   })
 
+  // G5: 404 ≠ "no data" — the analysis run that produces TCA has not been
+  // generated (auto-analysis may still be running or have failed). Offer the
+  // way out: trigger the analysis suite, or retry once it should exist.
+  const notGenerated = error instanceof ApiError && error.status === 404
+
+  const analyzeMutation = useMutation({
+    mutationFn: () => backtestsApi.triggerAnalysis(selectedId!),
+    onSuccess: () => {
+      toast.info(t('component.tca.hint.trigger_submitted'))
+      void queryClient.invalidateQueries({ queryKey: queryKeys.backtests.tca(selectedId!) })
+    },
+    onError: (e: Error) => {
+      toast.error(t('component.tca.error.trigger_failed', { message: e.message }))
+    },
+  })
+
   if (!selectedId) return null
 
   if (isLoading) {
     return <div className="text-center text-gray-400 py-12">{t('component.tca.empty.loading')}</div>
+  }
+
+  if (notGenerated) {
+    return (
+      <div className="card p-8 text-center" data-testid="tca-not-generated">
+        <div className="text-gray-500 mb-2">{t('component.tca.empty.not_generated')}</div>
+        <p className="text-xs text-gray-400 mb-4">
+          {t('component.tca.empty.not_generated_hint')}
+        </p>
+        <div className="flex items-center justify-center gap-3">
+          <button
+            className="btn-primary"
+            onClick={() => analyzeMutation.mutate()}
+            disabled={analyzeMutation.isPending}
+            data-testid="tca-trigger-analysis"
+          >
+            {analyzeMutation.isPending
+              ? t('common.running')
+              : t('component.tca.btn.trigger_analysis')}
+          </button>
+          <button
+            className="btn-secondary"
+            onClick={() => refetch()}
+            data-testid="tca-retry"
+          >
+            {t('component.tca.btn.retry')}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="card p-8 text-center" data-testid="tca-error">
+        <div className="text-gray-500 mb-2">{t('component.tca.empty.load_failed')}</div>
+        <p className="text-xs text-gray-400 mb-4">{error.message}</p>
+        <button className="btn-secondary" onClick={() => refetch()} data-testid="tca-retry">
+          {t('component.tca.btn.retry')}
+        </button>
+      </div>
+    )
   }
 
   if (!tcaData) {
@@ -49,6 +111,16 @@ export function BacktestTcaTab() {
   const totalSlippage = Number(tcaData.total_slippage ?? 0)
   const totalCost = Number(tcaData.total_cost ?? 0)
   const numTrades = Number(tcaData.num_trades ?? 0)
+
+  // 200 with zero trades: analysis exists but the run produced no fills —
+  // distinct from 404 (analysis never generated).
+  if (numTrades === 0) {
+    return (
+      <div className="card p-8 text-center text-gray-400" data-testid="tca-no-fills">
+        {t('component.tca.empty.no_data')}
+      </div>
+    )
+  }
   const totalTurnover = Number(tcaData.total_turnover ?? 0)
 
   // Market impact = total cost - commission - stamp duty - slippage (residual)

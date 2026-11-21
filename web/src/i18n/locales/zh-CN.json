@@ -606,6 +606,12 @@
       "underperform_benchmark": "跑输基准",
       "custom_stress_test": "自定义时间区间压力测试",
       "run_stress_test": "运行压力测试",
+      "stress": {
+        "empty": {
+          "title": "压力测试不可用：无组合收益数据",
+          "hint": "该回测未产生组合收益数据（无 fills / 组合快照未落盘）。请先到「成交记录」页确认回测正常产出成交，再查看压力测试。"
+        }
+      },
       "custom_range_results": "自定义区间结果",
       "scenario_comparison": "情景对比汇总",
       "scenario": "情景",
@@ -808,7 +814,20 @@
       },
       "empty": {
         "loading": "正在加载交易成本分析数据...",
-        "no_data": "暂无成交数据可供成本分析"
+        "no_data": "暂无成交数据可供成本分析",
+        "not_generated": "交易成本分析未生成",
+        "not_generated_hint": "回测完成后的自动分析可能仍在运行或已失败。可触发分析套件（完成后将生成成本分析），或稍后重试。",
+        "load_failed": "交易成本分析数据加载失败"
+      },
+      "btn": {
+        "trigger_analysis": "触发分析",
+        "retry": "重试"
+      },
+      "hint": {
+        "trigger_submitted": "分析任务已提交，完成后请刷新查看"
+      },
+      "error": {
+        "trigger_failed": "触发分析失败：{{message}}"
       }
     },
     "overfitting": {

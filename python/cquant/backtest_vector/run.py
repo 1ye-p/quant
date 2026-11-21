@@ -581,7 +581,9 @@ class BacktestRunner:
         refit = WalkForwardRefit(
             base_spec=bt_spec,
             n_folds=wf_config.n_splits,
-            train_ratio=0.7,
+            # S0-T5 G4: API WalkForwardConfig.train_ratio 直达引擎折叠器
+            # （getattr 兜底：CLI/内部调用可能传非 pydantic 的 duck-typed 配置）
+            train_ratio=getattr(wf_config, "train_ratio", 0.7),
             gap_days=wf_config.gap_days,
             refit_callback=refit_callback,
             engine=self._engine,

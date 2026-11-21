@@ -537,8 +537,18 @@ def _assemble_risk_policies(
     if risk_limits.get("max_position_pct") is not None and "position_limit" not in resolved_names:
         entries.append(("position_limit", {"max_position_pct": risk_limits["max_position_pct"]}))
         resolved_names.add("position_limit")
-    if risk_limits.get("max_gross_leverage") is not None and "leverage_limit" not in resolved_names:
-        entries.append(("leverage_limit", {"max_gross_leverage": risk_limits["max_gross_leverage"]}))
+    # leverage_limit 仅在构成实际约束（< 1.0）时合成：
+    # - UI 默认 1.0 = 「不加杠杆」，对权重和 ≤ 1 的多头策略是结构性
+    #   成立的 no-op，合成只会让 pretrade 检查在换仓日双重计数误杀买单；
+    # - 用户显式选择 leverage_limit 策略（risk_policies 列表）时不受
+    #   此门槛限制，按原样构造。
+    max_gross_lev = risk_limits.get("max_gross_leverage")
+    if (
+        max_gross_lev is not None
+        and 0 < max_gross_lev < 1.0
+        and "leverage_limit" not in resolved_names
+    ):
+        entries.append(("leverage_limit", {"max_gross_leverage": max_gross_lev}))
 
     policies = []
     for name, params in entries:

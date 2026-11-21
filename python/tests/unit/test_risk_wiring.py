@@ -125,11 +125,12 @@ def inspect_source(module) -> str:
 
 class TestAssemblySemantics:
     def test_risk_limits_synthesis(self) -> None:
-        """config.risk_limits → 合成 position_limit / leverage_limit（未含时）。"""
+        """config.risk_limits → 合成 position_limit / leverage_limit（未含时；
+        leverage 仅在 < 1.0 构成实际约束时合成）。"""
         parsed = {
             "risk_policies": ["stop_loss"],
             "risk_policy_params": {"stop_loss": {"stop_loss_pct": 0.05}},
-            "risk_limits": {"max_position_pct": 0.05, "max_gross_leverage": 1.2},
+            "risk_limits": {"max_position_pct": 0.05, "max_gross_leverage": 0.8},
         }
         policies, _ = _assemble_risk_policies(None, parsed, "StaticTopN")
         types = {type(p) for p in policies}
@@ -137,7 +138,19 @@ class TestAssemblySemantics:
         pos = next(p for p in policies if isinstance(p, PositionLimitPolicy))
         assert pos._max_pct == pytest.approx(0.05)
         lev = next(p for p in policies if isinstance(p, LeverageLimitPolicy))
-        assert lev._max_leverage == pytest.approx(1.2)
+        assert lev._max_leverage == pytest.approx(0.8)
+
+    def test_risk_limits_leverage_noop_default_not_synthesized(self) -> None:
+        """UI 默认 max_gross_leverage=1.0（不加杠杆，多头结构性成立）不合成
+        ——避免 pretrade 双重计数在换仓日误杀买单。"""
+        parsed = {
+            "risk_policies": [],
+            "risk_policy_params": {},
+            "risk_limits": {"max_position_pct": 0.1, "max_gross_leverage": 1.0},
+        }
+        policies, _ = _assemble_risk_policies(None, parsed, "StaticTopN")
+        assert not any(isinstance(p, LeverageLimitPolicy) for p in policies)
+        assert any(isinstance(p, PositionLimitPolicy) for p in policies)
 
     def test_risk_limits_no_duplicate_when_explicit(self) -> None:
         """策略列表已含 position_limit 时不重复合成。"""
@@ -214,6 +227,7 @@ class TestEndpointGuard:
         from cquant.api_server import deps
         from cquant.api_server.app import app
 
+        monkeypatch.delenv("CQUANT_API_KEY", raising=False)
         monkeypatch.setenv("CQUANT_AUTH_MODE", "dev")
         app.dependency_overrides[deps.get_catalog] = lambda: _StubCatalog(
             {"strategy_type": "StaticTopN", "risk_policies": ["bogus_policy"],
@@ -234,6 +248,7 @@ class TestEndpointGuard:
         from cquant.api_server import deps
         from cquant.api_server.app import app
 
+        monkeypatch.delenv("CQUANT_API_KEY", raising=False)
         monkeypatch.setenv("CQUANT_AUTH_MODE", "dev")
         dsl_spec = {
             "name": "x", "universe": "all", "frequency": "daily",

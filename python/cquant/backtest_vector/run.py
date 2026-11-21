@@ -157,6 +157,9 @@ def _ensure_run_schema_extensions(catalog: Catalog) -> None:
         "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS is_walk_forward BOOLEAN DEFAULT FALSE",
         "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS n_folds INTEGER",
         "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS aggregated_metrics_json JSON",
+        # S0-T1 R5: per-fold failures recorded on the WF run row
+        # (schema also in sql/duckdb/gold.sql — DDL 归位规范).
+        "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS failed_folds_json JSON",
         "ALTER TABLE gold_portfolio_snapshots ADD COLUMN IF NOT EXISTS portfolio_return DOUBLE",
     ]:
         try:
@@ -581,19 +584,38 @@ class BacktestRunner:
         refit = WalkForwardRefit(
             base_spec=bt_spec,
             n_folds=wf_config.n_splits,
-            train_ratio=0.7,
+            train_ratio=0.7,  # S0-T1: explicit; not exposed via API yet
             gap_days=wf_config.gap_days,
             refit_callback=refit_callback,
             engine=self._engine,
+            # S0-T1 R3: window_type is now wired through (was a dead field):
+            # 'expanding' fixes each fold's train start at the range start,
+            # 'sliding' keeps the historical sliding train window.
+            window_type=getattr(wf_config, "window_type", "sliding"),
         )
 
         wf_result = refit.run()
+
+        # S0-T1 R5: fold-level failures must be visible, never silent.
+        failed_folds = [
+            {"fold_id": f.fold_id, "error": f.error}
+            for f in wf_result.folds
+            if not f.success
+        ]
+        for ff in failed_folds:
+            logger.warning("Fold %d failed: %s", ff["fold_id"], ff["error"])
+        if wf_result.folds and not wf_result.successful_folds:
+            raise RuntimeError(
+                "All walk-forward folds failed: "
+                + "; ".join(
+                    f"fold {ff['fold_id']}: {ff['error']}" for ff in failed_folds
+                )
+            )
 
         # Persist individual fold backtest runs for downstream consumers
         fold_results = []
         for fold in wf_result.folds:
             if not fold.success:
-                logger.warning("Fold %d failed: %s", fold.fold_id, fold.error)
                 continue
 
             # Run a full single backtest for the OOS period to get persisted fills/positions
@@ -619,7 +641,9 @@ class BacktestRunner:
 
         # Use WalkForwardRefit aggregated metrics (OOS-based, not just slice)
         aggregated = wf_result.summary()
-        run_id = self._persist_walk_forward_result(spec, fold_results, aggregated)
+        run_id = self._persist_walk_forward_result(
+            spec, fold_results, aggregated, failed_folds=failed_folds,
+        )
         return run_id
 
     @staticmethod
@@ -684,71 +708,6 @@ class BacktestRunner:
             )
 
         return _refit
-
-    @staticmethod
-    def _generate_splits_static(
-        dates: list[date],
-        wf,  # WalkForwardConfig
-        min_train_size: int = 2,
-    ) -> list[tuple[date, date, date, date]]:
-        """Generate (train_start, train_end, test_start, test_end) tuples."""
-        n = len(dates)
-        n_splits = wf.n_splits
-        gap_days = wf.gap_days
-
-        if wf.window_type == "expanding":
-            test_size = max(1, (n - min_train_size) // n_splits)
-            splits = []
-            for i in range(n_splits):
-                test_end_idx = n - (n_splits - i) * test_size
-                test_start_idx = max(test_end_idx - test_size, min_train_size)
-                train_end_idx = test_start_idx - 1
-
-                if gap_days > 0 and train_end_idx > 0:
-                    train_end = dates[train_end_idx]
-                    gap_target = date.fromordinal(train_end.toordinal() + gap_days)
-                    for j in range(test_start_idx, n):
-                        if dates[j] >= gap_target:
-                            test_start_idx = j
-                            break
-
-                if test_start_idx >= n or train_end_idx < 0:
-                    continue
-
-                splits.append((
-                    dates[0],
-                    dates[train_end_idx],
-                    dates[test_start_idx],
-                    dates[min(test_start_idx + test_size, n - 1)],
-                ))
-            return splits
-        else:
-            train_size = max(min_train_size, n // (n_splits + 1))
-            test_size = max(1, (n - train_size) // n_splits)
-            splits = []
-            for i in range(n_splits):
-                train_start_idx = i * test_size
-                train_end_idx = train_start_idx + train_size - 1
-                test_start_idx = train_end_idx + 1
-
-                if gap_days > 0:
-                    train_end = dates[train_end_idx]
-                    gap_target = date.fromordinal(train_end.toordinal() + gap_days)
-                    for j in range(test_start_idx, n):
-                        if dates[j] >= gap_target:
-                            test_start_idx = j
-                            break
-
-                if test_start_idx >= n:
-                    continue
-
-                splits.append((
-                    dates[train_start_idx],
-                    dates[train_end_idx],
-                    dates[test_start_idx],
-                    dates[min(test_start_idx + test_size, n - 1)],
-                ))
-            return splits
 
     def _train_fold_model(
         self, spec: BacktestRunSpec, train_start: date, train_end: date, fold_id: int
@@ -815,9 +774,26 @@ class BacktestRunner:
         return aggregated
 
     def _persist_walk_forward_result(
-        self, spec: BacktestRunSpec, fold_results: list[dict], aggregated: dict
+        self,
+        spec: BacktestRunSpec,
+        fold_results: list[dict],
+        aggregated: dict,
+        failed_folds: list[dict] | None = None,
     ) -> str:
-        """Persist walk-forward result to gold_backtest_runs + gold_wf_folds."""
+        """Persist walk-forward result to gold_backtest_runs + gold_wf_folds.
+
+        S0-T1 R1/G5: a walk-forward run with zero successful folds must never
+        be persisted as ``status='completed'`` — that is the silent-empty-result
+        bug. R5: partially failed folds are recorded in
+        ``gold_backtest_runs.failed_folds_json`` instead of being dropped.
+        """
+        if not fold_results:
+            raise RuntimeError(
+                f"Walk-forward run for strategy {spec.strategy_id} produced zero "
+                "successful folds — refusing to persist as completed "
+                f"(failed folds: {failed_folds or 'unknown'})"
+            )
+
         run_id = str(uuid.uuid4())
         now = datetime.now(tz=timezone.utc).isoformat()
 
@@ -826,12 +802,13 @@ class BacktestRunner:
         self._catalog.execute(
             "INSERT INTO gold_backtest_runs "
             "(run_id, engine, strategy_id, dataset_version, started_at, completed_at, status, "
-            " is_walk_forward, n_folds, aggregated_metrics_json, strategy_type) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)",
+            " is_walk_forward, n_folds, aggregated_metrics_json, strategy_type, failed_folds_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?)",
             [
                 run_id, "walk_forward", spec.strategy_id, spec.dataset_version,
                 now, now, True, len(fold_results), json.dumps(aggregated),
                 spec.strategy_type or "",
+                json.dumps(failed_folds) if failed_folds else None,
             ],
         )
 

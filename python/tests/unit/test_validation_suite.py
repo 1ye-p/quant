@@ -104,7 +104,11 @@ _RUN_TAGS: dict = {
 def catalog(tmp_path):
     cat = Catalog(db_path=tmp_path / "validation_suite_test.duckdb", repo_root=_REPO_ROOT)
     cat.initialize()
-    prices = _synthetic_prices(n_assets=6, n_days=20)
+    # 300 个交易日：S0-T1 后 from_backtest_result 从收益序列供给交易日历，
+    # 套件默认 WF 配置（n_folds=4, train_ratio=0.7, min_fold_days=20）至少
+    # 需要 268 个交易日才能切分；夹具必须走「可切分→折回测→0 成功折→
+    # returns_slice 兜底」的健康路径（旧行为吞切分错误成 completed 是 bug）。
+    prices = _synthetic_prices(n_assets=6, n_days=300)
     features = _synthetic_features(prices)
     conn = cat._get_conn()
     conn.register("_p", prices.with_columns(pl.lit("test").alias("source")).to_arrow())
@@ -191,7 +195,8 @@ class TestValidationSuiteEndToEnd:
         assert isinstance(ck["psr_pass"], bool)
         assert isinstance(ck["sensitivity_flat"], bool)
         assert ck["regime_cycles_sufficient"] is None
-        # 20 日数据太短，WF 0 成功折 → returns_slice 兜底：透传来源且不作真假判定
+        # 区间可切分但折回测因重建 spec 无 strategy 而失败（0 成功折）
+        # → returns_slice 兜底：透传来源且不作真假判定
         assert ck["fold_source"] == "returns_slice"
         assert ck["fold_stable"] is None
         assert suite["psr"] is not None and suite["dsr"] is not None
@@ -237,6 +242,52 @@ class TestValidationSuiteEndToEnd:
         ck = suite["checklist"]
         assert ck["fold_source"] == "walk_forward"
         assert isinstance(ck["fold_stable"], bool)
+
+    def test_short_range_wf_fails_explicitly_suite_degrades(self, catalog) -> None:
+        """S0-T1 新语义：短区间（< 所需交易日）→ wf 步明确 failed 且带原因，
+        套件整体优雅降级（job completed、其余步不受影响、checklist 三态 None）。
+        旧行为把切分失败吞成「completed + 0 折」，正是本次要修的 bug。
+        """
+        cat, prices = catalog
+        strategy = DSLStrategy(
+            spec=StrategyDSL.from_dict(_DSL_DICT, context=_VCTX),
+            factor_registry={"my_low_vol": object()},
+            top_n=3,
+        )
+        runner = BacktestRunner(cat)
+        # 只取前 18 个交易日（< 4 折所需的 268 个）
+        days = sorted(prices["trade_date"].unique().to_list())
+        run_id = runner.run(BacktestRunSpec(
+            dataset_version="v1",
+            strategy_id="dsl_my_low_vol_rotation",
+            strategy_type="DSL",
+            dsl_spec=_DSL_DICT,
+            feature_set_version="fsv_dsl",
+            start_date=days[0],
+            end_date=days[17],
+            initial_cash=Decimal("1_000_000"),
+            tags=_RUN_TAGS,
+            risk_policies=strategy.build_risk_policies(),
+        ))
+
+        resp = _run_suite_endpoint(cat, run_id)
+        job = asyncio.run(get_job_status(resp["job_id"], cat))
+        assert job["status"] == "completed", f"套件不应因 WF 短区间而炸: {job.get('error')}"
+
+        suite = _get_suite(cat, run_id)
+        steps = _steps_by_name(suite)
+        wf = steps["walk_forward"]
+        assert wf["status"] == "failed"
+        # 明确原因：错误信息点名所需交易日数（而非旧的无声空结果）
+        assert "交易日" in wf["error"]
+        assert "不可拆分" in wf["error"] or "不可切分" in wf["error"]
+        # 其余步骤优雅降级，不受 WF 失败影响
+        assert steps["psr_dsr"]["status"] == "completed"
+        assert steps["sensitivity"]["status"] == "completed"
+        # checklist 三态：无法计算 → None
+        ck = suite["checklist"]
+        assert ck["fold_source"] is None
+        assert ck["fold_stable"] is None
 
     def test_missing_run_404(self, catalog) -> None:
         cat, _ = catalog

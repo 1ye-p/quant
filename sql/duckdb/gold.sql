@@ -81,7 +81,10 @@ CREATE TABLE IF NOT EXISTS gold_backtest_runs (
     tags                JSON,
     is_walk_forward     BOOLEAN DEFAULT FALSE,
     n_folds             INTEGER,
-    aggregated_metrics_json JSON
+    aggregated_metrics_json JSON,
+    -- S0-T1 R5: walk-forward per-fold failures [{fold_id, error}] (NULL when
+    -- all folds succeeded). Populated by _persist_walk_forward_result.
+    failed_folds_json   JSON
 );
 
 -- ── Pre-trade risk decisions ───────────────────────────────────────────────────

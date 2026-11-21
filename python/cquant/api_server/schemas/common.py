@@ -29,11 +29,23 @@ class PaginatedResponse(BaseModel, Generic[T]):
 
 
 class WalkForwardConfig(BaseModel):
-    """Walk-forward rolling configuration for ML training and backtesting."""
+    """Walk-forward rolling configuration for ML training and backtesting.
+
+    S0-T1 R3 wiring status:
+    - ``n_splits`` / ``gap_days`` / ``window_type`` are consumed by
+      ``WalkForwardRefit`` (see backtest_vector/run.py ``_run_walk_forward``).
+    - ``step_days`` / ``purge_window`` are NOT implemented — the API rejects
+      non-default values with 400 (deprecated, kept for schema compatibility).
+    """
     n_splits: int = 3
     gap_days: int = 5
-    window_type: str = "expanding"  # "expanding" | "sliding"
+    # 'sliding' preserves the historical engine behaviour when omitted
+    # (window_type used to be a dead field; the pre-wiring production path
+    # always behaved as 'sliding').
+    window_type: str = "sliding"  # "expanding" | "sliding"
+    # deprecated: not wired to the engine — rejected unless default
     step_days: int | None = None
+    # deprecated: not wired to the engine — rejected unless default (0)
     purge_window: int = 0
 
 

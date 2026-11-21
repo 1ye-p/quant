@@ -598,6 +598,58 @@ async def create_backtest(
         except ValueError as e:
             raise HTTPException(status_code=422, detail=f"Invalid train_end_date format: {e}")
 
+    # ── S0-T1: walk-forward 提交预校验（400 快速失败，替代静默空结果）───────
+    if body.walk_forward is not None:
+        wf = body.walk_forward
+        # R3: 未接线字段显式拒绝（禁止死配置）
+        if wf.step_days is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="walk_forward.step_days 暂不支持（未接入引擎），请勿设置该字段",
+            )
+        if wf.purge_window != 0:
+            raise HTTPException(
+                status_code=400,
+                detail="walk_forward.purge_window 暂不支持（未接入引擎），请保持默认值 0",
+            )
+        if wf.window_type not in ("expanding", "sliding"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"walk_forward.window_type 必须为 'expanding' 或 'sliding'，"
+                       f"当前为 '{wf.window_type}'",
+            )
+        # 交易日切分预校验：按数据集实际交易日数判断区间是否可切分
+        # （train_ratio=0.7 与 _run_walk_forward 中的传参保持一致）。
+        try:
+            from cquant.bt_analyzer.walk_forward_refit import (
+                min_required_trading_days,
+            )
+
+            n_days_df = catalog.query(
+                "SELECT COUNT(DISTINCT trade_date) AS n FROM silver_prices_1d "
+                "WHERE trade_date >= ? AND trade_date <= ?",
+                [start.isoformat(), end.isoformat()],
+            )
+            n_trading_days = (
+                int(n_days_df["n"][0]) if not n_days_df.is_empty() else 0
+            )
+            required = min_required_trading_days(
+                n_folds=wf.n_splits,
+                train_ratio=0.7,
+                min_fold_days=20,
+                gap_days=wf.gap_days,
+            )
+        except Exception as exc:  # 预检失败不拦截提交，交给执行期显式报错
+            logger.warning("walk-forward precheck failed, deferring to run time: %s", exc)
+        else:
+            if n_trading_days < required:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"区间 {start}~{end} 按当前配置"
+                           f"（n_folds={wf.n_splits}, min_fold_days=20）不可切分："
+                           f"实际 {n_trading_days} 个交易日，至少需要约 {required} 个交易日",
+                )
+
     # Scoring run 校验 + 日期范围截断
     scoring_date_warning: str = ""
     if body.scoring_run_id:

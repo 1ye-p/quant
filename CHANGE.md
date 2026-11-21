@@ -5,6 +5,21 @@
 
 ---
 
+## [2026-11-21] S1-T4：双引擎 parity 扩充——真 parity 对象纠偏 + 四项结构性分歧存证（类型: test）
+
+- **执行**：backtest-engineer（worktree 隔离，WIP `d0a37c7`；前置 merge main 取得 S1-T1 止损语义）
+- **变更**（3 文件 +542/-48，零生产代码改动）：
+  - **真 parity 对象纠偏**：任务卡侦察假定「两引擎共用 AShareFillSimulator」——经核实不成立，`event_engine.py` 自行 `_execute_fill`（导入了 AShareFillSimulator 但从未使用）。真 parity 对象落地为 `EventDrivenEngine(event_engine.py) ↔ VectorBacktestEngine`
+  - **费用矩阵**（test_cost_parity.py Layer 1）：相同 (qty, price, side) 下两引擎费用成分**逐位一致**（exact 容差 0），parametrize 5×2 含最低佣金 5 元边界上下侧；rust 模块级 importorskip 降为逐测试 lazy skip（原连坐跳过整个文件）
+  - **一字板**（perf_equiv 管线新增 `build_limit_board_prices`，不改既有）：涨停买不进/跌停卖不出两引擎各自拦截路径 exact 断言（零成交）
+  - **恒等式改名**：`test_event_engine_fallback_parity` → `test_event_engine_fallback_smoke_not_parity`，显式标注「非 parity，仅回退冒烟」+ `event_engine_mode=vector_fallback` tag 断言
+- **发现的不一致（已按卡纪律停下上报，未改引擎语义、未放宽容差）**：D1 执行时点（vector next-bar T+1 vs event same-day T）；D2 撮合/sizing 基准（FillSimulator NAV 基准+0.98 缓冲+参与率约束 vs event 剩余现金基准）；D3 event 引擎不读 `rebalance_frequency`；D4 event 无 ForcedExitPolicy/check_exits 通路且风控 sizing 以剩余现金为基（满仓后 qty 取整 0 → 资产判为非目标 → 次日全卖，买卖 churn）。频率×策略 2×2 / 同计划全量 fills / fixed-stop 场景的全量 parity 断言以 `pytest.xfail` 存证（容差保持 0/1e-9，分歧消除自动 XPASS 转绿）
+- **验证**：`pytest python/tests/parity` 15 passed / 8 skipped（rust wheel，维持 skip 语义）/ 6 xfailed（全部带分歧编号与数值证据，如 NAV 1280527.62 vs 1334418.02）/ 0 failed
+- **风险与建议**：D1-D4 是引擎语义设计分歧而非单纯 bug——建议单独立卡决策「事件引擎是否对齐 vector 语义」（对齐项：next-bar、FillSimulator 复用、rebalance_frequency、forced-exit 通路），本卡 xfail 断言即该卡的验收测试
+- **关联**：`docs/plans/2026-11-11-s1-t4-parity-expansion.md` · S1-T1（前置，`7373fee`）
+
+---
+
 ## [2026-11-11] S1-T1：止损平仓语义复活——check_exits 死代码激活（类型: fix）
 
 - **执行**：backtest-engineer（worktree，TDD 红 `17631da` → 绿 `7373fee`）+ Team Lead（独立复测 21/21/合并，`18d7437`）

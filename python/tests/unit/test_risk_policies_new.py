@@ -182,3 +182,148 @@ class TestSectorLimitPolicy:
     def test_name(self) -> None:
         policy = SectorLimitPolicy()
         assert policy.name == "sector_limit"
+
+
+# ── S1-T1: stop-loss exit semantics revival (check_exits dead-code activation)
+#
+# Regression context: Fixed/Trailing/ATR stop policies implemented
+# ``check_exits`` but were NOT ``ForcedExitPolicy`` subclasses, so the
+# engine's daily forced-exit loop (engine.py:579-580) never collected them.
+# These tests lock the revived semantics: a mounted stop policy must
+# force-close positions via ``result.forced_exits`` / sell fills.
+
+from datetime import timedelta
+
+from cquant.backtest_vector.engine import (
+    BacktestResult,
+    BacktestSpec,
+    VectorBacktestEngine,
+)
+from cquant.backtest_vector.run import StaticTopNStrategy
+from cquant.riskguard.policies.atr_stop_loss import ATRStopLossPolicy
+from cquant.riskguard.policies.stop_loss import FixedStopLossPolicy
+
+_TOP_ASSET = "SSE:600000"
+
+
+def _stop_test_frames(price_path: list[float]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Build prices + constant-rank features for the stop-exit scenarios.
+
+    ``price_path`` is the close price of every asset per trading day
+    (identical cross-section → top-1 pick is always ``_TOP_ASSET``).
+    OHLC bands are tight around close so ATR stays ~TR_BAND.
+    """
+    assets = [_TOP_ASSET, "SSE:600001", "SSE:600002"]
+    rows = []
+    d = date(2025, 1, 6)  # Monday
+    for level in price_path:
+        while d.weekday() >= 5:
+            d += timedelta(days=1)
+        for j, a in enumerate(assets):
+            p = level + j * 0.01
+            rows.append({
+                "asset_id": a, "trade_date": d,
+                "open": p, "high": p + 0.5, "low": p - 0.5,
+                "close": p, "volume": 1e6, "amount": p * 1e6,
+                "is_suspended": False,
+            })
+        d += timedelta(days=1)
+    prices = pl.DataFrame(rows).sort("trade_date", "asset_id")
+    # strict descending rank: _TOP_ASSET is always the top-1 signal
+    features = prices.select(["asset_id", "trade_date"]).with_columns(
+        pl.when(pl.col("asset_id") == _TOP_ASSET).then(0.30)
+        .when(pl.col("asset_id") == "SSE:600001").then(0.20)
+        .otherwise(0.10).alias("momentum_60d")
+    )
+    return prices, features
+
+
+def _run_stop_backtest(
+    prices: pl.DataFrame, features: pl.DataFrame, policies: list,
+) -> BacktestResult:
+    engine = VectorBacktestEngine()
+    return engine.run(BacktestSpec(
+        strategy=StaticTopNStrategy(
+            strategy_id="tdd_stop", top_n=1, sort_factor="momentum_60d",
+        ),
+        prices=prices,
+        features=features,
+        start_date=prices["trade_date"].min(),
+        end_date=prices["trade_date"].max(),
+        risk_policies=policies,
+    ))
+
+
+class TestStopLossForcedExitRevival:
+    def test_fixed_stop_loss_forces_exit_and_zero_end_weight(self) -> None:
+        """fixed_stop_loss(-5%) mounted + -6% crash on the final day →
+        the asset appears in forced_exits and ends with weight 0."""
+        prices, features = _stop_test_frames([100.0] * 5 + [94.0])
+        result = _run_stop_backtest(
+            prices, features, [FixedStopLossPolicy(stop_pct=-0.05)],
+        )
+
+        exits = [e for e in result.forced_exits if e["asset_id"] == _TOP_ASSET]
+        assert exits, (
+            "fixed_stop_loss 必须通过 check_exits/forced-exit 循环触发平仓 "
+            f"(forced_exits={result.forced_exits})"
+        )
+        assert "fixed_stop_loss" in exits[0]["reason"]
+
+        # Sell fill for the force-exited asset exists
+        sells = result.fills.filter(
+            (pl.col("asset_id") == _TOP_ASSET) & (pl.col("side") == "sell")
+        )
+        assert not sells.is_empty(), "forced exit 必须产生卖出 fill"
+
+        # End-of-run weight for the asset is zero (or absent from positions)
+        last_day = prices["trade_date"].max()
+        end_pos = result.positions.filter(
+            (pl.col("trade_date") == last_day) & (pl.col("asset_id") == _TOP_ASSET)
+        )
+        assert end_pos.is_empty() or (end_pos["weight"] == 0.0).all(), (
+            f"期末权重必须为 0 (got {end_pos})"
+        )
+
+    def test_atr_stop_loss_forces_exit_with_precomputed_atr(self) -> None:
+        """ATRStopLossPolicy mounted → the engine's ATR precompute branch
+        (engine.py:856) actually runs and the ATR stop triggers a forced
+        exit (needs >=14 prior days for the 14d rolling ATR)."""
+        # 18 flat days (ATR ≈ 1.0), then crash to 94: stop = 100 - 2*1 = 98
+        prices, features = _stop_test_frames([100.0] * 18 + [94.0, 94.0])
+        result = _run_stop_backtest(
+            prices, features, [ATRStopLossPolicy(n_atr=2.0)],
+        )
+
+        atr_exits = [
+            e for e in result.forced_exits
+            if e["asset_id"] == _TOP_ASSET and e["reason"].startswith("atr_stop")
+        ]
+        assert atr_exits, (
+            "atr_stop 必须触发 forced exit（证明 atr_values 预计算分支被覆盖） "
+            f"(forced_exits={result.forced_exits})"
+        )
+
+    def test_fixed_stop_loss_still_rejects_adding_to_loser_pretrade(self) -> None:
+        """Pretrade semantics must not regress: a BUY into a position that
+        is already -6% (past the -5% stop) is still REJECTED (evaluate path,
+        engine.py pretrade loop keeps evaluating RiskPolicy instances)."""
+        policy = FixedStopLossPolicy(stop_pct=-0.05)
+        ctx = RiskContext(
+            as_of_date=date(2025, 1, 10),
+            portfolio_nav=Decimal("1_000_000"),
+            current_positions=pl.DataFrame({
+                "asset_id": [_TOP_ASSET],
+                "quantity": [1000.0],
+                "market_value": [100000.0],  # avg cost 100
+                "weight": [0.1],
+            }),
+        )
+        order = OrderIntent(
+            asset_id=_TOP_ASSET,
+            side=OrderSide.BUY,
+            requested_qty=Decimal("100"),
+            limit_price=Decimal("94.0"),  # -6% < -5%
+        )
+        decision = policy.evaluate(order, _make_snapshot(), ctx, price=94.0)
+        assert decision.decision == RiskDecisionType.REJECTED

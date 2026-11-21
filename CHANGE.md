@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-11-11] S0-T3：策略风控接线——risk_policies 死配置修复（类型: feat）
+
+- **执行**：platform-engineer（worktree，2 commits）+ Team Lead（越界补丁审查/独立复测/合并，`0d618c5`）
+- **变更**（7 文件 +784/-42）：
+  - 共享工厂 `riskguard/policies/factory.py`（10 键单一事实源，新增 `global_stop` 键）；risk.py 改薄封装
+  - `create_backtest` 装配链：Body 新字段 `risk_policies`（body>config>none）+ 名字/参数归一化（`stop_loss→fixed_stop_loss`、`stop_loss_pct→stop_pct`、`max_drawdown_pct` 符号翻转）+ risk_limits 并入（position_limit 无条件；leverage_limit 仅 <1.0 合成）+ DSL 豁免防双重风控 + `risk_source` tags 留痕 + 未知策略名 422
+  - 引擎两处最小补丁（worker 越界、Lead 已审）：RiskSnapshot `gross_leverage` 改真实持仓计算（原硬编码 1.0 会使 leverage_limit 拒绝一切买入）；pretrade 循环补 `isinstance(policy, RiskPolicy)` 守卫（混装 GlobalStopPolicy 原会 AttributeError）
+- **验证**：worker 29 用例 + **Lead 独立复跑 44/44 绿**；G3 冒烟三要素全过（risk_policy_states 落库非空 / 止损出场 fill 可观测 / 有无线控结果分叉 -0.0804 vs -0.0792）
+- **语义变化警告**：①**带 risk 配置的历史非 DSL 策略重跑结果会变**（此前风控恒未生效，结果虚高）——本批就是修这个；②UI 无条件写 risk_limits → 存量策略默认新增 position_limit；③risk.py 构造期错误从 500 → 422
+- **遗留**（另卡处理）：FixedStopLoss 非 ForcedExitPolicy 子类致引擎 forced-exit 循环 isinstance 分支死代码；`_persist_risk_policy_states` 仅 Trailing 有 get_state
+- **关联**：`docs/plans/2026-11-11-s0-t3-risk-policy-wiring.md` · 审计依据 `docs/research/2026-11-10-config-surface-audit.md` 风险#1
+
+---
+
 ## [2026-11-11] S0-T1 + S0-T6 合并：WF 滑窗空结果修复 + ML trainer 白名单（类型: fix/feat）
 
 - **执行**：backtest-engineer ×2（主体实施 + 中断后调和）、platform-engineer（T6）、Team Lead（QA 对照裁决/测试基建修复/合并）· worktree 隔离全流程；两次 API 中断（429[1113]→1311 模型资源包错配）后抢救完成

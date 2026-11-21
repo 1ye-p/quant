@@ -231,6 +231,12 @@ async def create_universe(body: UniverseCreateBody, catalog: CatalogDep) -> dict
     import json
     import uuid
 
+    # S0-T4: 空池显式拒绝（G5）——存进去的空池只会在回测时才报错
+    if not body.asset_ids:
+        raise HTTPException(
+            status_code=422,
+            detail="asset_ids 不能为空——自定义股票池至少包含一个代码",
+        )
     _ensure_universe_table(catalog)
     universe_id = f"custom_{uuid.uuid4().hex[:8]}"
     catalog.execute(

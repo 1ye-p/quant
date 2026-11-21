@@ -749,11 +749,16 @@ class BacktestRunner:
             return pl.DataFrame()
         if df["trade_date"].dtype == pl.Utf8:
             df = df.with_columns(pl.col("trade_date").str.to_date())
-        return df.pivot(
+        wide = df.pivot(
             index=["asset_id", "trade_date"],
             on="factor_name",
             values="value",
         )
+        # S0-T4: WF 折内训练特征同样收敛到自定义池
+        pool = self._custom_pool_assets(spec)
+        if pool is not None:
+            wide = wide.filter(pl.col("asset_id").is_in(pool))
+        return wide
 
     def _aggregate_fold_metrics(self, fold_results: list[dict]) -> dict:
         """Aggregate metrics across walk-forward folds."""
@@ -1117,6 +1122,25 @@ class BacktestRunner:
             df = _handle_delisting(df, spec.end_date)
         return df
 
+    def _custom_pool_assets(self, spec: BacktestRunSpec) -> list[str] | None:
+        """S0-T4: 自定义池（临时/保存）解析出的资产集合；非自定义池返回 None。
+
+        供 prices 与 features 两处共用同一解析（features 不过滤时，权重/
+        排序面仍会是全市场——「接了线还是跑全市场」的另一半）。
+        """
+        from cquant.backtest_vector.universe import (
+            resolve_explicit_assets,
+            resolve_universe,
+        )
+
+        if spec.custom_asset_ids:
+            return resolve_explicit_assets(self._catalog, spec.custom_asset_ids)
+        uid = getattr(spec, "universe_id", "all") or "all"
+        if uid.startswith("custom_"):
+            resolved = resolve_universe(self._catalog, uid)
+            return resolved or None
+        return None
+
     def _load_features(self, spec: BacktestRunSpec) -> pl.DataFrame | None:
         # If scoring_run_id is set, load from cross-sectional scores
         if spec.scoring_run_id:
@@ -1129,6 +1153,12 @@ class BacktestRunner:
                 return None
             if df["trade_date"].dtype == pl.Utf8:
                 df = df.with_columns(pl.col("trade_date").str.to_date())
+            # S0-T4: 打分面同样收敛到自定义池（排序信号不得来自池外）
+            pool = self._custom_pool_assets(spec)
+            if pool is not None:
+                df = df.filter(pl.col("asset_id").is_in(pool))
+                if df.is_empty():
+                    return None
             return df
 
         if not spec.feature_set_version:
@@ -1154,6 +1184,11 @@ class BacktestRunner:
             on="factor_name",
             values="value",
         )
+        # S0-T4: 特征面收敛到自定义池——prices 过滤而 features 不过滤时，
+        # 排序/权重面仍是全市场（含零权重持仓噪声与池外选股风险）
+        pool = self._custom_pool_assets(spec)
+        if pool is not None:
+            wide = wide.filter(pl.col("asset_id").is_in(pool))
         return wide
 
     def _dsl_validation_context(self):

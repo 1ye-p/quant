@@ -733,22 +733,41 @@ async def create_backtest(
     universe_id = _resolve_request_universe(body.universe_id, dsl_spec, parsed)
     # ── S0-T4: 自定义股票池双路径装配 ─────────────────────────────────────
     # 路径 1（临时池主路径）：body.custom_asset_ids 显式资产列表，不持久化。
+    # body 未显式时继承策略配置的 custom_asset_ids（StrategyBuilder 保存的
+    # 自定义池——与 factor_weights 同一 config-priority 语义）。
     # 路径 2（保存池）：universe_id 为 custom_* 前缀 → 引擎从
     # meta_custom_universes 查表解析；此处 fail-fast 校验存在性（404），
     # 不把「池不存在」留到异步 job 里才失败。
     custom_asset_ids: list[str] | None = None
-    if body.custom_asset_ids is not None:
-        if not body.custom_asset_ids:
+    config_custom_ids = parsed.get("custom_asset_ids")
+    if body.custom_asset_ids is not None or config_custom_ids is not None:
+        source = (
+            "body.custom_asset_ids"
+            if body.custom_asset_ids is not None
+            else "策略配置 custom_asset_ids"
+        )
+        raw_ids = (
+            body.custom_asset_ids
+            if body.custom_asset_ids is not None
+            else config_custom_ids
+        )
+        if not raw_ids:
             raise HTTPException(
                 status_code=422,
-                detail="custom_asset_ids 不能为空列表——空股票池不会被"
-                       "静默回退全市场，请提供至少一个股票代码",
+                detail=f"{source} 不能为空列表——空股票池不会被"
+                       f"静默回退全市场，请提供至少一个股票代码",
             )
         if body.universe_id != "all":
             raise HTTPException(
                 status_code=422,
                 detail=f"custom_asset_ids 与 universe_id('{body.universe_id}') "
                        f"互斥，两者同传语义不明——请只保留其一",
+            )
+        if parsed.get("universe_id", "all") not in (None, "all"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"custom_asset_ids 与策略配置 universe_id"
+                       f"('{parsed.get('universe_id')}') 互斥——请只保留其一",
             )
         dsl_universe_conflict = (dsl_spec or {}).get("universe", "all")
         if dsl_universe_conflict != "all":
@@ -760,7 +779,7 @@ async def create_backtest(
         # 归一化：strip / 去空 / 保序去重
         seen_ids: set[str] = set()
         custom_asset_ids = []
-        for raw_id in body.custom_asset_ids:
+        for raw_id in raw_ids:
             aid = str(raw_id).strip()
             if aid and aid not in seen_ids:
                 seen_ids.add(aid)

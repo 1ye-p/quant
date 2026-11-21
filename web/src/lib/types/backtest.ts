@@ -122,6 +122,8 @@ export const BacktestCreateParamsSchema = z.object({
   sub_strategy_configs: z.array(z.record(z.unknown())).optional(),
   combo_method: z.string().optional(),
   universe_id: z.string().optional(),
+  // S0-T4: 临时自定义股票池（与 universe_id 互斥）
+  custom_asset_ids: z.array(z.string()).optional(),
   scoring_run_id: z.string().optional(),
   custom_weights: z.record(z.number()).optional(),
   benchmark_asset_id: z.string().optional(),

@@ -22,7 +22,6 @@
     "running": "运行中...",
     "elapsed_seconds": "已用时 {{s}} 秒",
     "stage_queued": "排队中（等待执行槽位）",
-
     "stage_running": "运行中",
     "stage_loading": "加载数据",
     "stage_signals": "生成信号",
@@ -1197,7 +1196,9 @@
       },
       "warning": {
         "slow_combo": "最慢组合：全市场 × 日频调仓。建议新用户先试「沪深300 + 每周」组合，速度快得多。",
-        "universe_override": "策略定义的股票池为「{{dsl}}」，当前已改选「{{current}}」：回测将按当前选择执行，并记录 universe_override 留痕。"
+        "universe_override": "策略定义的股票池为「{{dsl}}」，当前已改选「{{current}}」：回测将按当前选择执行，并记录 universe_override 留痕。",
+        "custom_assets_empty": "请输入至少一个股票代码后再提交（空列表不会回退全市场）",
+        "custom_assets_count": "已识别 {{n}} 只股票，回测将只运行这些股票"
       }
     },
     "backtests": {

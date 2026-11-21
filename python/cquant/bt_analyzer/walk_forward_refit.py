@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 import numpy as np
@@ -140,6 +140,7 @@ class WalkForwardRefit:
         engine: VectorBacktestEngine | None = None,
         min_fold_days: int = 20,
         window_type: str = "sliding",
+        trading_dates: list[date] | pl.DataFrame | pl.Series | None = None,
     ) -> None:
         """Initialize walk-forward re-fit analyzer.
 
@@ -158,6 +159,11 @@ class WalkForwardRefit:
             window_type: ``"sliding"`` — each fold's train window slides
                 forward (historical behaviour); ``"expanding"`` — every
                 fold's train window starts at the range start and grows.
+            trading_dates: Explicit trading calendar for fold splitting.
+                When provided it takes precedence over ``base_spec.prices``
+                (S0-T1 调和：``from_backtest_result`` 重建的 spec 无 prices，
+                交易日历由 result 的收益序列日期供给，否则切分永远得到
+                0 个交易日）。
         """
         if n_folds < 2:
             raise ValueError("n_folds must be >= 2")
@@ -176,9 +182,34 @@ class WalkForwardRefit:
         self._engine = engine or VectorBacktestEngine()
         self._min_fold_days = min_fold_days
         self._window_type = window_type
+        self._trading_dates_override = self._normalize_trading_dates(trading_dates)
+
+    @staticmethod
+    def _normalize_trading_dates(
+        trading_dates: list[date] | pl.DataFrame | pl.Series | None,
+    ) -> list[date] | None:
+        """Normalize an explicit trading-calendar input to sorted unique dates.
+
+        Accepts a plain list of dates or a DataFrame/Series with a
+        ``trade_date`` column (or being a date Series). Returns None when the
+        input is None so the prices-derived fallback stays active.
+        """
+        if trading_dates is None:
+            return None
+        if isinstance(trading_dates, pl.DataFrame):
+            if "trade_date" not in trading_dates.columns or trading_dates.is_empty():
+                return None
+            values = trading_dates.get_column("trade_date").to_list()
+        elif isinstance(trading_dates, pl.Series):
+            values = trading_dates.to_list()
+        else:
+            values = list(trading_dates)
+        return sorted({d.date() if isinstance(d, datetime) else d for d in values})
 
     def _trading_dates(self, start: date, end: date) -> list[date]:
-        """Sorted unique trading dates from ``base_spec.prices`` in [start, end]."""
+        """Trading dates in [start, end]: explicit calendar if given, else prices."""
+        if self._trading_dates_override is not None:
+            return [d for d in self._trading_dates_override if start <= d <= end]
         prices = self._base_spec.prices
         if prices is None or prices.is_empty() or "trade_date" not in prices.columns:
             return []
@@ -542,10 +573,19 @@ class WalkForwardRefit:
         Returns:
             WalkForwardResult.
         """
+        # S0-T1 调和：重建的 spec（如 validation-suite 的 _ReconstructedSpec）
+        # 不带 prices，交易日历改由 result 的收益序列日期供给，否则
+        # _split_dates 会报「实际 0 个交易日」的假错误。
+        returns_df = getattr(result, "portfolio_returns", None)
+        trading_dates: list[date] | None = None
+        if isinstance(returns_df, pl.DataFrame) and not returns_df.is_empty() and "trade_date" in returns_df.columns:
+            trading_dates = returns_df.get_column("trade_date").to_list()
+
         refit = WalkForwardRefit(
             base_spec=result.spec,
             n_folds=n_folds,
             train_ratio=train_ratio,
             refit_callback=refit_callback,
+            trading_dates=trading_dates,
         )
         return refit.run()

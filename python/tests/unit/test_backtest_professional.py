@@ -550,6 +550,22 @@ class TestWalkForwardResult:
 class TestWalkForwardRefit:
     """Tests for WalkForwardRefit."""
 
+    @staticmethod
+    def _synthetic_prices(n_days: int = 420, start: date = date(2024, 1, 1)) -> pl.DataFrame:
+        """合成交易日历（跳过周末）：S0-T1 后 _split_dates 按真实交易日切分，
+        spec 必须携带带 trade_date 列的 prices，否则切分正确地拒绝。"""
+        d = start
+        dates = []
+        while len(dates) < n_days:
+            if d.weekday() < 5:
+                dates.append(d)
+            d += timedelta(days=1)
+        return pl.DataFrame({
+            "asset_id": ["SSE:600000"] * n_days,
+            "trade_date": dates,
+            "close": [50.0] * n_days,
+        })
+
     def _create_mock_engine(self, n_results: int = 5):
         """Create a mock engine that returns success results."""
         engine = MagicMock()
@@ -591,14 +607,58 @@ class TestWalkForwardRefit:
             WalkForwardRefit(base_spec=spec, train_ratio=0.95)
 
     def test_split_dates(self):
-        """Should split dates into correct number of folds."""
+        """S0-T1 语义：按 prices 的真实交易日切分，且必须可切分才返回。
+
+        420 个合成交易日足以按默认配置（n_folds=5, train_ratio=0.7,
+        min_fold_days=20 → 至少 335 个交易日）切满 5 折；无 prices 的 spec
+        现在被明确拒绝（不再静默吞成空结果）。
+        """
+        prices = self._synthetic_prices(420)
         spec = MagicMock()
-        spec.start_date = date(2024, 1, 1)
-        spec.end_date = date(2024, 12, 31)
+        spec.start_date = prices["trade_date"].min()
+        spec.end_date = prices["trade_date"].max()
+        spec.prices = prices
 
         refit = WalkForwardRefit(base_spec=spec, n_folds=5, train_ratio=0.7)
-        folds = refit._split_dates(date(2024, 1, 1), date(2024, 12, 31))
-        assert len(folds) <= 5  # May be fewer if date range is short
+        folds = refit._split_dates(spec.start_date, spec.end_date)
+        assert len(folds) == 5
+
+        calendar = prices["trade_date"].to_list()
+        # 交易日切分：所有折边界都来自日历中的真实交易日
+        for train_start, train_end, test_start, test_end in folds:
+            assert train_start in calendar
+            assert train_end in calendar
+            assert test_start in calendar
+            assert test_end in calendar
+            assert train_start <= train_end < test_start <= test_end
+        # 折间时序递进，覆盖整个区间
+        assert folds[0][0] == spec.start_date
+        assert folds[-1][3] == spec.end_date
+
+        # 无 prices（也无显式交易日历）→ 明确拒绝
+        bare = MagicMock()
+        bare.prices = pl.DataFrame()
+        with pytest.raises(ValueError, match="不可切分"):
+            WalkForwardRefit(base_spec=bare, n_folds=5, train_ratio=0.7)._split_dates(
+                spec.start_date, spec.end_date
+            )
+
+    def test_split_dates_window_type_semantics(self):
+        """window_type：sliding 折训练窗前移；expanding 每折都从区间起点起。"""
+        prices = self._synthetic_prices(420)
+        spec = MagicMock()
+        spec.start_date = prices["trade_date"].min()
+        spec.end_date = prices["trade_date"].max()
+        spec.prices = prices
+
+        sliding = WalkForwardRefit(base_spec=spec, n_folds=5, train_ratio=0.7, window_type="sliding")._split_dates(spec.start_date, spec.end_date)
+        expanding = WalkForwardRefit(base_spec=spec, n_folds=5, train_ratio=0.7, window_type="expanding")._split_dates(spec.start_date, spec.end_date)
+
+        # Expanding：每折训练窗起点固定在区间首日
+        assert all(f[0] == spec.start_date for f in expanding)
+        # Sliding：后续折训练窗起点后移，且两种模式折边界不同
+        assert sliding[1][0] > sliding[0][0]
+        assert sliding[1][0] != expanding[1][0]
 
     def test_run_basic(self):
         """Should run walk-forward analysis successfully."""
@@ -606,6 +666,8 @@ class TestWalkForwardRefit:
         spec.start_date = date(2024, 1, 1)
         spec.end_date = date(2025, 12, 31)  # Long enough for folds
         spec.extra = {}
+        spec.cancel_event = None
+        spec.prices = self._synthetic_prices(420)
 
         engine = self._create_mock_engine(10)  # Enough for train + test runs
 
@@ -627,6 +689,8 @@ class TestWalkForwardRefit:
         spec.start_date = date(2024, 1, 1)
         spec.end_date = date(2025, 12, 31)
         spec.extra = {}
+        spec.cancel_event = None
+        spec.prices = self._synthetic_prices(420)
 
         callback = MagicMock(side_effect=lambda s, ts, te: s)
 
@@ -650,6 +714,8 @@ class TestWalkForwardRefit:
         spec.start_date = date(2024, 1, 1)
         spec.end_date = date(2025, 12, 31)
         spec.extra = {}
+        spec.cancel_event = None
+        spec.prices = self._synthetic_prices(420)
 
         engine = MagicMock()
         engine.run.side_effect = Exception("Backtest failed")

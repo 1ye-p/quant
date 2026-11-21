@@ -190,7 +190,11 @@ def cmd_backtest(args: argparse.Namespace) -> None:
     """Handle 'backtest' command."""
     from decimal import Decimal
 
-    from cquant.backtest_vector.run import BacktestRunner, BacktestRunSpec
+    from cquant.backtest_vector.run import (
+        DEFAULT_BENCHMARK_ASSET_ID,
+        BacktestRunner,
+        BacktestRunSpec,
+    )
     from cquant.core.toml_config import get_backtest_defaults
 
     toml_defaults = get_backtest_defaults()
@@ -205,11 +209,22 @@ def cmd_backtest(args: argparse.Namespace) -> None:
         else:
             initial_cash = Decimal(str(toml_defaults.get("initial_cash", 1_000_000)))
 
-        # benchmark: 命令行 > TOML > 空字符串
-        benchmark_asset_id = (
-            getattr(args, "benchmark", None)
-            or toml_defaults.get("benchmark", "")
-        )
+        # S1-T2 benchmark: 命令行 > TOML > 默认沪深300（与 API Body 默认一致）。
+        # 显式空串（--benchmark ""）= 无基准（benchmark=none，不回落）。
+        cli_benchmark = getattr(args, "benchmark", None)
+        toml_benchmark = toml_defaults.get("benchmark", "")
+        if cli_benchmark is not None and cli_benchmark != "":
+            benchmark_asset_id = cli_benchmark
+            benchmark_tag = "explicit"
+        elif cli_benchmark == "":
+            benchmark_asset_id = ""
+            benchmark_tag = "none"
+        elif toml_benchmark:
+            benchmark_asset_id = toml_benchmark
+            benchmark_tag = "explicit"
+        else:
+            benchmark_asset_id = DEFAULT_BENCHMARK_ASSET_ID
+            benchmark_tag = "default"
 
         spec = BacktestRunSpec(
             dataset_version=args.dataset_version,
@@ -221,6 +236,7 @@ def cmd_backtest(args: argparse.Namespace) -> None:
             sort_factor=args.sort_factor,
             initial_cash=initial_cash,
             benchmark_asset_id=benchmark_asset_id,
+            tags={"benchmark": benchmark_tag},
         )
 
         run_id = runner.run(spec)
@@ -750,7 +766,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--benchmark",
         type=str,
         default=None,
-        help="基准指数 asset_id（默认从 backtest.toml 的 portfolio.benchmark 加载）",
+        help="基准指数 asset_id（命令行 > backtest.toml 的 portfolio.benchmark > 默认 SSE:000300；显式传空串禁用基准）",
     )
     backtest_parser.set_defaults(func=cmd_backtest)
 

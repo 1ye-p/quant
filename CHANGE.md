@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-11-11] S0-T4：自定义股票池闭环（类型: feat）
+
+- **执行**：platform-engineer（worktree，2 commits）+ Team Lead（独立复测/合并）
+- **变更**（10 文件 +681/-11）：临时池主路径 `BacktestCreateBody.custom_asset_ids`（body>config 继承、互斥/空值 422）；引擎**四面过滤**（prices/features/WF 折内训练面/scoring 面）——G3 冒烟抓到 features 面泄漏（只滤价格时持仓仍含全市场）并修复；保存池孤岛激活（`custom_*` 查 `meta_custom_universes`、GET /universes 并入 custom 条目）；前端删除两处 `'custom'?'all'` 静默替换、空列表禁用提交+已识别计数、i18n 同步
+- **验证**：Lead 独立复测 13/13 绿；grep 静默替换零命中；G3 冒烟：3 目标股提交 → signal_details/positions/fills 的 DISTINCT asset ⊆ 目标集（对照股与 880 指数零出现）；前端 tsc exit 0 + vitest 239 绿（worker 侧）
+- **语义说明**：无行情/指数代码在自定义池中被剔除并 warning（UI 有已识别计数提示）——typo 缩池可见但非 422；`_load_features` 特征面过滤暂仅对自定义池启用（preset 池维持既有行为，是否推广待 Lead 决策）
+- **关联**：`docs/plans/2026-11-11-s0-t4-custom-universe-closure.md` · 审计依据风险#2/#10
+
+---
+
 ## [2026-11-11] S0-T3：策略风控接线——risk_policies 死配置修复（类型: feat）
 
 - **执行**：platform-engineer（worktree，2 commits）+ Team Lead（越界补丁审查/独立复测/合并，`0d618c5`）

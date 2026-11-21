@@ -2,6 +2,10 @@
 
 from cquant.riskguard.policies.atr_stop_loss import ATRStopLossPolicy, compute_atr
 from cquant.riskguard.policies.base import RiskPolicy
+from cquant.riskguard.policies.factory import (
+    SUPPORTED_RISK_POLICIES,
+    build_risk_policy,
+)
 from cquant.riskguard.policies.drawdown_breaker import DrawdownBreakerPolicy
 from cquant.riskguard.policies.factor_exposure_limit import FactorExposureLimitPolicy
 from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
@@ -25,6 +29,8 @@ __all__ = [
     "PositionLimitPolicy",
     "RiskPolicy",
     "SectorLimitPolicy",
+    "SUPPORTED_RISK_POLICIES",
     "TrailingStopLossPolicy",
+    "build_risk_policy",
     "compute_atr",
 ]

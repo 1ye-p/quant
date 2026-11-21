@@ -294,6 +294,12 @@ class BacktestCreateBody(BaseModel):
     breakout_config: dict | None = None
     # Rebalance frequency (P0'): '1d' | '1w' | '1mo' (first trading day of week/month)
     rebalance_frequency: Literal["1d", "1w", "1mo"] = "1d"
+    # Risk policies (S0-T3): elements {"name": str, "params": dict}. None =
+    # inherit the strategy config's risk_policies/risk_policy_params; an
+    # explicit list overrides for this single run. DSL strategies are
+    # exempt (they own their risk section — rejected here to avoid
+    # double risk control).
+    risk_policies: list[dict] | None = None
 
 
 def _run_backtest(catalog, spec):
@@ -421,6 +427,128 @@ def _load_metrics(path: pathlib.Path) -> dict:
         return json.load(f)
 
 
+# ── S0-T3: risk policy wiring ────────────────────────────────────────────────
+# Before S0-T3 the UI-written config keys ``risk_policies`` /
+# ``risk_policy_params`` / ``risk_limits`` were never read by
+# ``create_backtest`` — non-DSL backtests ran with spec.risk_policies == []
+# (no risk control at all) and results were systematically inflated.
+
+# UI quick-fill name → shared-factory name (StrategyBuilder.tsx uses the
+# short "stop_loss" label for what the factory calls "fixed_stop_loss").
+_RISK_NAME_ALIASES = {"stop_loss": "fixed_stop_loss"}
+
+
+def _normalize_risk_policy_entry(name: str, params: dict) -> tuple[str, dict]:
+    """Normalize one UI/body policy entry to the shared factory's contract.
+
+    Name aliases:
+    - ``stop_loss`` → ``fixed_stop_loss``
+
+    Parameter aliases (UI quick-fill shapes → constructor kwargs):
+    - fixed_stop_loss: ``stop_loss_pct`` (any sign, e.g. 0.05) →
+      ``stop_pct`` (abs — the factory re-applies the negative sign)
+    - drawdown_breaker: ``max_drawdown_pct`` (positive pct, e.g. 0.15) →
+      ``max_drawdown`` (negative)
+
+    Everything else (incl. ``global_stop``) passes through unchanged —
+    the UI GlobalRiskConfig already stores constructor-native signs.
+    """
+    canonical = _RISK_NAME_ALIASES.get(name, name)
+    params = dict(params or {})
+    if canonical == "fixed_stop_loss" and "stop_loss_pct" in params:
+        params["stop_pct"] = abs(params.pop("stop_loss_pct"))
+    elif canonical == "drawdown_breaker" and "max_drawdown_pct" in params:
+        params["max_drawdown"] = -abs(params.pop("max_drawdown_pct"))
+    return canonical, params
+
+
+def _assemble_risk_policies(
+    body_policies: list[dict] | None,
+    parsed: dict,
+    strategy_type: str,
+) -> tuple[list, str]:
+    """Assemble RiskPolicy instances for a backtest run (S0-T3).
+
+    Source priority (mirrors factor_weights semantics):
+    1. ``body_policies`` explicit (``[{name, params}]``) → ``"body"``
+    2. strategy config ``risk_policies`` (list of names) +
+       ``risk_policy_params`` (``{name: params}``) → ``"config"``
+    3. none → ``"none"`` (empty list)
+
+    Additional rules:
+    - DSL strategies are exempt: their risk section is built by
+      ``DSLStrategy.build_risk_policies`` in the engine (run.py falls back
+      to it when spec.risk_policies is empty) — assembling here too would
+      double-apply risk control. Explicit body policies on a DSL strategy
+      are rejected (silent ignore would be a dead config).
+    - ``config.risk_limits`` (``{max_position_pct, max_gross_leverage}``,
+      always written by StrategyBuilder) is merged in as synthesized
+      ``position_limit`` / ``leverage_limit`` policies when the resolved
+      policy list doesn't already contain them.
+
+    Returns ``(policies, risk_source)``; risk_source ∈ dsl|body|config|none
+    and is stamped into the run tags for traceability.
+
+    Raises:
+        ValueError: unknown policy name or invalid constructor params —
+        caller translates to HTTP 422 so failures never land inside the
+        async background job.
+    """
+    from cquant.riskguard.policies import build_risk_policy
+
+    if strategy_type == "DSL":
+        if body_policies is not None:
+            raise ValueError(
+                "DSL 策略通过 DSL risk 段管理风控，不支持 body.risk_policies "
+                "（避免双重风控）；请把风控写进 DSL spec 的 risk 段"
+            )
+        return [], "dsl"
+
+    entries: list[tuple[str, dict]] = []
+    if body_policies is not None:
+        for item in body_policies:
+            if not isinstance(item, dict) or not item.get("name"):
+                raise ValueError(
+                    f"risk_policies 元素必须为 {{name, params}} 形状，got: {item!r}"
+                )
+            entries.append(
+                _normalize_risk_policy_entry(str(item["name"]), item.get("params") or {})
+            )
+        source = "body"
+    else:
+        cfg_names = parsed.get("risk_policies") or []
+        if isinstance(cfg_names, str):
+            cfg_names = [cfg_names]
+        cfg_params = parsed.get("risk_policy_params") or {}
+        for raw in cfg_names:
+            if isinstance(raw, dict):
+                # legacy/tolerated: config entries may carry inline params
+                name, params = str(raw.get("name", "")), raw.get("params") or {}
+                if not name:
+                    raise ValueError(f"risk_policies 配置项缺少 name: {raw!r}")
+            else:
+                name, params = str(raw), cfg_params.get(str(raw), {})
+            entries.append(_normalize_risk_policy_entry(name, params))
+        source = "config" if entries else "none"
+
+    # risk_limits 并入（策略级兜底限制，body/config 路径均生效）
+    resolved_names = {name for name, _ in entries}
+    risk_limits = parsed.get("risk_limits") or {}
+    if risk_limits.get("max_position_pct") is not None and "position_limit" not in resolved_names:
+        entries.append(("position_limit", {"max_position_pct": risk_limits["max_position_pct"]}))
+        resolved_names.add("position_limit")
+    if risk_limits.get("max_gross_leverage") is not None and "leverage_limit" not in resolved_names:
+        entries.append(("leverage_limit", {"max_gross_leverage": risk_limits["max_gross_leverage"]}))
+
+    policies = []
+    for name, params in entries:
+        try:
+            policies.append(build_risk_policy(name, params))
+        except ValueError as exc:
+            raise ValueError(f"风控策略 '{name}' 构造失败: {exc}") from exc
+    return policies, source
+
+
 @router.post("", status_code=201)
 async def create_backtest(
     body: BacktestCreateBody,
@@ -488,6 +616,17 @@ async def create_backtest(
 
     model_version = body.model_version or parsed.get("model_id", "")
     label_name = body.label_name if body.label_name != "ret_5d" else parsed.get("label_name", "ret_5d")
+
+    # S0-T3: risk policy assembly — body explicit > strategy config > none.
+    # DSL exempt (own risk section). Unknown names / bad params → 422 here,
+    # never inside the async job.
+    try:
+        risk_policies, risk_source = _assemble_risk_policies(
+            body.risk_policies, parsed, strategy_type
+        )
+    except ValueError as e:
+        logger.warning("risk_policies 装配失败 (strategy=%s): %s", body.strategy_id, e)
+        raise HTTPException(status_code=422, detail=str(e))
 
     # ── One-click ML train+backtest ───────────────────────────────────────────
     # If strategy_type == "MLModelStrategy" and ml_config.train_mode == "new",
@@ -685,6 +824,9 @@ async def create_backtest(
         tags={
             **parsed.get("risk_limits", {}),
             "rebalance_frequency": body.rebalance_frequency,
+            # S0-T3: risk 来源留痕（dsl=DSL risk 段 / body=请求显式 /
+            # config=策略配置装配 / none=无风控）——回测可复现性前提
+            "risk_source": risk_source,
             **_build_universe_tags(universe_id, dsl_spec),
         },
         strategy_type=strategy_type,
@@ -711,6 +853,7 @@ async def create_backtest(
         factor_weights=factor_weights,
         dsl_spec=dsl_spec or {},
         rebalance_frequency=body.rebalance_frequency,
+        risk_policies=risk_policies,
     )
 
     _ensure_schema_extensions(catalog)

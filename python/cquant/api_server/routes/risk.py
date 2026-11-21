@@ -153,6 +153,17 @@ _POLICY_REGISTRY: list[dict[str, Any]] = [
             {"key": "factor_limits", "type": "dict", "default": {}, "description": "factor_name -> max_abs_exposure"},
         ],
     },
+    {
+        "name": "global_stop",
+        "description": "Portfolio-wide stop-loss / take-profit with optional tiered ladders",
+        "params": [
+            {"key": "stop_loss_pct", "type": "float", "default": None, "description": "Stop-loss threshold (negative, e.g. -0.05); mutually exclusive with stop_loss_tiers"},
+            {"key": "take_profit_pct", "type": "float", "default": None, "description": "Take-profit threshold (positive, e.g. 0.20); mutually exclusive with take_profit_tiers"},
+            {"key": "stop_loss_tiers", "type": "list", "default": None, "description": "Tiered stop ladder [{threshold<=0, fraction in (0,1]}], max 3 tiers"},
+            {"key": "take_profit_tiers", "type": "list", "default": None, "description": "Tiered take-profit ladder [{threshold>=0, fraction in (0,1]}], max 3 tiers"},
+            {"key": "tier_rearm_buffer", "type": "float", "default": 0.005, "description": "Hysteresis buffer for tier re-arm"},
+        ],
+    },
 ]
 
 _SIZER_REGISTRY: list[dict[str, Any]] = [
@@ -492,46 +503,19 @@ async def risk_check(body: RiskCheckRequest) -> dict:
 
 
 def _create_policy(name: str, params: dict) -> Any:
-    """Factory for risk policy instances."""
-    from cquant.riskguard.policies import (
-        ATRStopLossPolicy,
-        DrawdownBreakerPolicy,
-        FactorExposureLimitPolicy,
-        FixedStopLossPolicy,
-        LeverageLimitPolicy,
-        MaxHoldingDaysPolicy,
-        PositionLimitPolicy,
-        SectorLimitPolicy,
-        TrailingStopLossPolicy,
-    )
+    """Thin wrapper over the shared riskguard factory (S0-T3).
 
-    registry = {
-        "fixed_stop_loss": lambda p: FixedStopLossPolicy(
-            stop_pct=-abs(p.get("stop_pct", 0.05)),
-            exit_fraction=p.get("exit_fraction", 1.0),
-        ),
-        "trailing_stop_loss": lambda p: TrailingStopLossPolicy(
-            trail_pct=-abs(p.get("trailing_pct", 0.08)),
-            exit_fraction=p.get("exit_fraction", 1.0),
-        ),
-        "atr_stop_loss": lambda p: ATRStopLossPolicy(
-            n_atr=p.get("n_atr", 2.0),
-            exit_fraction=p.get("exit_fraction", 1.0),
-        ),
-        "drawdown_breaker": lambda p: DrawdownBreakerPolicy(max_drawdown=p.get("max_drawdown", -0.10)),
-        "position_limit": lambda p: PositionLimitPolicy(max_position_pct=p.get("max_position_pct", 0.10)),
-        "sector_limit": lambda p: SectorLimitPolicy(
-            max_sector_pct=p.get("max_sector_pct", 0.30), sector_map=p.get("sector_map")
-        ),
-        "leverage_limit": lambda p: LeverageLimitPolicy(max_gross_leverage=p.get("max_gross_leverage", 1.0)),
-        "max_holding_days": lambda p: MaxHoldingDaysPolicy(max_days=p.get("max_days", 30)),
-        "factor_exposure_limit": lambda p: FactorExposureLimitPolicy(factor_limits=p.get("factor_limits", {})),
-    }
+    The registry itself lives in ``cquant.riskguard.policies.factory`` —
+    the single construction site shared with backtest assembly
+    (``routes/backtests.py``). Unknown names and invalid constructor
+    params surface as 422 here instead of failing asynchronously.
+    """
+    from cquant.riskguard.policies import build_risk_policy
 
-    factory = registry.get(name)
-    if not factory:
-        raise HTTPException(status_code=422, detail=f"Unknown policy: {name}")
-    return factory(params)
+    try:
+        return build_risk_policy(name, params)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 # ── Factor Decomposition ─────────────────────────────────────────────────────

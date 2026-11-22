@@ -5,15 +5,6 @@
 
 ---
 
-<<<<<<< HEAD
-## [2026-11-21] S1-T2：基准默认挂载与数据链修复（类型: fix）
-
-- **执行**：backtest-engineer（worktree `agent-aca4a53d2ecdba331`，rebase main 后实施）
-- **变更**（5 文件 +400/-13）：①`_load_prices` 基准行追查 `_append_benchmark_rows`——基准不在选股资产集时单独查行并入 prices（run.py:1138/1148），自选股池显式填基准不再恒空；②`_run_single`/`_run_walk_forward`/`run_engine` benchmark 直达引擎 BacktestSpec（此前主路径漏传 → beta/IR/TE/alpha 恒 null）；③引擎 ctx 双侧剔除基准（prices+features，engine.py:635）——universe 与基准分离，基准绝不进选股候选；④缺数据显式留痕 `_stamp_benchmark_presence`：tags `benchmark_data=missing` + warning（G5 不许静默 null）；⑤API Body 默认 `SSE:000300`（backtests.py:299）+ tags `benchmark=default|explicit|none`（`_benchmark_source_tag`，仿 risk_source，显式空串尊重不回落）；⑥CLI 空默认回落 SSE:000300（args > TOML > default，--benchmark "" 显式禁用）
-- **验证**：`test_benchmark_default.py` 8/8 绿（四验收断言 a-d：custom 池四指标非 null / 缺数据 missing 留痕不炸 / all+默认基准 fills·positions 零基准（特征面故意给基准最高分的强断言）/ 显式空串尊重）；回归 benchmark_metrics + metrics_extended + backtest_routes_fixes + run_engine_custom + fills/gold_positions 持久化 + risk_wiring + rebalance + dead_config + wf_folds + wf_production + combo + tradability + cli 全绿（~160 tests）；一切走 fixture，未碰生产 catalog
-- **行为变更声明**：API/CLI 不传基准的回测从此默认挂载沪深300（此前恒无基准）；生产库 silver_prices_1d 是否存有 SSE:000300 未核实——若无行则 metrics 诚实 null + `benchmark_data=missing` 留痕
-- **关联**：`docs/plans/2026-11-11-s1-t2-benchmark-default.md` · S1 侦察报告路 1 · 摩擦 3-8
-=======
 ## [2026-11-22] S1-T5：零信号诚实化 + 指数池修复（类型: fix，插队热修）
 
 - **执行**：backtest-engineer（worktree，用户实测反馈驱动：run `f22822a7` 3 折全零 + completed 尸检）
@@ -29,7 +20,6 @@
 
 ---
 
->>>>>>> worktree-agent-ad182efa575d7fc5a
 ## [2026-11-21] S1-T4：双引擎 parity 扩充——真 parity 对象纠偏 + 四项结构性分歧存证（类型: test）
 
 - **执行**：backtest-engineer（worktree 隔离，WIP `d0a37c7`；前置 merge main 取得 S1-T1 止损语义）
@@ -42,8 +32,6 @@
 - **验证**：`pytest python/tests/parity` 15 passed / 8 skipped（rust wheel，维持 skip 语义）/ 6 xfailed（全部带分歧编号与数值证据，如 NAV 1280527.62 vs 1334418.02）/ 0 failed
 - **风险与建议**：D1-D4 是引擎语义设计分歧而非单纯 bug——建议单独立卡决策「事件引擎是否对齐 vector 语义」（对齐项：next-bar、FillSimulator 复用、rebalance_frequency、forced-exit 通路），本卡 xfail 断言即该卡的验收测试
 - **关联**：`docs/plans/2026-11-11-s1-t4-parity-expansion.md` · S1-T1（前置，`7373fee`）
-<<<<<<< HEAD
-=======
 
 ---
 
@@ -54,7 +42,6 @@
 - **验证**：`test_benchmark_default.py` 8/8 绿（四验收断言 a-d：custom 池四指标非 null / 缺数据 missing 留痕不炸 / all+默认基准 fills·positions 零基准（特征面故意给基准最高分的强断言）/ 显式空串尊重）；回归 benchmark_metrics + metrics_extended + backtest_routes_fixes + run_engine_custom + fills/gold_positions 持久化 + risk_wiring + rebalance + dead_config + wf_folds + wf_production + combo + tradability + cli 全绿（~160 tests）；一切走 fixture，未碰生产 catalog
 - **行为变更声明**：API/CLI 不传基准的回测从此默认挂载沪深300（此前恒无基准）；生产库 silver_prices_1d 是否存有 SSE:000300 未核实——若无行则 metrics 诚实 null + `benchmark_data=missing` 留痕
 - **关联**：`docs/plans/2026-11-11-s1-t2-benchmark-default.md` · S1 侦察报告路 1 · 摩擦 3-8
->>>>>>> worktree-agent-ad182efa575d7fc5a
 
 ---
 

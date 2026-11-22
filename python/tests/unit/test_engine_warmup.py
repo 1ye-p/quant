@@ -142,13 +142,22 @@ class TestEngineWarmup:
         0bef4152 signature: completed + all-zero metrics). Warmup must not
         fabricate history to force trades."""
         runner = BacktestRunner(catalog_with_history)
-        run_id = runner.run_engine(
-            strategy=_HistoryGateStrategy(),
-            start_date=DATES[100],
-            end_date=DATES[130],
+        # S1-T5/G5: gate never opens -> zero signals -> runner now RAISES
+        # and persists a failed run row with error_message（此前 completed +
+        # 全零指标 —— 0bef4152 签名，本次热修的对象）。Warmup 不得伪造历史
+        # 强行产生交易。
+        from cquant.backtest_vector.engine import StrategyProducedNoSignalsError
+        with pytest.raises(StrategyProducedNoSignalsError, match="未产生信号"):
+            runner.run_engine(
+                strategy=_HistoryGateStrategy(),
+                start_date=DATES[100],
+                end_date=DATES[130],
+            )
+        df = catalog_with_history.query(
+            "SELECT status, error_message FROM gold_backtest_runs"
         )
-        fills = _fills_for(catalog_with_history, run_id)
-        assert fills.height == 0
+        assert df.height == 1 and df["status"][0] == "failed"
+        assert "未产生信号" in df["error_message"][0]
 
     def test_zero_requirement_strategy_unchanged(self, catalog_with_history) -> None:
         """required_history_days=0 strategies must behave exactly as before

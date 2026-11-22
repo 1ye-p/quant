@@ -235,13 +235,11 @@ class TestAllSuspended:
         )
 
         engine = VectorBacktestEngine()
-        result = engine.run(spec)
-
-        assert isinstance(result, BacktestResult)
-        # All stocks are suspended -> strategy sees no tradable assets -> no signals
-        # Engine raises "Strategy produced no signals" which is caught and returned as error
-        assert result.error is not None
-        assert "no signals" in result.error.lower() or "no price data" in result.error.lower()
+        # S1-T5/G5: all suspended -> zero signals -> engine now RAISES
+        # explicitly (previously swallowed into a zero-metrics error-result)
+        from cquant.backtest_vector.engine import StrategyProducedNoSignalsError
+        with pytest.raises(StrategyProducedNoSignalsError, match="未产生信号"):
+            engine.run(spec)
 
 
 # ── TC3: Single-stock universe ────────────────────────────────────────────────

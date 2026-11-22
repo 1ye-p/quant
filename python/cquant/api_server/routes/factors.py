@@ -8,7 +8,7 @@ import os
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 import re
@@ -160,9 +160,17 @@ async def list_factor_values(
     catalog: CatalogDep,
     feature_set_version: str | None = None,
     factor_name: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
     limit: int = 100,
 ) -> dict:
-    """List factor values with optional filtering."""
+    """List factor values with optional filtering.
+
+    S1-T5: ``start_date`` / ``end_date`` filter ``trade_date`` — the preview
+    previously ignored date parameters and always returned the latest 100
+    rows, making window coverage undiagnosable (a backtest window outside
+    the factor data's range looked identical to a healthy one).
+    """
     conditions = ["1=1"]
     params: list = []
     if feature_set_version:
@@ -171,6 +179,14 @@ async def list_factor_values(
     if factor_name:
         conditions.append("factor_name = ?")
         params.append(factor_name)
+    for col, raw in (("trade_date >=", start_date), ("trade_date <=", end_date)):
+        if raw:
+            try:
+                date.fromisoformat(raw)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=f"Invalid {col[:-1]} date: {e}")
+            conditions.append(f"{col} ?")
+            params.append(raw)
     params.append(limit)
 
     where = " AND ".join(conditions)
@@ -180,6 +196,59 @@ async def list_factor_values(
         params,
     )
     return {"items": df.to_dicts(), "total": df.height}
+
+
+@router.get("/coverage")
+async def factor_coverage(
+    catalog: CatalogDep,
+    factor_name: str,
+    feature_set_version: str = "",
+    start_date: str = "",
+    end_date: str = "",
+) -> dict:
+    """S1-T5: 因子覆盖诊断——{rows, min_date, max_date, distinct_dates, assets}.
+
+    零信号尸检的第一站：确认回测窗口是否落在因子数据的实际覆盖范围内
+    （此前 /factors 预览忽略日期参数，覆盖度不可诊断）。
+    """
+    conditions = ["factor_name = ?"]
+    params: list = [factor_name]
+    if feature_set_version:
+        conditions.append("feature_set_version = ?")
+        params.append(feature_set_version)
+    for col, raw in (("trade_date >=", start_date), ("trade_date <=", end_date)):
+        if raw:
+            try:
+                date.fromisoformat(raw)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=f"Invalid {col[:-1]} date: {e}")
+            conditions.append(f"{col} ?")
+            params.append(raw)
+    where = " AND ".join(conditions)
+    try:
+        df = catalog.query(
+            f"SELECT COUNT(*) AS rows, COUNT(DISTINCT trade_date) AS distinct_dates, "
+            f"COUNT(DISTINCT asset_id) AS assets, "
+            f"MIN(trade_date) AS min_date, MAX(trade_date) AS max_date "
+            f"FROM gold_factor_values WHERE {where}",
+            params,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"gold_factor_values 不可读（未物化因子？）: {str(exc)[:200]}",
+        )
+    if df.is_empty():
+        raise HTTPException(status_code=404, detail=f"因子 '{factor_name}' 无覆盖记录")
+    row = df.to_dicts()[0]
+    if not row["rows"]:
+        raise HTTPException(status_code=404, detail=f"因子 '{factor_name}' 无覆盖记录")
+    row["rows"] = int(row["rows"])
+    row["distinct_dates"] = int(row["distinct_dates"])
+    row["assets"] = int(row["assets"])
+    row["factor_name"] = factor_name
+    row["feature_set_version"] = feature_set_version or None
+    return row
 
 
 @router.get("/versions")

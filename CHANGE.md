@@ -5,6 +5,21 @@
 
 ---
 
+## [2026-11-22] S1-T5：零信号诚实化 + 指数池修复（类型: fix，插队热修）
+
+- **执行**：backtest-engineer（worktree，用户实测反馈驱动：run `f22822a7` 3 折全零 + completed 尸检）
+- **变更**（engine/run/universe + 3 路由 + 5 测试文件）：
+  - **零信号显式化**：`StrategyProducedNoSignalsError`（engine.py）不再被 `run()` 泛化 catch 吞成零指标结果——异常上抛，消息含窗口与两条常见原因；`_run_single`/`run_engine` 落 `status='failed'` run 行 + `error_message` 后再上抛
+  - **WF 诚实聚合**：全折失败 → 父 run 行 failed + error_message 后上抛（此前父记录 completed 全零）；单折失败 → `failed_folds_json` + `aggregated_metrics_json` 标 `degraded/successful_folds/failed_folds`
+  - **error_message 落库**：`_persist_run` 写入 error 列（ALTER 兜底补列）；新增 `_persist_failed_run`（INSERT 或 UPDATE 既有 run 行）
+  - **idx_* universe 修复**：universe.py index 分支删除 ``except: return None`` 静默回退全市场——表缺失/空 → 显式 ValueError 带导入指引；API 提交期 fail-fast 422；`GET /datasets/universes` idx_* 带 `data_available`/`asset_count`
+  - **因子覆盖诊断**：`GET /factors/coverage`（rows/min_date/max_date/distinct_dates/assets）；`GET /factors` 预览尊重 `start_date`/`end_date`（原忽略日期参数恒回最新 100 行）
+- **验证**：新增 test_zero_signal_honesty 4 + test_index_universe 10 全绿；回归子集（universe/WF/backtest/engine/factors/datasets 关键字）全绿；3 个固化旧吞错行为的测试更新为新契约（all-suspended / insufficient-warmup / runner-utils fixture 补 features）
+- **语义变化**：①零信号/引擎错误回测从「零指标 completed（或 failed 无因）」变为「failed + error_message」；②idx_* 缺成分股数据从静默全市场变为提交期 422；③"trade_date" not found 未能在 schema 忠实的真实 Catalog 复现（6 变体矩阵：成分股表 populated/empty/missing × 单跑/WF + 全 API 链路）——本批之后任何此类失败必落 error_message + 栈可查
+- **关联**：`docs/plans/2026-11-22-s1-t5-zero-signal-honesty.md`
+
+---
+
 ## [2026-11-11] S0-T5：死配置诚实化批——S0 收口批收官（类型: feat）
 
 - **执行**：platform-engineer（worktree）+ Team Lead（合并冲突裁决/独立复测/合并，`5b90811`）

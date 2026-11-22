@@ -195,6 +195,26 @@ async def list_universes(catalog: CatalogDep) -> dict:
         total_assets = int(count_df["n"][0]) if not count_df.is_empty() else 0
     except Exception:
         total_assets = 0
+    # S1-T5: idx_* 条目带 data_available（成分股表行数）——成分股表无导入
+    # 管道，缺失/空时 UI 必须能看到，而不是提交回测后才静默回退全市场。
+    try:
+        idx_counts_df = catalog.query(
+            "SELECT index_code, COUNT(*) AS n FROM meta_index_constituents "
+            "WHERE is_current = TRUE GROUP BY index_code"
+        )
+        idx_counts = {
+            r["index_code"]: int(r["n"]) for r in idx_counts_df.iter_rows(named=True)
+        } if not idx_counts_df.is_empty() else {}
+    except Exception:
+        idx_counts = None  # table missing → every idx_* preset unavailable
+    from cquant.backtest_vector.universe import UNIVERSE_PRESETS
+
+    for entry in predefined:
+        if entry["id"].startswith("idx_"):
+            preset = UNIVERSE_PRESETS.get(entry["id"])
+            n = idx_counts.get(preset["index_code"], 0) if (idx_counts and preset) else 0
+            entry["data_available"] = n > 0
+            entry["asset_count"] = n
     # S0-T4: 保存池激活——GET 并入 meta_custom_universes 条目（此前只写不读，
     # POST 存的池在列表里不可见）。表不存在（从未创建过池）时返回空列表。
     import json as _json

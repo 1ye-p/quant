@@ -161,8 +161,8 @@ def resolve_universe(
         return df["asset_id"].to_list() if not df.is_empty() else []
 
     if preset["type"] == "index":
-        # S1-T5/G5: the historical ``except Exception: return None`` silently
-        # fell back to the full market when the constituents table was missing
+        # S1-T5/G5: the historical bare-except silently fell back to the
+        # full market when the constituents table was missing
         # or unreadable — an idx_* request then backtested the wrong universe
         # with no trace. Both conditions now fail explicitly (the API layer
         # translates the ValueError into a 422 with the import guidance).

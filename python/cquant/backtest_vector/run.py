@@ -1044,23 +1044,31 @@ class BacktestRunner:
             stage_cb=persist_spec.stage_cb,
         )
 
-        result = self._engine.run(bt_spec)
-        run_id = self._persist_run(result, persist_spec)
-        self._persist_signals(result, run_id, persist_spec)
-        self._persist_fills(result, run_id)
-        self._persist_positions(result, run_id)
-        self._persist_signal_details(result, run_id, persist_spec)
-        self._persist_rolling_risk_metrics(result, run_id)
-        self._persist_drawdown_periods(result, run_id)
-        self._persist_portfolio_snapshots(result, run_id)
-        self._persist_risk_snapshots(result, run_id)
-        self._persist_regime_scale_history(result, run_id)
-        if result.pretrade_decisions:
-            self._persist_pretrade_decisions(result, run_id)
-        self._persist_risk_policy_states(run_id, risk_policies or [])
+        run_id: str | None = None
+        try:
+            result = self._engine.run(bt_spec)
+            run_id = self._persist_run(result, persist_spec)
+            if result.error is not None:
+                raise RuntimeError(result.error)
+            self._persist_signals(result, run_id, persist_spec)
+            self._persist_fills(result, run_id)
+            self._persist_positions(result, run_id)
+            self._persist_signal_details(result, run_id, persist_spec)
+            self._persist_rolling_risk_metrics(result, run_id)
+            self._persist_drawdown_periods(result, run_id)
+            self._persist_portfolio_snapshots(result, run_id)
+            self._persist_risk_snapshots(result, run_id)
+            self._persist_regime_scale_history(result, run_id)
+            if result.pretrade_decisions:
+                self._persist_pretrade_decisions(result, run_id)
+            self._persist_risk_policy_states(run_id, risk_policies or [])
 
-        logger.info("run_engine 完成: run_id=%s strategy=%s", run_id, strategy.strategy_id)
-        return run_id
+            logger.info("run_engine 完成: run_id=%s strategy=%s", run_id, strategy.strategy_id)
+            return run_id
+        except Exception as exc:
+            # S1-T5/G5: run_engine 与 _run_single 同样落 failed run 行
+            self._persist_failed_run(persist_spec, exc, run_id=run_id)
+            raise
 
     def get_run_metrics(self, run_id: str) -> dict | None:
         """从 DuckDB 和 JSON 文件加载指定回测运行的完整指标字典。

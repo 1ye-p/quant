@@ -242,6 +242,18 @@ class MLTrainConfig(BaseModel):
     model_params: dict | None = None  # hyperparameter overrides
 
 
+def _benchmark_source_tag(body: "BacktestCreateBody") -> str:
+    """S1-T2: 基准来源留痕（仿 risk_source 模式）。
+
+    - ``default``  —— 请求未传该字段，Body 默认回落 SSE:000300
+    - ``explicit`` —— 请求显式指定了基准
+    - ``none``     —— 请求显式传空串（尊重显式空，不回落）
+    """
+    if "benchmark_asset_id" in body.model_fields_set:
+        return "explicit" if body.benchmark_asset_id else "none"
+    return "default"
+
+
 class BacktestCreateBody(BaseModel):
     strategy_id: str
     dataset_version: str
@@ -281,8 +293,10 @@ class BacktestCreateBody(BaseModel):
     # 不持久化。与 universe_id / dsl_spec.universe 互斥（同传 422）、
     # 空列表 422。解析优先级：custom_asset_ids > universe_id > 默认。
     custom_asset_ids: list[str] | None = None
-    # Benchmark
-    benchmark_asset_id: str = ""
+    # Benchmark — S1-T2: 默认挂载沪深300（与前端 RunModal 预填、
+    # run.DEFAULT_BENCHMARK_ASSET_ID 一致）；显式传空串 = 无基准
+    # （tags.benchmark=none，不回落）
+    benchmark_asset_id: str = "SSE:000300"
     # Cross-sectional scoring integration
     scoring_run_id: str = ""  # if set, use pre-computed scores as ranking signal
     # MultiFactor missing-factor handling
@@ -861,6 +875,9 @@ async def create_backtest(
 
     from cquant.backtest_vector.run import BacktestRunSpec
 
+    # S1-T2: 基准来源留痕（default/explicit/none，见 _benchmark_source_tag）
+    benchmark_tag = _benchmark_source_tag(body)
+
     try:
         start = date.fromisoformat(body.start_date)
         end = date.fromisoformat(body.end_date)
@@ -1020,6 +1037,9 @@ async def create_backtest(
             # S0-T3: risk 来源留痕（dsl=DSL risk 段 / body=请求显式 /
             # config=策略配置装配 / none=无风控）——回测可复现性前提
             "risk_source": risk_source,
+            # S1-T2: 基准来源留痕（default/explicit/none；缺数据另记
+            # benchmark_data=missing，由 runner 落盘）
+            "benchmark": benchmark_tag,
             **_build_universe_tags(universe_id, dsl_spec),
             # S0-T4: 临时池留痕——universe_id 固定 "all" 无信息量，
             # 覆写为显式资产数（回测可复现性）

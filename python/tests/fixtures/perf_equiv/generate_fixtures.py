@@ -346,6 +346,74 @@ def _write_set(name: str, prices: pl.DataFrame, factors: pl.DataFrame, meta: dic
           f"missing_col_none={rec['missing_is_suspended_is_none']}")
 
 
+# ── S1-T4 parity 扩充：一字板场景构造（仅新增，不改既有函数） ──────────────
+#
+# 供 python/tests/parity/test_engine_parity.py 使用。构造两类一字板：
+# - 一字涨停（open == high == low == close == prev*1.10）：买入应被拒
+# - 一字跌停（open == high == low == close == prev*0.90）：卖出应被拒
+# 两引擎（EventDrivenEngine / VectorBacktestEngine + AShareFillSimulator）
+# 各自的拦截路径不同（event: _is_at_limit_up/_is_at_limit_down 硬编码
+# 1.095/0.905；vector: limit_rules + market_calendar 规则层），但 MAIN 板
+# ±10% 下阈值等价（1.10-0.005=1.095）。
+
+PARITY_ASSET_A = "SSE:600036"
+PARITY_ASSET_B = "SZSE:000858"
+
+
+def build_limit_board_prices(
+    board_day_idx: int,
+    kind: str,
+    n_days: int = 6,
+    base: date = date(2026, 1, 5),
+) -> tuple[pl.DataFrame, list[date]]:
+    """两资产 × n_days 确定性价格表，第 *board_day_idx* 日对资产 A 构造一字板。
+
+    Args:
+        board_day_idx: 一字板出现的交易日下标（0-based）。
+        kind: "limit_up"（一字涨停）或 "limit_down"（一字跌停）。
+        n_days: 交易日数（工作日序列）。
+        base: 首个日历日。
+
+    Returns:
+        (prices, days)：长表 OHLCV + 实际交易日列表。资产 B 全程正常
+        （+1%/日），volume 恒为 1e8（参与率约束与成交量滑点不触发）。
+    """
+    if kind not in ("limit_up", "limit_down"):
+        raise ValueError(f"kind must be limit_up/limit_down, got {kind!r}")
+
+    days: list[date] = []
+    d = base
+    while len(days) < n_days:
+        if d.weekday() < 5:
+            days.append(d)
+        d += timedelta(days=1)
+
+    rows: list[dict] = []
+    price = {PARITY_ASSET_A: 50.0, PARITY_ASSET_B: 50.0}
+    for i, td in enumerate(days):
+        for a in (PARITY_ASSET_A, PARITY_ASSET_B):
+            prev = price[a]
+            if a == PARITY_ASSET_A and i == board_day_idx:
+                ret = 0.10 if kind == "limit_up" else -0.10
+            else:
+                ret = 0.01
+            close = round(prev * (1.0 + ret), 2)
+            if a == PARITY_ASSET_A and i == board_day_idx:
+                open_, high, low = close, close, close  # 一字板
+            else:
+                open_ = round(close * 0.999, 2)
+                high = round(close * 1.005, 2)
+                low = round(close * 0.995, 2)
+            rows.append({
+                "asset_id": a, "trade_date": td,
+                "open": open_, "high": high, "low": low, "close": close,
+                "volume": 100_000_000.0, "amount": 100_000_000.0 * close,
+                "is_suspended": False, "adj_factor": 1.0,
+            })
+            price[a] = close
+    return pl.DataFrame(rows), days
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate perf equivalence fixtures")
     parser.add_argument("--only", choices=["synthetic", "real"], default=None)

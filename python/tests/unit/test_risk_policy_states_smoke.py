@@ -208,3 +208,37 @@ class TestRiskPolicySmoke:
             "global_stop -5% 止损线被 -8% 崩盘击穿，必须产生 forced-exit 卖出"
         )
 
+
+    def test_fixed_stop_only_forced_exit_observed(self, catalog) -> None:
+        """S1-T1: 仅挂 fixed stop（无 global_stop）也必须真实触发 forced exit。
+
+        修复前 FixedStopLossPolicy 不是 ForcedExitPolicy 子类，check_exits
+        是死代码 —— 勾了止损仓位一路扛。激活后：崩盘日出现止损卖出 +
+        有/无止损结果分叉。"""
+        cat, prices = catalog
+        policies, _ = _assemble_risk_policies(
+            None,
+            {
+                "risk_policies": ["stop_loss"],
+                "risk_policy_params": {"stop_loss": {"stop_loss_pct": 0.05}},
+                "risk_limits": {"max_position_pct": 0.5, "max_gross_leverage": 1.0},
+            },
+            "StaticTopN",
+        )
+        assert any(type(p).__name__ == "FixedStopLossPolicy" for p in policies)
+
+        run_fix = _run(cat, prices, policies)
+        crash_date = prices["trade_date"].unique().sort()[CRASH_DAY_IDX]
+        sells = _fills(cat, run_fix).filter(
+            (pl.col("side") == "sell") & (pl.col("trade_date") >= crash_date)
+        )
+        assert not sells.is_empty(), (
+            "仅挂 fixed_stop 时崩盘日后也必须出现 forced-exit 卖出（修复前为死代码）"
+        )
+        assert (sells["price"] < 96.0).any()
+
+        # 有/无止损结果分叉（修复前两者完全一致：止损不触发任何交易）
+        run_no_risk = _run(cat, prices, [])
+        m_fix = BacktestRunner(cat).get_run_metrics(run_fix)
+        m_none = BacktestRunner(cat).get_run_metrics(run_no_risk)
+        assert m_fix["total_return"] != m_none["total_return"]

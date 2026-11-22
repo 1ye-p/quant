@@ -5,6 +5,7 @@
 
 ---
 
+<<<<<<< HEAD
 ## [2026-11-22] S1-T5：零信号诚实化 + 指数池修复（类型: fix，插队热修）
 
 - **执行**：backtest-engineer（worktree，用户实测反馈驱动：run `f22822a7` 3 折全零 + completed 尸检）
@@ -17,6 +18,51 @@
 - **验证**：新增 test_zero_signal_honesty 4 + test_index_universe 10 全绿；回归子集（universe/WF/backtest/engine/factors/datasets 关键字）全绿；3 个固化旧吞错行为的测试更新为新契约（all-suspended / insufficient-warmup / runner-utils fixture 补 features）
 - **语义变化**：①零信号/引擎错误回测从「零指标 completed（或 failed 无因）」变为「failed + error_message」；②idx_* 缺成分股数据从静默全市场变为提交期 422；③"trade_date" not found 未能在 schema 忠实的真实 Catalog 复现（6 变体矩阵：成分股表 populated/empty/missing × 单跑/WF + 全 API 链路）——本批之后任何此类失败必落 error_message + 栈可查
 - **关联**：`docs/plans/2026-11-22-s1-t5-zero-signal-honesty.md`
+=======
+<<<<<<< HEAD
+## [2026-11-21] S1-T2：基准默认挂载与数据链修复（类型: fix）
+
+- **执行**：backtest-engineer（worktree `agent-aca4a53d2ecdba331`，rebase main 后实施）
+- **变更**（5 文件 +400/-13）：①`_load_prices` 基准行追查 `_append_benchmark_rows`——基准不在选股资产集时单独查行并入 prices（run.py:1138/1148），自选股池显式填基准不再恒空；②`_run_single`/`_run_walk_forward`/`run_engine` benchmark 直达引擎 BacktestSpec（此前主路径漏传 → beta/IR/TE/alpha 恒 null）；③引擎 ctx 双侧剔除基准（prices+features，engine.py:635）——universe 与基准分离，基准绝不进选股候选；④缺数据显式留痕 `_stamp_benchmark_presence`：tags `benchmark_data=missing` + warning（G5 不许静默 null）；⑤API Body 默认 `SSE:000300`（backtests.py:299）+ tags `benchmark=default|explicit|none`（`_benchmark_source_tag`，仿 risk_source，显式空串尊重不回落）；⑥CLI 空默认回落 SSE:000300（args > TOML > default，--benchmark "" 显式禁用）
+- **验证**：`test_benchmark_default.py` 8/8 绿（四验收断言 a-d：custom 池四指标非 null / 缺数据 missing 留痕不炸 / all+默认基准 fills·positions 零基准（特征面故意给基准最高分的强断言）/ 显式空串尊重）；回归 benchmark_metrics + metrics_extended + backtest_routes_fixes + run_engine_custom + fills/gold_positions 持久化 + risk_wiring + rebalance + dead_config + wf_folds + wf_production + combo + tradability + cli 全绿（~160 tests）；一切走 fixture，未碰生产 catalog
+- **行为变更声明**：API/CLI 不传基准的回测从此默认挂载沪深300（此前恒无基准）；生产库 silver_prices_1d 是否存有 SSE:000300 未核实——若无行则 metrics 诚实 null + `benchmark_data=missing` 留痕
+- **关联**：`docs/plans/2026-11-11-s1-t2-benchmark-default.md` · S1 侦察报告路 1 · 摩擦 3-8
+=======
+## [2026-11-21] S1-T4：双引擎 parity 扩充——真 parity 对象纠偏 + 四项结构性分歧存证（类型: test）
+
+- **执行**：backtest-engineer（worktree 隔离，WIP `d0a37c7`；前置 merge main 取得 S1-T1 止损语义）
+- **变更**（3 文件 +542/-48，零生产代码改动）：
+  - **真 parity 对象纠偏**：任务卡侦察假定「两引擎共用 AShareFillSimulator」——经核实不成立，`event_engine.py` 自行 `_execute_fill`（导入了 AShareFillSimulator 但从未使用）。真 parity 对象落地为 `EventDrivenEngine(event_engine.py) ↔ VectorBacktestEngine`
+  - **费用矩阵**（test_cost_parity.py Layer 1）：相同 (qty, price, side) 下两引擎费用成分**逐位一致**（exact 容差 0），parametrize 5×2 含最低佣金 5 元边界上下侧；rust 模块级 importorskip 降为逐测试 lazy skip（原连坐跳过整个文件）
+  - **一字板**（perf_equiv 管线新增 `build_limit_board_prices`，不改既有）：涨停买不进/跌停卖不出两引擎各自拦截路径 exact 断言（零成交）
+  - **恒等式改名**：`test_event_engine_fallback_parity` → `test_event_engine_fallback_smoke_not_parity`，显式标注「非 parity，仅回退冒烟」+ `event_engine_mode=vector_fallback` tag 断言
+- **发现的不一致（已按卡纪律停下上报，未改引擎语义、未放宽容差）**：D1 执行时点（vector next-bar T+1 vs event same-day T）；D2 撮合/sizing 基准（FillSimulator NAV 基准+0.98 缓冲+参与率约束 vs event 剩余现金基准）；D3 event 引擎不读 `rebalance_frequency`；D4 event 无 ForcedExitPolicy/check_exits 通路且风控 sizing 以剩余现金为基（满仓后 qty 取整 0 → 资产判为非目标 → 次日全卖，买卖 churn）。频率×策略 2×2 / 同计划全量 fills / fixed-stop 场景的全量 parity 断言以 `pytest.xfail` 存证（容差保持 0/1e-9，分歧消除自动 XPASS 转绿）
+- **验证**：`pytest python/tests/parity` 15 passed / 8 skipped（rust wheel，维持 skip 语义）/ 6 xfailed（全部带分歧编号与数值证据，如 NAV 1280527.62 vs 1334418.02）/ 0 failed
+- **风险与建议**：D1-D4 是引擎语义设计分歧而非单纯 bug——建议单独立卡决策「事件引擎是否对齐 vector 语义」（对齐项：next-bar、FillSimulator 复用、rebalance_frequency、forced-exit 通路），本卡 xfail 断言即该卡的验收测试
+- **关联**：`docs/plans/2026-11-11-s1-t4-parity-expansion.md` · S1-T1（前置，`7373fee`）
+>>>>>>> worktree-agent-a2c227d67806565ec
+
+---
+
+## [2026-11-11] S1-T1：止损平仓语义复活——check_exits 死代码激活（类型: fix）
+
+- **执行**：backtest-engineer（worktree，TDD 红 `17631da` → 绿 `7373fee`）+ Team Lead（独立复测 21/21/合并，`18d7437`）
+- **变更**（4 文件 +209/-5，源码仅 +61/-8）：`Fixed/Trailing/ATRStopLossPolicy` 改双继承 `(RiskPolicy, ForcedExitPolicy)`——激活 engine forced-exit 循环死分支（engine.py:869-871）与 ATR 预计算（:856，原恒 False）；ATR 补 `get_state/set_state`；engine.py/run.py 零改动
+- **修复的静默错误**：修复前 stop 类只在 pretrade 挡加仓、**从不平仓**——用户勾选止损后仓位一路扛；修复后日频 forced-exit 真实触发（含 exit_fraction 部分平仓）
+- **验证**：TDD 红灯证据留存；risk 系 102 绿 + 基线 batch 72 绿 + perf_equiv 位级基线无需 regenerate（fixture 不挂风控，已核实）
+- **行为变更声明**：带 stop 类 policy 的历史回测结果将变化（平仓从死到活，特性修复）；同时挂 global_stop 的策略原本已兜底
+- **关联**：`docs/plans/2026-11-11-s1-t1-stop-loss-exit-revival.md` · 侦察报告路 4
+
+---
+
+## [2026-11-11] S1-T3：TCA/压力测试空态引导 + 回测产出 e2e 冒烟（类型: feat）
+
+- **执行**：web-engineer（worktree，3 commits）+ Team Lead（独立复测/合并，`3e956e2`）
+- **变更**（7 文件 +509/-6）：TcaTab 三态空态分流（404 分析未生成 → 可操作引导 + 触发分析按钮；200 零成交；加载失败——G5「空态必须带原因与出路」）；RiskTab 压力测试 404 空态卡片（原静默消失）；e2e 冒烟走真实装配路径断言五项产出（fills/round-trips/tca/stress/fills_persisted）——**「回测产出可信」的最小端到端定义自此有自动化守卫**；i18n 16 键双语同步
+- **验证**：Lead 独立复测后端冒烟 3/3 + 前端 6/6；worker 侧 vitest 全量 248 绿 + tsc 0 错
+- **备注**：压力测试空态实际在 RiskTab（任务卡猜 AdvancedTab，worker 按实际处理并记录偏差）；`fills_persisted` 成功路径不写 true 只失败盖 false 的写侧语义留待后续
+- **关联**：`docs/plans/2026-11-11-s1-t3-tca-ux-smoke.md` · 侦察报告路 2
+>>>>>>> main
 
 ---
 

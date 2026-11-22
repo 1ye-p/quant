@@ -10,7 +10,7 @@ from cquant.core.enums import RiskDecisionType
 from cquant.core.types import OrderIntent, RiskDecision, RiskSnapshot
 from cquant.riskguard.models import RiskContext
 from cquant.riskguard.policies.base import RiskPolicy
-from cquant.riskguard.policies.forced_exit import ForcedExit
+from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -61,11 +61,14 @@ def compute_atr(prices: pl.DataFrame, n: int = 14) -> dict[str, float]:
     return result
 
 
-class ATRStopLossPolicy(RiskPolicy):
+class ATRStopLossPolicy(RiskPolicy, ForcedExitPolicy):
     """Reject buy orders when current price falls more than n_atr * ATR below entry price.
 
     Requires ``ctx.extra["atr"]`` to be a ``dict[str, float]`` mapping asset_id to its
     current ATR value. If the asset is not in the dict, the policy approves (no data).
+    As a ``ForcedExitPolicy`` (S1-T1 revival), ``check_exits`` force-closes
+    breached positions via the engine's daily forced-exit loop (ATR values
+    pre-computed by the engine and passed via ``state["atr_values"]``).
 
     Parameters
     ----------
@@ -83,6 +86,20 @@ class ATRStopLossPolicy(RiskPolicy):
         """
         self._n_atr = n_atr
         self._exit_fraction = exit_fraction
+        # Last ATR values seen via check_exits (engine-managed state) —
+        # kept for observability/persistence (get_state), mirroring
+        # TrailingStopLossPolicy's peak-price state pattern.
+        self._last_atr_values: dict[str, float] = {}
+
+    def get_state(self) -> dict:
+        """Serialize last-seen ATR values for persistence."""
+        return {"atr_values": dict(self._last_atr_values)}
+
+    def set_state(self, state: dict) -> None:
+        """Restore last-seen ATR values from persisted state."""
+        self._last_atr_values = {
+            str(k): float(v) for k, v in (state or {}).get("atr_values", {}).items()
+        }
 
     @property
     def name(self) -> str:
@@ -143,6 +160,8 @@ class ATRStopLossPolicy(RiskPolicy):
     ) -> list[ForcedExit]:
         """Return positions where price falls below ATR-based stop."""
         atr_values = (state or {}).get("atr_values", {})
+        if atr_values:
+            self._last_atr_values = dict(atr_values)
         exits: list[ForcedExit] = []
         for asset_id in positions:
             if asset_id not in current_prices or asset_id not in entry_prices:

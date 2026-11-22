@@ -4,6 +4,7 @@ import { useQuery, useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router-dom'
 import { backtestsApi } from '@/lib/api'
+import { ApiError } from '@/lib/api/errors'
 import { queryKeys } from '@/lib/queryKeys'
 // PositionConcentration import kept for future use when API endpoint is implemented
 // import { PositionConcentration, type ConcentrationSnapshot } from '@/components/charts/PositionConcentration'
@@ -59,11 +60,17 @@ export function BacktestRiskTab() {
     enabled: !!selectedId,
   })
 
-  const { data: stressTestData } = useQuery({
+  const { data: stressTestData, error: stressError } = useQuery({
     queryKey: queryKeys.backtests.stressTest(selectedId!),
     queryFn: () => backtestsApi.getStressTest(selectedId!),
     enabled: !!selectedId,
+    retry: false, // 404 (no portfolio snapshots) is terminal for this run
   })
+
+  // G5: stress-test 404 means the run has no portfolio return data (no
+  // fills / snapshots persisted) — show the reason instead of silently
+  // hiding the section.
+  const stressUnavailable = stressError instanceof ApiError && stressError.status === 404
 
   const customStressMutation = useMutation({
     mutationFn: () => backtestsApi.getStressTest(selectedId!, customStartDate, customEndDate),
@@ -332,7 +339,12 @@ export function BacktestRiskTab() {
           )}
 
           {/* Stress Test */}
-          {stressTestData && (stressTestData.scenarios as Record<string, unknown>[])?.length > 0 && (
+          {stressUnavailable ? (
+            <div className="card p-6 text-center text-gray-400" data-testid="stress-empty">
+              <div className="text-gray-500 mb-1">{t('component.risk.stress.empty.title')}</div>
+              <p className="text-xs">{t('component.risk.stress.empty.hint')}</p>
+            </div>
+          ) : stressTestData && (stressTestData.scenarios as Record<string, unknown>[])?.length > 0 && (
             <div className="card">
               <h3 className="font-semibold text-gray-800 mb-3">Stress Test</h3>
               <ResponsiveContainer width="100%" height={240}>

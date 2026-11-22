@@ -200,6 +200,10 @@ def _ensure_policy_state_table(catalog: Catalog) -> None:
     """)
 
 
+# S1-T2: 默认基准（与前端 RunModal 预填一致）。API Body / CLI 空值时回落。
+DEFAULT_BENCHMARK_ASSET_ID = "SSE:000300"
+
+
 @dataclass
 class BacktestRunSpec:
     """Specification for a backtest run with DuckDB persistence."""
@@ -533,7 +537,6 @@ class BacktestRunner:
                 spec = replace(spec, sort_factor="score")
 
             strategy = self._build_strategy(spec)
-
             # Warmup: strategies with a history gate (e.g. BreakoutPullback's
             # min_list_days+60) need pre-window rows when the window itself is
             # shorter than the lookback — WF fold backtests. Explicit
@@ -542,6 +545,8 @@ class BacktestRunner:
             prices = self._load_prices(spec, warmup_days=warmup)
             if prices.is_empty():
                 raise ValueError(f"No price data for {spec.start_date} to {spec.end_date}")
+            # S1-T2: 基准缺数据显式留痕（tags.benchmark_data=missing + warning）
+            self._stamp_benchmark_presence(spec, prices)
 
             cost_model = self._detect_cost_model(prices)
 
@@ -556,7 +561,6 @@ class BacktestRunner:
 
             # B1 装配：DSL spec 含 regime 段时挂载状态机（无 regime 保持 None）
             regime_sm = self._regime_sm_for_strategy(strategy)
-
             bt_spec = BacktestSpec(
                 strategy=strategy,
                 prices=prices,
@@ -575,6 +579,8 @@ class BacktestRunner:
                 warmup_days=warmup,
                 cancel_event=spec.cancel_event,
                 stage_cb=spec.stage_cb,
+                # S1-T2: benchmark 直达引擎 spec（此前主路径漏传 → 指标恒 null）
+                benchmark_asset_id=spec.benchmark_asset_id,
             )
 
             result = self._engine.run(bt_spec)
@@ -615,6 +621,8 @@ class BacktestRunner:
         prices = self._load_prices(spec)
         if prices.is_empty():
             raise ValueError(f"No price data for {spec.start_date} to {spec.end_date}")
+        # S1-T2: WF 路径同样显式留痕基准缺数据
+        self._stamp_benchmark_presence(spec, prices)
 
         features = self._load_features(spec)
         strategy = self._build_strategy(spec)
@@ -639,6 +647,8 @@ class BacktestRunner:
             regime_sm=regime_sm,
             cancel_event=spec.cancel_event,
             stage_cb=spec.stage_cb,
+            # S1-T2: WF 主路径同样接通基准（fold spec 经 replace 继承）
+            benchmark_asset_id=spec.benchmark_asset_id,
         )
 
         # Build refit callback that re-trains ML models per fold
@@ -1014,6 +1024,8 @@ class BacktestRunner:
             initial_cash=initial_cash,
             tags=tags or {},
             rebalance_frequency=rebalance_frequency,
+            # S1-T2: 自定义策略路径同样接通基准数据链（_load_prices 追查依据）
+            benchmark_asset_id=benchmark_asset_id,
         )
 
         warmup = persist_spec.warmup_days or getattr(
@@ -1022,6 +1034,7 @@ class BacktestRunner:
         prices = self._load_prices(persist_spec, warmup_days=warmup)
         if prices.is_empty():
             raise ValueError(f"No price data for {start_date} to {end_date}")
+        self._stamp_benchmark_presence(persist_spec, prices)
 
         cost_model = self._detect_cost_model(prices)
 
@@ -1219,6 +1232,12 @@ class BacktestRunner:
         if not df.is_empty() and df["trade_date"].dtype == pl.Utf8:
             df = df.with_columns(pl.col("trade_date").str.to_date())
 
+        # S1-T2: 基准行追查——基准（如宽基指数 SSE:000300）不在选股资产集时
+        # 单独查行并入 prices，仅供 metrics/benchmark NAV 消费。选股分离在
+        # 引擎侧完成（StrategyContext 构建时剔除基准，见 engine.py）——基准
+        # 绝不进选股候选。
+        df = self._append_benchmark_rows(df, spec, load_start)
+
         # Forward-fill missing trade dates per asset before the price matrix
         # and FillSimulator share this DataFrame (one fix covers both). Internal
         # gaps are filled; first-day NULL and delisted tails are preserved.
@@ -1226,6 +1245,56 @@ class BacktestRunner:
             df = _forward_fill_long_prices(df)
             df = _handle_delisting(df, spec.end_date)
         return df
+
+    def _append_benchmark_rows(
+        self, df: pl.DataFrame, spec: BacktestRunSpec, load_start: date
+    ) -> pl.DataFrame:
+        """S1-T2: 追查基准价格行并在缺失于资产集时并入 prices。
+
+        基准行只喂 metrics/benchmark NAV（``_extract_benchmark_returns`` 与
+        引擎 benchmark_returns），选股分离由引擎在 StrategyContext 构建时
+        剔除基准保证。基准在库中无行时原样返回（由调用方负责显式留痕，
+        不许静默 null）。
+        """
+        bench_id = getattr(spec, "benchmark_asset_id", "") or ""
+        if not bench_id:
+            return df
+        if not df.is_empty() and bench_id in df["asset_id"].unique().to_list():
+            return df
+        from cquant.backtest_vector.prices import adjusted_ohlc_sql
+
+        bench_df = self._catalog.query(
+            adjusted_ohlc_sql()
+            + " WHERE trade_date >= ? AND trade_date <= ? AND asset_id = ?"
+            + " ORDER BY asset_id, trade_date",
+            [load_start.isoformat(), spec.end_date.isoformat(), bench_id],
+        )
+        if bench_df.is_empty():
+            return df
+        if bench_df["trade_date"].dtype == pl.Utf8:
+            bench_df = bench_df.with_columns(pl.col("trade_date").str.to_date())
+        if df.is_empty():
+            return bench_df
+        return pl.concat([df, bench_df]).sort(["asset_id", "trade_date"])
+
+    def _stamp_benchmark_presence(
+        self, spec: BacktestRunSpec, prices: pl.DataFrame
+    ) -> None:
+        """S1-T2: 基准数据缺失显式留痕（G5：不许静默 null）。
+
+        请求了基准但 prices 中无行 → tags 记 ``benchmark_data=missing`` 并
+        warning；metrics 侧 beta/IR/TE/alpha 保持 null 属诚实呈现。
+        """
+        bench_id = getattr(spec, "benchmark_asset_id", "") or ""
+        if not bench_id:
+            return
+        if prices.is_empty() or bench_id not in prices["asset_id"].unique().to_list():
+            spec.tags["benchmark_data"] = "missing"
+            logger.warning(
+                "Benchmark %s has no rows in silver_prices_1d for %s..%s — "
+                "beta/IR/TE/alpha will be null (tagged benchmark_data=missing)",
+                bench_id, spec.start_date, spec.end_date,
+            )
 
     def _custom_pool_assets(self, spec: BacktestRunSpec) -> list[str] | None:
         """S0-T4: 自定义池（临时/保存）解析出的资产集合；非自定义池返回 None。

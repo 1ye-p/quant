@@ -5,6 +5,15 @@
 
 ---
 
+## [2026-11-22] S1-T6：风控参数强转 + BreakoutPullback None 硬化（类型: fix，插队热修）
+
+- **执行**：backtest-engineer（worktree，watchdog 卡死后 Lead 抢救验收合并，`ef02f5b`）
+- **变更**（4 文件 +506/-22）：①factory 数值参数 `str→float` 统一强转（`_coerce_float/_int/_opt_float`，bool 拒收、错误带参数名→API 422）——用户 server 日志生产栈实证：config 手编 JSON 的 `"max_position_pct": "0.22"` 字符串曾使 **6 个 run** 死于 `TypeError: '<' not supported between 'str' and 'float'`（position_limits.py:62）；②BreakoutPullback 逐资产 `float()` None 硬化——含 None 行跳过该资产该日（warning 计数）不再整资产报废，真实股票 NoneType 逐资产失败（600396/600179/…）是零信号的贡献因子
+- **验证**：Lead 独立复测 49/49 绿（coercion + none_hardening + risk_wiring 回归）
+- **关联**：`docs/plans/2026-11-22-s1-t6-param-coercion-none-hardening.md` · 生产日志证据见会话记录
+
+---
+
 ## [2026-11-22] S1-T5：零信号诚实化 + 指数池修复（类型: fix，插队热修）
 
 - **执行**：backtest-engineer（worktree，用户实测反馈驱动：run `f22822a7` 3 折全零 + completed 尸检）

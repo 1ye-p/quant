@@ -47,15 +47,19 @@ def _barslast(cond: pl.Series) -> pl.Series:
 def _dynamic_ref(values: pl.Series, offsets: pl.Series, fill: float = 0.0) -> pl.Series:
     """Dynamic-offset reference: ``result[i] = values[i - offset[i]]``.
 
-    Falls back to *fill* when the offset points before the series start.
+    Falls back to *fill* when the offset points before the series start or
+    the referenced value is NULL (defensive — NULL rows should already have
+    been dropped upstream by :func:`_drop_null_ohlcv_rows`).
     """
     result: list[float] = []
     n = len(values)
     for i in range(n):
         off = int(offsets[i])
         idx = i - off
-        if 0 <= idx < n:
-            result.append(float(values[idx]))
+        v = values[idx] if 0 <= idx < n else None
+        # Polars may surface NULL floats as None or NaN — reject both
+        if v is not None and v == v:
+            result.append(float(v))
         else:
             result.append(fill)
     return pl.Series("_dynamic_ref", result)
@@ -64,7 +68,9 @@ def _dynamic_ref(values: pl.Series, offsets: pl.Series, fill: float = 0.0) -> pl
 def _dynamic_min(low: pl.Series, offsets: pl.Series) -> pl.Series:
     """Dynamic-window rolling min: ``result[i] = min(low[i-offset[i] .. i])``.
 
-    Equivalent to TDX ``LLV(L, T)`` where T varies per bar.
+    Equivalent to TDX ``LLV(L, T)`` where T varies per bar. NULL values in
+    the window are ignored; an all-NULL window yields NaN so downstream
+    comparisons degrade to False instead of raising.
     """
     result: list[float] = []
     n = len(low)
@@ -72,7 +78,8 @@ def _dynamic_min(low: pl.Series, offsets: pl.Series) -> pl.Series:
         off = int(offsets[i])
         start = max(0, i - off)
         window = low[start : i + 1]
-        result.append(float(window.min()))
+        valid = [v for v in window.to_list() if v is not None and v == v]
+        result.append(min(valid) if valid else float("nan"))
     return pl.Series("_dynamic_min", result)
 
 
@@ -204,6 +211,8 @@ class BreakoutPullbackStrategy(Strategy):
 
         buy_frames: list[SignalFrame] = []
         sell_frames: list[SignalFrame] = []
+        null_rows_dropped = 0
+        assets_with_null_rows: set[str] = set()
 
         for asset_id in asset_ids:
             # Historical prices up to (and including) as_of_date
@@ -215,6 +224,19 @@ class BreakoutPullbackStrategy(Strategy):
                 )
                 .sort("trade_date")
             )
+
+            # S1-T6 None hardening: suspended / vendor-gap days can carry
+            # NULL OHLCV (the run-level price preparation reindexes onto
+            # the full trade-date grid and forward-fills only `close`).
+            # Such rows used to blow up the per-asset float() calls and
+            # scrap the whole asset — instead, drop them here so the asset
+            # is evaluated on its valid rows only.
+            before = hist.height
+            hist = _drop_null_ohlcv_rows(hist)
+            dropped = before - hist.height
+            if dropped:
+                null_rows_dropped += dropped
+                assets_with_null_rows.add(asset_id)
             if hist.height < self._cfg.min_list_days + 60:
                 continue  # not enough history
 
@@ -228,6 +250,16 @@ class BreakoutPullbackStrategy(Strategy):
                 buy_frames.append(_signal_row(asset_id, ctx.as_of_date, "long", strength))
             elif exit_sig and asset_id not in limit_down:
                 sell_frames.append(_signal_row(asset_id, ctx.as_of_date, "sell", 1.0))
+
+        if null_rows_dropped:
+            logger.warning(
+                "Strategy '%s': dropped %d rows with NULL/NaN OHLCV across %d "
+                "assets (suspended/vendor-gap days); affected assets evaluated "
+                "on remaining valid rows",
+                self._strategy_id,
+                null_rows_dropped,
+                len(assets_with_null_rows),
+            )
 
         # Combine: buy takes priority over sell for same asset
         buy_df = _concat(buy_frames)
@@ -364,11 +396,19 @@ class BreakoutPullbackStrategy(Strategy):
         # Strength = inverse of shrinkage (lower volume/V5 = stronger signal)
         last_strength = 1.0
         if last_entry and n > 0:
-            ratio = float(volume[-1]) / float(v5[-1]) if float(v5[-1]) > 0 else 1.0
-            last_strength = max(0.0, 1.0 - ratio)  # higher when more shrunk
+            vol_last = volume[-1]
+            v5_last = v5[-1]
+            if (
+                vol_last is not None
+                and v5_last is not None
+                and float(v5_last) > 0
+            ):
+                ratio = float(vol_last) / float(v5_last)
+                last_strength = max(0.0, 1.0 - ratio)  # higher when more shrunk
 
         # ── 8. Exit conditions (for the last bar) ──
-        last_close = float(close[-1])
+        close_last = close[-1]
+        last_close = float(close_last) if close_last is not None else float("nan")
         last_ma20 = float(ma20[-1]) if ma20[-1] is not None else last_close
         last_ma10 = float(ma10[-1]) if ma10[-1] is not None else last_close
 
@@ -387,6 +427,31 @@ class BreakoutPullbackStrategy(Strategy):
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
+
+_OHLCV_COLS = ("open", "high", "low", "close", "volume")
+
+
+def _drop_null_ohlcv_rows(hist: pl.DataFrame) -> pl.DataFrame:
+    """Drop rows whose OHLCV columns contain NULL or NaN.
+
+    S1-T6: the run-level price preparation reindexes each asset onto the
+    full union of trade dates (to recover suspended-day gaps) but only
+    forward-fills ``close`` — the synthetic gap rows keep NULL
+    open/high/low/volume, and silver-layer ``strict=False`` casts can also
+    produce NULLs. Those rows used to crash the per-asset ``float()`` calls;
+    drop them instead so the asset survives on its valid rows.
+    """
+    subset = [c for c in _OHLCV_COLS if c in hist.columns]
+    if not subset:
+        return hist
+    # NaN check via Float64 cast: silver data can arrive with Decimal dtypes
+    # where `is_nan` is unsupported; the cast is only for detection, the
+    # kept rows are the original values.
+    return hist.drop_nulls(subset=subset).filter(
+        ~pl.any_horizontal(
+            pl.col(c).cast(pl.Float64, strict=False).is_nan() for c in subset
+        )
+    )
 
 
 def _empty_signal_frame() -> SignalFrame:

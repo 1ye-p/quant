@@ -30,33 +30,83 @@ from cquant.riskguard.policies.stop_loss import (
     TrailingStopLossPolicy,
 )
 
+
+def _coerce_float(params: dict[str, Any], key: str, default: Any) -> float:
+    """Return ``params[key]`` as float, accepting numeric strings.
+
+    The UI strategy-config editor lets users hand-edit JSON, so numeric
+    params can arrive as strings (e.g. ``"0.22"``). Coerce them here —
+    once, at the single construction site — instead of letting the engine
+    die later on ``'<' not supported between 'str' and 'float'``.
+
+    Raises:
+        ValueError: value cannot be interpreted as a number (message names
+            the offending parameter; callers translate to HTTP 422).
+    """
+    raw = params.get(key, default)
+    if raw is None:
+        raw = default
+    if isinstance(raw, bool):
+        raise ValueError(
+            f"Invalid numeric parameter '{key}': got bool {raw!r} "
+            f"(expected a number or numeric string)"
+        )
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid numeric parameter '{key}': {raw!r} is not a number "
+            f"(expected a number or numeric string)"
+        ) from exc
+
+
+def _coerce_int(params: dict[str, Any], key: str, default: Any) -> int:
+    """Like :func:`_coerce_float` but requires an integral value."""
+    value = _coerce_float(params, key, default)
+    iv = int(value)
+    if iv != value:
+        raise ValueError(
+            f"Invalid integer parameter '{key}': {value!r} is not an integer"
+        )
+    return iv
+
+
+def _coerce_opt_float(params: dict[str, Any], key: str) -> float | None:
+    """Coerce an optional numeric param; ``None``/absent stays ``None``."""
+    raw = params.get(key)
+    if raw is None:
+        return None
+    return _coerce_float(params, key, raw)
+
+
 _REGISTRY: dict[str, Callable[[dict[str, Any]], Any]] = {
     "fixed_stop_loss": lambda p: FixedStopLossPolicy(
-        stop_pct=-abs(p.get("stop_pct", 0.05)),
-        exit_fraction=p.get("exit_fraction", 1.0),
+        stop_pct=-abs(_coerce_float(p, "stop_pct", 0.05)),
+        exit_fraction=_coerce_float(p, "exit_fraction", 1.0),
     ),
     "trailing_stop_loss": lambda p: TrailingStopLossPolicy(
-        trail_pct=-abs(p.get("trail_pct", 0.08)),
-        exit_fraction=p.get("exit_fraction", 1.0),
+        trail_pct=-abs(_coerce_float(p, "trail_pct", 0.08)),
+        exit_fraction=_coerce_float(p, "exit_fraction", 1.0),
     ),
     "atr_stop_loss": lambda p: ATRStopLossPolicy(
-        n_atr=p.get("n_atr", 2.0),
-        exit_fraction=p.get("exit_fraction", 1.0),
+        n_atr=_coerce_float(p, "n_atr", 2.0),
+        exit_fraction=_coerce_float(p, "exit_fraction", 1.0),
     ),
     "drawdown_breaker": lambda p: DrawdownBreakerPolicy(
-        max_drawdown=p.get("max_drawdown", -0.10),
+        max_drawdown=_coerce_float(p, "max_drawdown", -0.10),
     ),
     "position_limit": lambda p: PositionLimitPolicy(
-        max_position_pct=p.get("max_position_pct", 0.10),
+        max_position_pct=_coerce_float(p, "max_position_pct", 0.10),
     ),
     "sector_limit": lambda p: SectorLimitPolicy(
-        max_sector_pct=p.get("max_sector_pct", 0.30), sector_map=p.get("sector_map"),
+        max_sector_pct=_coerce_float(p, "max_sector_pct", 0.30),
+        sector_map=p.get("sector_map"),
     ),
     "leverage_limit": lambda p: LeverageLimitPolicy(
-        max_gross_leverage=p.get("max_gross_leverage", 1.0),
+        max_gross_leverage=_coerce_float(p, "max_gross_leverage", 1.0),
     ),
     "max_holding_days": lambda p: MaxHoldingDaysPolicy(
-        max_days=p.get("max_days", 30),
+        max_days=_coerce_int(p, "max_days", 30),
     ),
     "factor_exposure_limit": lambda p: FactorExposureLimitPolicy(
         factor_limits=p.get("factor_limits", {}),
@@ -67,11 +117,11 @@ _REGISTRY: dict[str, Callable[[dict[str, Any]], Any]] = {
     # GlobalRiskConfig already stores the signs the constructor expects
     # (stop_loss_pct <= 0, take_profit_pct >= 0).
     "global_stop": lambda p: GlobalStopPolicy(
-        stop_loss_pct=p.get("stop_loss_pct"),
-        take_profit_pct=p.get("take_profit_pct"),
+        stop_loss_pct=_coerce_opt_float(p, "stop_loss_pct"),
+        take_profit_pct=_coerce_opt_float(p, "take_profit_pct"),
         stop_loss_tiers=p.get("stop_loss_tiers"),
         take_profit_tiers=p.get("take_profit_tiers"),
-        tier_rearm_buffer=p.get("tier_rearm_buffer", 0.005),
+        tier_rearm_buffer=_coerce_float(p, "tier_rearm_buffer", 0.005),
     ),
 }
 

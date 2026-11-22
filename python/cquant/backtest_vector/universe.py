@@ -161,14 +161,27 @@ def resolve_universe(
         return df["asset_id"].to_list() if not df.is_empty() else []
 
     if preset["type"] == "index":
+        # S1-T5/G5: the historical bare-except silently fell back to the
+        # full market when the constituents table was missing
+        # or unreadable — an idx_* request then backtested the wrong universe
+        # with no trace. Both conditions now fail explicitly (the API layer
+        # translates the ValueError into a 422 with the import guidance).
         try:
             df = catalog.query(
                 "SELECT asset_id FROM meta_index_constituents "
                 "WHERE index_code = ? AND is_current = TRUE",
                 [preset["index_code"]],
             )
-            return df["asset_id"].to_list() if not df.is_empty() else []
-        except Exception:
-            return None
+        except Exception as exc:
+            raise ValueError(
+                f"指数 {preset['index_code']} 成分股数据未导入——请先执行成分股导入"
+                f"或改用 all/sse/szse（读取 meta_index_constituents 失败: {exc}）"
+            ) from exc
+        if df.is_empty():
+            raise ValueError(
+                f"指数 {preset['index_code']} 成分股数据未导入——请先执行成分股导入"
+                "或改用 all/sse/szse（meta_index_constituents 中该指数 0 行）"
+            )
+        return df["asset_id"].to_list()
 
     return None

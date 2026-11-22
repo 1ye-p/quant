@@ -52,6 +52,16 @@ def tags_catalog(tmp_path, monkeypatch):
         "VALUES ('uni_tags_plain', 'json', '{}', "
         "'{\"factors\": [\"mom\"], \"top_n\": 5}', now(), now())"
     )
+    # S1-T5: idx_* 提交期 fail-fast 需要成分股表有数据（本测试覆盖
+    # idx_hs300/idx_zz500 —— 补两行成分，保持 201 通过以测 tags 行为）
+    cat.execute(
+        "CREATE TABLE IF NOT EXISTS meta_index_constituents "
+        "(index_code VARCHAR, asset_id VARCHAR, entry_date DATE, is_current BOOLEAN)"
+    )
+    cat.executemany(
+        "INSERT INTO meta_index_constituents VALUES (?,?,DATE '2020-01-01',TRUE)",
+        [("000300", "SSE:600000"), ("000905", "SSE:600036")],
+    )
     return cat
 
 

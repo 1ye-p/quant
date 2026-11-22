@@ -104,6 +104,17 @@ def _check_cancel(spec: BacktestSpec) -> None:
         raise JobCancelledError(reason="cancelled")
 
 
+class StrategyProducedNoSignalsError(ValueError):
+    """S1-T5/G5: the strategy produced zero signals over the whole window.
+
+    Historically this condition was raised inside ``_run_impl`` and then
+    swallowed by ``run()``'s generic exception handler, which converted it
+    into a zero-metrics ``BacktestResult`` that was still persisted — the
+    "3 折全零 + completed" silent failure. It now propagates so the runner
+    can persist a *failed* run row with an actionable error message.
+    """
+
+
 def _emit_stage(spec: BacktestSpec, stage: str) -> None:
     """Best-effort stage notification for job progress display."""
     cb = spec.stage_cb
@@ -361,6 +372,12 @@ class VectorBacktestEngine:
             # P5: cancellation must propagate (cooperative cancel semantics) —
             # never swallowed into an error-result, otherwise the job thread
             # would keep running to natural completion.
+            raise
+        except StrategyProducedNoSignalsError:
+            # S1-T5/G5: zero signals must NOT be converted into a zero-metrics
+            # result — that is the "全零 completed/failed-with-no-reason"
+            # silent failure. Propagate so the runner persists a failed run
+            # with the actionable message.
             raise
         except Exception as exc:
             logger.exception("Backtest %s failed: %s", run_id, exc)
@@ -977,7 +994,10 @@ class VectorBacktestEngine:
                     all_weights.append({"trade_date": exec_date, "asset_id": asset_id, "target_weight": w})
 
         if not all_weights:
-            raise ValueError("Strategy produced no signals for the backtest period")
+            raise StrategyProducedNoSignalsError(
+                f"策略在窗口 {spec.start_date}~{spec.end_date} 内未产生信号"
+                "（常见原因：①因子数据未覆盖该窗口 ②策略门槛条件未满足）"
+            )
 
         weights_df = pl.DataFrame(all_weights)
 

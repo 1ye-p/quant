@@ -755,6 +755,38 @@ async def create_backtest(
     exit_conditions = body.exit_conditions or parsed.get("exit_conditions", [])
     indicator_specs = body.indicator_specs or parsed.get("indicator_specs", [])
     universe_id = _resolve_request_universe(body.universe_id, dsl_spec, parsed)
+    # ── S1-T5: idx_* 预设 fail-fast（422）─────────────────────────────────
+    # 成分股表 meta_index_constituents 无导入管道，缺失/空时引擎层曾静默
+    # 回退全市场。此处请求期显式拒绝（G5），不把「池缺数据」留到异步 job。
+    if universe_id.startswith("idx_"):
+        from cquant.backtest_vector.universe import UNIVERSE_PRESETS
+
+        _idx_code = UNIVERSE_PRESETS[universe_id]["index_code"]
+        try:
+            _cnt_df = catalog.query(
+                "SELECT COUNT(*) AS n FROM meta_index_constituents "
+                "WHERE index_code = ? AND is_current = TRUE",
+                [_idx_code],
+            )
+            _idx_n = int(_cnt_df["n"][0]) if not _cnt_df.is_empty() else 0
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"指数 {_idx_code} 成分股数据未导入——请先执行成分股导入"
+                    f"或改用 all/sse/szse（读取 meta_index_constituents 失败: "
+                    f"{str(exc)[:150]}）"
+                ),
+            )
+        if _idx_n == 0:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"指数 {_idx_code} 成分股数据未导入"
+                    f"（meta_index_constituents 中该指数 0 行）——"
+                    f"请先执行成分股导入或改用 all/sse/szse"
+                ),
+            )
     # ── S0-T4: 自定义股票池双路径装配 ─────────────────────────────────────
     # 路径 1（临时池主路径）：body.custom_asset_ids 显式资产列表，不持久化。
     # body 未显式时继承策略配置的 custom_asset_ids（StrategyBuilder 保存的

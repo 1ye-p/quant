@@ -42,11 +42,27 @@ def catalog_with_run(tmp_path):
         "SELECT asset_id, trade_date, open, high, low, close, volume, amount, adj_factor, adj_close, is_suspended, source FROM _s"
     )
     conn.unregister("_s")
+    # S1-T5: 零信号不再被吞（引擎显式抛错）——StaticTopN 需要 features
+    # 才会产生信号，此前 fixture 依赖「吞错→零指标落库」的旧行为
+    frows = []
+    for d in dates:
+        for j, a in enumerate(assets):
+            frows.append({
+                "fsv": "v1", "a": a, "d": d, "f": "ret_20d", "v": float(j),
+            })
+    fdf = pl.DataFrame(frows, schema={"fsv": pl.Utf8, "a": pl.Utf8, "d": pl.Date, "f": pl.Utf8, "v": pl.Float64})
+    conn.register("_f", fdf.to_arrow())
+    conn.execute(
+        "INSERT INTO gold_factor_values "
+        "(feature_set_version, asset_id, trade_date, factor_name, value) "
+        "SELECT fsv, a, d, f, v FROM _f"
+    )
+    conn.unregister("_f")
     runner = BacktestRunner(cat)
     run_id = runner.run(BacktestRunSpec(
         dataset_version="v1", strategy_id="top2",
         start_date=date(2025, 1, 2), end_date=date(2025, 1, 7),
-        top_n=2, initial_cash=Decimal("100000"),
+        top_n=2, initial_cash=Decimal("100000"), feature_set_version="v1",
     ))
     return cat, runner, run_id
 

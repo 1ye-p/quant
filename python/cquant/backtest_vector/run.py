@@ -18,7 +18,11 @@ import numpy as np
 import polars as pl
 
 from cquant.backtest_vector.costs import CostModel
-from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
+from cquant.backtest_vector.engine import (
+    BacktestSpec,
+    StrategyProducedNoSignalsError,
+    VectorBacktestEngine,
+)
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.core.enums import EngineType, Market
 from cquant.core.types import SignalFrame
@@ -160,6 +164,8 @@ def _ensure_run_schema_extensions(catalog: Catalog) -> None:
         # S0-T1 R5: per-fold failures recorded on the WF run row
         # (schema also in sql/duckdb/gold.sql — DDL 归位规范).
         "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS failed_folds_json JSON",
+        # S1-T5: error_message 落库（此前只有 job 行有错误串，run 行恒空）
+        "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS error_message VARCHAR",
         "ALTER TABLE gold_portfolio_snapshots ADD COLUMN IF NOT EXISTS portfolio_return DOUBLE",
     ]:
         try:
@@ -455,75 +461,146 @@ class BacktestRunner:
             return self._run_walk_forward(spec)
         return self._run_single(spec)
 
+    def _persist_failed_run(
+        self,
+        spec: BacktestRunSpec,
+        exc: Exception,
+        run_id: str | None = None,
+        is_walk_forward: bool = False,
+        n_folds: int | None = None,
+    ) -> str | None:
+        """S1-T5/G5: persist a *failed* run row so failures are queryable.
+
+        The job registry already records the error string, but the run row
+        historically never did (error_message 恒空). Every runner-level
+        failure now leaves a ``status='failed'`` row with ``error_message``.
+
+        When *run_id* is given (the row was already inserted by
+        ``_persist_run``), the existing row is UPDATEd instead. Persistence
+        errors here are logged but never mask the original exception.
+        """
+        try:
+            _ensure_run_schema_extensions(self._catalog)
+            now = datetime.now(tz=timezone.utc).isoformat()
+            if run_id is not None:
+                self._catalog.execute(
+                    "UPDATE gold_backtest_runs SET status = 'failed', "
+                    "error_message = ?, completed_at = ? WHERE run_id = ?",
+                    [str(exc)[:2000], now, run_id],
+                )
+                return run_id
+            failed_run_id = str(uuid.uuid4())
+            self._catalog.execute(
+                "INSERT INTO gold_backtest_runs "
+                "(run_id, engine, strategy_id, dataset_version, started_at, "
+                " completed_at, status, error_message, tags, is_walk_forward, n_folds) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?, ?)",
+                [
+                    failed_run_id,
+                    "walk_forward" if is_walk_forward else "vector",
+                    spec.strategy_id,
+                    spec.dataset_version,
+                    now, now,
+                    str(exc)[:2000],
+                    json.dumps(spec.tags),
+                    is_walk_forward or None,
+                    n_folds,
+                ],
+            )
+            return failed_run_id
+        except Exception as persist_exc:
+            logger.error(
+                "Failed to persist failed-run row for %s: %s",
+                spec.strategy_id, persist_exc,
+            )
+            return None
+
     def _run_single(self, spec: BacktestRunSpec) -> str:
-        """Run a single backtest (existing logic extracted)."""
-        features = self._load_features(spec)
+        """Run a single backtest (existing logic extracted).
 
-        # When using scoring results, auto-set sort_factor to 'score'
-        if spec.scoring_run_id and spec.sort_factor != "score":
-            from dataclasses import replace
-            spec = replace(spec, sort_factor="score")
+        S1-T5/G5: any failure (zero signals, load errors, persistence errors)
+        leaves a ``status='failed'`` run row carrying ``error_message`` before
+        the exception propagates to the job layer — never a zero-metrics
+        run with an empty reason.
+        """
+        run_id: str | None = None
+        try:
+            features = self._load_features(spec)
 
-        strategy = self._build_strategy(spec)
+            # When using scoring results, auto-set sort_factor to 'score'
+            if spec.scoring_run_id and spec.sort_factor != "score":
+                from dataclasses import replace
+                spec = replace(spec, sort_factor="score")
 
-        # Warmup: strategies with a history gate (e.g. BreakoutPullback's
-        # min_list_days+60) need pre-window rows when the window itself is
-        # shorter than the lookback — WF fold backtests. Explicit
-        # spec.warmup_days wins; otherwise infer from the strategy.
-        warmup = spec.warmup_days or getattr(strategy, "required_history_days", 0)
-        prices = self._load_prices(spec, warmup_days=warmup)
-        if prices.is_empty():
-            raise ValueError(f"No price data for {spec.start_date} to {spec.end_date}")
+            strategy = self._build_strategy(spec)
 
-        cost_model = self._detect_cost_model(prices)
+            # Warmup: strategies with a history gate (e.g. BreakoutPullback's
+            # min_list_days+60) need pre-window rows when the window itself is
+            # shorter than the lookback — WF fold backtests. Explicit
+            # spec.warmup_days wins; otherwise infer from the strategy.
+            warmup = spec.warmup_days or getattr(strategy, "required_history_days", 0)
+            prices = self._load_prices(spec, warmup_days=warmup)
+            if prices.is_empty():
+                raise ValueError(f"No price data for {spec.start_date} to {spec.end_date}")
 
-        # DSL: position.method → sizer 自动挂载；risk 段在调用方未显式传
-        # risk_policies 时默认合并（调用方显式传入的优先）。
-        sizer = None
-        risk_policies = spec.risk_policies
-        if spec.strategy_type == "DSL":
-            sizer = strategy.build_sizer()
-            if not risk_policies:
-                risk_policies = strategy.build_risk_policies()
+            cost_model = self._detect_cost_model(prices)
 
-        # B1 装配：DSL spec 含 regime 段时挂载状态机（无 regime 保持 None）
-        regime_sm = self._regime_sm_for_strategy(strategy)
+            # DSL: position.method → sizer 自动挂载；risk 段在调用方未显式传
+            # risk_policies 时默认合并（调用方显式传入的优先）。
+            sizer = None
+            risk_policies = spec.risk_policies
+            if spec.strategy_type == "DSL":
+                sizer = strategy.build_sizer()
+                if not risk_policies:
+                    risk_policies = strategy.build_risk_policies()
 
-        bt_spec = BacktestSpec(
-            strategy=strategy,
-            prices=prices,
-            start_date=spec.start_date,
-            end_date=spec.end_date,
-            initial_cash=spec.initial_cash,
-            cost_model=cost_model,
-            features=features,
-            tags=spec.tags,
-            sizer=sizer,
-            risk_policies=risk_policies,
-            extra={"catalog": self._catalog},
-            random_seed=spec.random_seed,
-            rebalance_frequency=spec.rebalance_frequency,
-            regime_sm=regime_sm,
-            warmup_days=warmup,
-            cancel_event=spec.cancel_event,
-            stage_cb=spec.stage_cb,
-        )
+            # B1 装配：DSL spec 含 regime 段时挂载状态机（无 regime 保持 None）
+            regime_sm = self._regime_sm_for_strategy(strategy)
 
-        result = self._engine.run(bt_spec)
-        run_id = self._persist_run(result, spec)
-        self._persist_signals(result, run_id, spec)
-        self._persist_fills(result, run_id)
-        self._persist_positions(result, run_id)
-        self._persist_signal_details(result, run_id, spec)
-        self._persist_rolling_risk_metrics(result, run_id)
-        self._persist_drawdown_periods(result, run_id)
-        self._persist_portfolio_snapshots(result, run_id)
-        self._persist_risk_snapshots(result, run_id)
-        self._persist_regime_scale_history(result, run_id)
-        self._persist_risk_policy_states(run_id, risk_policies)
-        if result.pretrade_decisions:
-            self._persist_pretrade_decisions(result, run_id)
-        return run_id
+            bt_spec = BacktestSpec(
+                strategy=strategy,
+                prices=prices,
+                start_date=spec.start_date,
+                end_date=spec.end_date,
+                initial_cash=spec.initial_cash,
+                cost_model=cost_model,
+                features=features,
+                tags=spec.tags,
+                sizer=sizer,
+                risk_policies=risk_policies,
+                extra={"catalog": self._catalog},
+                random_seed=spec.random_seed,
+                rebalance_frequency=spec.rebalance_frequency,
+                regime_sm=regime_sm,
+                warmup_days=warmup,
+                cancel_event=spec.cancel_event,
+                stage_cb=spec.stage_cb,
+            )
+
+            result = self._engine.run(bt_spec)
+            run_id = self._persist_run(result, spec)
+            if result.error is not None:
+                # Engine converted a non-zero-signal failure into an
+                # error-result; the row exists with error_message now —
+                # surface it as a failure instead of continuing to persist
+                # empty artifacts (G5).
+                raise RuntimeError(result.error)
+            self._persist_signals(result, run_id, spec)
+            self._persist_fills(result, run_id)
+            self._persist_positions(result, run_id)
+            self._persist_signal_details(result, run_id, spec)
+            self._persist_rolling_risk_metrics(result, run_id)
+            self._persist_drawdown_periods(result, run_id)
+            self._persist_portfolio_snapshots(result, run_id)
+            self._persist_risk_snapshots(result, run_id)
+            self._persist_regime_scale_history(result, run_id)
+            self._persist_risk_policy_states(run_id, risk_policies)
+            if result.pretrade_decisions:
+                self._persist_pretrade_decisions(result, run_id)
+            return run_id
+        except Exception as exc:
+            self._persist_failed_run(spec, exc, run_id=run_id)
+            raise
 
     def _run_walk_forward(self, spec: BacktestRunSpec) -> str:
         """Run walk-forward backtest with strategy re-fitting per fold.
@@ -603,6 +680,8 @@ class BacktestRunner:
         wf_result = refit.run()
 
         # S0-T1 R5: fold-level failures must be visible, never silent.
+        # S1-T5/G5: 全折失败 → 父 run 行置 failed 并落 error_message 后再上抛
+        # （此前父记录直接以 completed 全零指标掩盖折失败）。
         failed_folds = [
             {"fold_id": f.fold_id, "error": f.error}
             for f in wf_result.folds
@@ -610,13 +689,20 @@ class BacktestRunner:
         ]
         for ff in failed_folds:
             logger.warning("Fold %d failed: %s", ff["fold_id"], ff["error"])
-        if wf_result.folds and not wf_result.successful_folds:
-            raise RuntimeError(
-                "All walk-forward folds failed: "
+        if not wf_result.successful_folds:
+            all_failed_error = RuntimeError(
+                ("All walk-forward folds failed: " if wf_result.folds
+                 else "Walk-forward produced zero folds: ")
                 + "; ".join(
                     f"fold {ff['fold_id']}: {ff['error']}" for ff in failed_folds
                 )
             )
+            self._persist_failed_run(
+                spec, all_failed_error,
+                is_walk_forward=True,
+                n_folds=len(wf_result.folds),
+            )
+            raise all_failed_error
 
         # Persist individual fold backtest runs for downstream consumers
         fold_results = []
@@ -647,6 +733,15 @@ class BacktestRunner:
 
         # Use WalkForwardRefit aggregated metrics (OOS-based, not just slice)
         aggregated = wf_result.summary()
+        # S1-T5/G5: 单折失败时 summary 必须标记 degraded——不允许以
+        # "全折成功" 的全零/均值指标面貌呈现 completed。
+        if failed_folds:
+            aggregated = {
+                **aggregated,
+                "degraded": True,
+                "successful_folds": len(fold_results),
+                "failed_folds": len(failed_folds),
+            }
         run_id = self._persist_walk_forward_result(
             spec, fold_results, aggregated, failed_folds=failed_folds,
         )
@@ -1484,8 +1579,8 @@ class BacktestRunner:
             INSERT INTO gold_backtest_runs
                 (run_id, engine, strategy_id, dataset_version, signal_set_version,
                  cost_model_config, started_at, completed_at, status, metrics_uri, tags,
-                 benchmark_asset_id, strategy_type)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 benchmark_asset_id, strategy_type, error_message)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 result.run_id,
@@ -1501,6 +1596,8 @@ class BacktestRunner:
                 json.dumps(spec.tags),
                 spec.benchmark_asset_id or "",
                 spec.strategy_type or "",
+                # S1-T5/G5: error 落 run 行（此前只有 job 行有错误串）
+                result.error,
             ],
         )
 

@@ -63,7 +63,6 @@
 - **验证**：Lead 独立复测后端冒烟 3/3 + 前端 6/6；worker 侧 vitest 全量 248 绿 + tsc 0 错
 - **备注**：压力测试空态实际在 RiskTab（任务卡猜 AdvancedTab，worker 按实际处理并记录偏差）；`fills_persisted` 成功路径不写 true 只失败盖 false 的写侧语义留待后续
 - **关联**：`docs/plans/2026-11-11-s1-t3-tca-ux-smoke.md` · 侦察报告路 2
->>>>>>> main
 
 ---
 

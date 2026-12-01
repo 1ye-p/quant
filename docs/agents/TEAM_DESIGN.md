@@ -139,6 +139,7 @@ Team Lead：修复循环（≤2轮）→ 合并 main → 记 CHANGE.md → 向�
 | **S4** | 机器学习 | walk-forward 训练体验；过拟合检测（PSR/DSR/CPCV）可用性 |
 | **S5** | 开源体验（后置） | README/示例数据/上手引导（存量 OPEN_SOURCE_READINESS 资产基础上） |
 | 远期 | 实盘交易 | QMT/券商接口（明确最低优先级，且须人工审核红线） |
+| **R 系列**（战略，2026-11-30 用户立项） | **Rust 重构性能核心** | 分阶段推进，安全网先行：**R0 语义冻结**（以向量化引擎为黄金标准，D1-D4 分歧随本系列一并决策——见任务 #16）→ **R1 热点 Rust 化**（cost/fill 已有 `cquant_py.cost_model_cn` 基础，扩至策略热点层）→ **R2 事件引擎 Rust 化**（rust/ 子模块 crates 激活，backlog #16 收口）→ **R3 全面迁移评估**。前置依赖：S1-T4 parity 套件 + perf_equiv 位级基线 = 迁移等价闸门；S1-T7 起的性能基线持续积累 |
 
 > S0 中的 WF 修复已具备直接开工条件（根因到行级）；S2 的外部指标基建已有存量（`__MARKET__` 哨兵 + PIT loader + ext-ind spike）。
 

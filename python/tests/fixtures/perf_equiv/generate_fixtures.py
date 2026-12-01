@@ -183,6 +183,12 @@ def load_real_sample() -> tuple[pl.DataFrame, pl.DataFrame] | None:
         dates = [r[0] for r in con.execute(
             "SELECT DISTINCT trade_date FROM silver_prices_1d ORDER BY trade_date DESC LIMIT 120"
         ).fetchall()]
+        if not dates:
+            # File exists but silver layer is empty (e.g. a cwd-relative
+            # catalog auto-created by a test run in a worktree) — treat as
+            # unavailable so callers skip instead of crashing (G5-adjacent:
+            # degrade visibly, not fatally).
+            return None
         dates.reverse()
         start, end = dates[0], dates[-1]
 
@@ -453,6 +459,15 @@ def _bp_shape(
 
     Mirrors the proven shape from test_breakout_none_hardening with mild
     per-asset parameter jitter so entries spread across the eval window.
+
+    Pattern-day volumes carry per-asset jitter: without it, assets at the
+    same pullback phase produce BIT-IDENTICAL strength values, and the
+    resulting exact ties at the max_positions cut were decided by
+    Polars' unordered ``unique()`` — i.e. the pre-S1-T7 implementation
+    was non-reproducible on ties (two runs could select different
+    assets). Jitter keeps every condition margin intact (ratios move
+    ~3% against thresholds with 2-5x headroom) while making strengths
+    unique, so the bit-equivalence gate compares a well-defined output.
     """
     o_, hi, lo, cl, vo = ([0.0] * n_days for _ in range(5))
     c = base_price
@@ -464,7 +479,7 @@ def _bp_shape(
             cl[i] = round(c2, 2)
             hi[i] = round(c2 + 0.10, 2)
             lo[i] = round(prev * 1.005 * 1.006, 2)  # high wick keeps not_broken
-            vo[i] = 3_200_000.0
+            vo[i] = 3_200_000.0 * rng.uniform(0.97, 1.03)
         elif d0 < i <= d0 + 9:
             k = i - d0
             c2 = prev * 0.997
@@ -472,14 +487,14 @@ def _bp_shape(
             o_[i] = round(prev, 2)
             hi[i] = round(c2 + 0.10, 2)
             lo[i] = round(c2 - 0.25, 2)
-            vo[i] = round(520_000.0 * (0.8 ** k), 2)
+            vo[i] = 520_000.0 * (0.8 ** k) * rng.uniform(0.97, 1.03)
         elif dump_after is not None and dump_after < i <= dump_after + 3:
             c2 = prev * 0.93  # hard dump: close breaks MA20 -> sell signal
             cl[i] = round(c2, 2)
             o_[i] = round(prev * 0.99, 2)
             hi[i] = round(prev * 0.995, 2)
             lo[i] = round(c2 * 0.99, 2)
-            vo[i] = 2_800_000.0
+            vo[i] = 2_800_000.0 * rng.uniform(0.97, 1.03)
         else:
             c2 = prev * (1 + drift + rng.normal(0, 0.003))
             spread = rng.uniform(0.002, 0.008)
@@ -711,14 +726,21 @@ def bench_breakout(
         prices = build_breakout_full_market_prices(n_assets=n_assets, n_days=n_days)
         gen_s = _time.perf_counter() - t0
 
-        dates = prices.get_column("trade_date")
+        # Engine-shaped ctx (P3 pattern): search_sorted over the FULL
+        # trade_date column (sorted non-decreasing because prices is sorted
+        # by trade_date) yields the row-prefix ending at as_of; probe days
+        # come from the separate unique-date axis (indexing the raw column
+        # would pick row #k ≈ day 0, not day k).
+        row_dates = prices.get_column("trade_date")
+        unique_days = row_dates.unique().sort()
         probe = [n_days - 1 - k for k in reversed(range(n_probe_days))]
         strat = BreakoutPullbackStrategy(strategy_id="bp_bench")
 
         def _call(probe_i: int) -> pl.DataFrame:
-            ctx_end = dates.search_sorted(dates[probe_i], side="right")
+            as_of = unique_days[probe_i]
+            ctx_end = row_dates.search_sorted(as_of, side="right")
             ctx = StrategyContext(
-                as_of_date=dates[probe_i], universe_id="all",
+                as_of_date=as_of, universe_id="all",
                 prices=prices.slice(0, ctx_end),
             )
             return strat.generate_signals(ctx)

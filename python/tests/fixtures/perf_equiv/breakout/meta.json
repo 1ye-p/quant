@@ -1,5 +1,5 @@
 {
-  "source": "synthetic (deterministic, seed=42 family)",
+  "source": "synthetic (deterministic, seed=42 family, pattern-day volume jitter)",
   "git_rev": "1cdb0b6",
   "n_assets": 60,
   "n_days": 260,
@@ -9,11 +9,12 @@
   },
   "warmup_trading_days": 180,
   "recorded": {
-    "signals_rows": 294,
-    "fills_rows": 235,
+    "signals_rows": 286,
+    "fills_rows": 216,
     "nav_rows": 42,
-    "n_long_signals": 294,
+    "n_long_signals": 286,
     "n_distinct_assets": 51
   },
-  "notes": "S1-T7 等价闸门冻结参照：优化前后（及 R 系列 Rust 迁移）对同一场景生产装配运行的 signals/fills/nav 必须逐位一致。regenerate（会覆盖冻结基线，仅在语义故意变更时执行）: python python/tests/fixtures/perf_equiv/generate_fixtures.py --only breakout"
+  "recording_procedure": "S1-T7 冻结参照：以 main:1cdb0b6（优化前实现）+ 确定性行序包装（buy 按 strength desc,asset_id / sell 按 asset_id；值不动）经生产装配 BacktestRunner.run 录制，连录两次逐位一致。场景回踩/大阳/跳水日成交量含 ±3% 逐资产抖动——否则同相位资产 strength 精确并列，max_positions 截断选择由 unique() 哈希序决定（旧实现不可复现）。",
+  "notes": "等价闸门：优化后实现（及 R 系列 Rust 迁移）对同一场景生产装配运行的 signals/fills/nav 必须与本参照逐位一致（test_breakout_perf_equivalence.py）。regenerate: python python/tests/fixtures/perf_equiv/generate_fixtures.py --only breakout （以当前代码重录，须与已冻结文件逐位一致，否则即语义漂移）"
 }

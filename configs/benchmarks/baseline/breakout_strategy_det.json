@@ -1,0 +1,43 @@
+{
+  "description": "S1-T7 BreakoutPullback 策略层 canonical 基线（向量化重写后）。测量对象：BreakoutPullbackStrategy.generate_signals 单调用 wall（引擎同形 ctx：trade_date 排序前缀切片）。刷新方式：python python/tests/fixtures/perf_equiv/generate_fixtures.py --bench-breakout --bench-dims 5000x250 --bench-out <file> 后覆盖本文件并提交。等价闸门（语义冻结）：python/tests/fixtures/perf_equiv/breakout/ 冻结参照 + python/tests/unit/test_breakout_perf_equivalence.py。",
+  "mode": "breakout_strategy_generate_signals",
+  "probe_days_per_dim": 3,
+  "baseline_anchor": "2026-12-01_s1t7_vectorized_rewrite",
+  "results": [
+    {
+      "n_assets": 1000,
+      "n_days": 250,
+      "n_price_rows": 244500,
+      "wall_s_per_call": [0.205, 0.16, 0.162],
+      "n_signals_per_probe": [12, 4, 4],
+      "signal_digests": [
+        "b167b5032fd7acdf",
+        "c77c8f860824e0a2",
+        "7af1e3a9fd6eb8b4"
+      ]
+    },
+    {
+      "n_assets": 5000,
+      "n_days": 250,
+      "n_price_rows": 1222500,
+      "wall_s_per_call": [1.191, 1.134, 1.018],
+      "n_signals_per_probe": [23, 10, 13],
+      "signal_digests": [
+        "089f6ebceddebf79",
+        "5b9f3f2adbbd2de9",
+        "c4dcbaf7a6ed1b6c"
+      ]
+    }
+  ],
+  "pre_optimization_reference": {
+    "git_rev": "1cdb0b6",
+    "wall_s_per_call_1000x250": [10.196, 10.447, 10.093],
+    "wall_s_per_call_5000x250": [56.384, 53.574, 53.441],
+    "signal_digests_match": true,
+    "notes": "优化前实现（main:1cdb0b6，经 _legacy_bp_ref 提取）在同版本 fixture 上的对照测量；digests 与重写后逐位一致（等价证据）。2000x250 cProfile：优化前 4.09M 次 Series.__getitem__（78% cumtime，逐 bar Python 循环）+ 34603 次 eager collect；重写后 20 次 collect、0.31s。"
+  },
+  "gate": {
+    "wall_threshold_pct": 30,
+    "enforced_by": "python/tests/unit/test_breakout_perf_equivalence.py::TestWallTripwire（1000x250 < 5s）"
+  }
+}

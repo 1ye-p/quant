@@ -5,6 +5,17 @@
 
 ---
 
+## [2026-12-02] S1-T7：BreakoutPullback 全市场性能优化——向量化 ~50x + 位级等价闸门（类型: perf）
+
+- **执行**：backtest-engineer（worktree，2 commits）+ Team Lead（独立复测 19/19/合并，`00dc24a`）
+- **变更**（8 文件 +968/-190）：`generate_signals` 向量化重写（profile 实证：旧实现 409 万次 `Series.__getitem__` 占 78% 热点 + 每资产 eager `collect()` 3.5 万次）；5000×250 单调用 **53.6s → 1.1s（~50x，目标 10x）**，对照生产证据（全市场 WF 一折 ~30 分钟信号层开销 → ~1.5 分钟量级）；dropped-rows 日志每策略实例 ≤1 条 INFO；perf 基线条目 + 冻结参照（parquet + sha256 digest）落 `configs/benchmarks/baseline/`
+- **等价闸门**：生产装配 G3 位级对照（signals/fills/nav `.equals()` 全 True）+ 全规模 digest 逐位一致；**可复现性缺陷修复**——旧 `unique()` 非确定序 + 并列成交量使 top-N 实质是哈希抽奖（run 间不可复现），现信号行序确定化（buy=strength desc+asset_id / sell=asset_id，值语义逐位不变，**唯一有意行为变化**：带该策略的历史 run 与新 run 的成交顺序可能不同）
+- **等价陷阱存档（R0 输入）**：①Polars `rolling_mean` 截断序列与全序列差 1 ULP（尾部截断优化因破坏位级等价放弃）；②Rust 复刻需匹配滚动累加顺序，否则 R 系列闸门需降级为容差制——**R0 立决策项：tie-break 规则 + 滚动语义闸门口径**
+- **验证**：Lead 独立复测 19/19；worker 侧 breakout 35 + 受影响面 81 + WF 24 + parity 15 全绿；bench harness 初版 probe 切片 bug 已修
+- **关联**：`docs/plans/2026-11-30-s1-t7-breakout-perf.md` · R 系列（TEAM_DESIGN §七）
+
+---
+
 ## [2026-11-22] S1-T6：风控参数强转 + BreakoutPullback None 硬化（类型: fix，插队热修）
 
 - **执行**：backtest-engineer（worktree，watchdog 卡死后 Lead 抢救验收合并，`ef02f5b`）

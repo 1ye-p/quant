@@ -183,6 +183,12 @@ def load_real_sample() -> tuple[pl.DataFrame, pl.DataFrame] | None:
         dates = [r[0] for r in con.execute(
             "SELECT DISTINCT trade_date FROM silver_prices_1d ORDER BY trade_date DESC LIMIT 120"
         ).fetchall()]
+        if not dates:
+            # File exists but silver layer is empty (e.g. a cwd-relative
+            # catalog auto-created by a test run in a worktree) — treat as
+            # unavailable so callers skip instead of crashing (G5-adjacent:
+            # degrade visibly, not fatally).
+            return None
         dates.reverse()
         start, end = dates[0], dates[-1]
 
@@ -414,12 +420,424 @@ def build_limit_board_prices(
     return pl.DataFrame(rows), days
 
 
+# ── S1-T7：BreakoutPullback 等价 fixture + 全市场策略层基准 ────────────────
+#
+# 背景：BreakoutPullback 全市场 WF 一折 ~30 分钟（2026-11-23 生产日志），
+# 根因在策略层逐资产 Python 循环 + 每资产全帧 filter + 逐 bar Python 函数
+# （_barslast/_dynamic_ref/_dynamic_min/_dynamic_count），每次
+# generate_signals 都全历史重算。本区块提供：
+#
+# ① ``--only breakout``：60 资产 × 260 交易日确定性场景（大阳+缩量回踩
+#    触发入场、NULL OHLCV gap 行、短历史 gate 两侧、跳水离场、停牌窗口、
+#    无形态负对照），经生产装配（BacktestRunner.run）录制 gold_signals /
+#    gold_fills / gold_portfolio_snapshots 到 ``breakout/`` —— 优化前后
+#    NAV/fills **逐位一致** 的冻结参照（R 系列 Rust 迁移等价闸门复用）。
+# ② ``--bench-breakout``：全市场规模（默认 5000×250）合成数据上直接对
+#    BreakoutPullbackStrategy.generate_signals 计时（引擎同形 ctx：
+#    trade_date 排序 + 前缀切片），可选 ``--profile`` 输出 cProfile top-N。
+
+BP_SEED = 42
+BP_N_DAYS = 260
+BP_SCENARIO_ASSETS = 60
+
+
+def _bp_asset_rng(idx: int, seed: int = BP_SEED) -> np.random.Generator:
+    """Per-asset deterministic RNG (independent of iteration order)."""
+    return np.random.default_rng(seed * 1_000_003 + idx * 7919)
+
+
+def _bp_shape(
+    n_days: int,
+    rng: np.random.Generator,
+    d0: int,
+    base_price: float,
+    drift: float,
+    dump_after: int | None = None,
+) -> tuple[list[float], list[float], list[float], list[float], list[float]]:
+    """Single-asset OHLCV path: drift uptrend + big-yang at *d0* + 9-day
+    shrinking-volume pullback (+ optional 3-day crash breaking MA20).
+
+    Mirrors the proven shape from test_breakout_none_hardening with mild
+    per-asset parameter jitter so entries spread across the eval window.
+
+    Pattern-day volumes carry per-asset jitter: without it, assets at the
+    same pullback phase produce BIT-IDENTICAL strength values, and the
+    resulting exact ties at the max_positions cut were decided by
+    Polars' unordered ``unique()`` — i.e. the pre-S1-T7 implementation
+    was non-reproducible on ties (two runs could select different
+    assets). Jitter keeps every condition margin intact (ratios move
+    ~3% against thresholds with 2-5x headroom) while making strengths
+    unique, so the bit-equivalence gate compares a well-defined output.
+    """
+    o_, hi, lo, cl, vo = ([0.0] * n_days for _ in range(5))
+    c = base_price
+    for i in range(n_days):
+        prev = c
+        if i == d0:
+            c2 = prev * 1.07
+            o_[i] = round(prev * 1.005, 2)
+            cl[i] = round(c2, 2)
+            hi[i] = round(c2 + 0.10, 2)
+            lo[i] = round(prev * 1.005 * 1.006, 2)  # high wick keeps not_broken
+            vo[i] = 3_200_000.0 * rng.uniform(0.97, 1.03)
+        elif d0 < i <= d0 + 9:
+            k = i - d0
+            c2 = prev * 0.997
+            cl[i] = round(c2, 2)
+            o_[i] = round(prev, 2)
+            hi[i] = round(c2 + 0.10, 2)
+            lo[i] = round(c2 - 0.25, 2)
+            vo[i] = 520_000.0 * (0.8 ** k) * rng.uniform(0.97, 1.03)
+        elif dump_after is not None and dump_after < i <= dump_after + 3:
+            c2 = prev * 0.93  # hard dump: close breaks MA20 -> sell signal
+            cl[i] = round(c2, 2)
+            o_[i] = round(prev * 0.99, 2)
+            hi[i] = round(prev * 0.995, 2)
+            lo[i] = round(c2 * 0.99, 2)
+            vo[i] = 2_800_000.0 * rng.uniform(0.97, 1.03)
+        else:
+            c2 = prev * (1 + drift + rng.normal(0, 0.003))
+            spread = rng.uniform(0.002, 0.008)
+            o = c2 * (1 - spread)
+            cl[i] = round(c2, 2)
+            o_[i] = round(o, 2)
+            hi[i] = round(max(o, c2) * (1 + spread / 2), 2)
+            lo[i] = round(min(o, c2) * (1 - spread / 2), 2)
+            vo[i] = 1_050_000.0 * rng.uniform(0.85, 1.15)
+        c = cl[i]
+    return o_, hi, lo, cl, vo
+
+
+def _bp_days(n_days: int) -> list[date]:
+    return _trade_days(n_days)
+
+
+def build_breakout_scenario_prices() -> pl.DataFrame:
+    """60×260 deterministic scenario exercising every BreakoutPullback branch.
+
+    Asset roles (asset_id prefixes record the role for the test):
+      BP0000..BP0039  pattern assets, big-yang day spread over the window
+      BP0100..BP0107  pattern + internal gap rows (NULL OHLCV after reindex)
+      BP0200..BP0201  short history (170 rows < 180 gate)  -> never evaluated
+      BP0202..BP0203  late-ok history (192 rows >= gate)   -> evaluated
+      BP0300..BP0303  pattern + post-pullback dump -> sell signal
+      BP0400..BP0401  pattern + is_suspended window (engine drops from ctx)
+      BP0500..BP0501  negative control: plain drift, no pattern
+    """
+    days = _bp_days(BP_N_DAYS)
+    rows: list[dict] = []
+
+    def emit(idx: int, asset_id: str, d0: int, base: float, drift: float,
+             first_day: int = 0, skip_days: set[int] | None = None,
+             dump_after: int | None = None, suspended_days: set[int] | None = None):
+        rng = _bp_asset_rng(idx)
+        o, h, l, c, v = _bp_shape(BP_N_DAYS, rng, d0, base, drift, dump_after)
+        for j, d in enumerate(days):
+            if j < first_day:
+                continue
+            if skip_days and j in skip_days:
+                continue  # missing rows -> reindexed NULL OHLCV in production
+            rows.append({
+                "asset_id": asset_id, "trade_date": d,
+                "open": o[j], "high": h[j], "low": l[j], "close": c[j],
+                "volume": v[j], "amount": v[j] * c[j], "adj_factor": 1.0,
+                "adj_close": c[j],
+                "is_suspended": bool(suspended_days and j in suspended_days),
+                "source": "s1t7_breakout_synth",
+            })
+
+    for i in range(40):
+        emit(i, f"SSE:BP{i:04d}", d0=200 + (i % 45), base=8.0 + (i % 53) * 1.1,
+             drift=0.002 + (i % 5) * 0.001)
+    for i in range(8):
+        emit(100 + i, f"SSE:BP01{i:02d}", d0=205 + (i % 40), base=12.0 + i * 2.3,
+             drift=0.003, skip_days=set(range(148, 153)))
+    for i in range(2):
+        emit(200 + i, f"SSE:BP020{i}", d0=240, base=15.0 + i, drift=0.003,
+             first_day=90)   # 170 rows at day 259 -> below gate
+    for i in range(2):
+        emit(210 + i, f"SSE:BP021{i}", d0=243, base=18.0 + i, drift=0.003,
+             first_day=68)   # 192 rows at day 259 -> above gate
+    for i in range(4):
+        d0 = 210 + (i % 20)
+        emit(300 + i, f"SSE:BP030{i}", d0=d0, base=9.0 + i * 3.7, drift=0.003,
+             dump_after=d0 + 9)
+    for i in range(2):
+        emit(400 + i, f"SSE:BP040{i}", d0=220 + (i % 10), base=11.0 + i * 4.1,
+             drift=0.003, suspended_days=set(range(230, 234)))
+    for i in range(2):
+        emit(500 + i, f"SSE:BP050{i}", d0=-1, base=20.0 + i * 6.0, drift=0.003)
+
+    return pl.DataFrame(rows).sort(["trade_date", "asset_id"])
+
+
+def build_breakout_full_market_prices(
+    n_assets: int = 5000, n_days: int = 250, seed: int = BP_SEED
+) -> pl.DataFrame:
+    """Scaled synthetic frame for the strategy-layer wall benchmark.
+
+    Realistic mix: ~85% pattern assets mid-cycle (big-yang/pullback windows
+    spread so every as_of evaluates full condition stacks), ~10% gap assets
+    (NULL OHLCV rows), ~5% short-history assets (gate-skipped).
+    """
+    days = _bp_days(n_days)
+    rows: list[dict] = []
+    for i in range(n_assets):
+        rng = _bp_asset_rng(i, seed=seed)
+        role = i % 20
+        if role < 17:       # pattern
+            d0 = 160 + (i * 7) % max(1, n_days - 170)
+            first_day, skip = 0, None
+        elif role < 19:     # gap rows
+            d0 = 170 + (i * 3) % max(1, n_days - 180)
+            first_day, skip = 0, set(range(120, 125))
+        else:               # short history
+            d0 = n_days - 5
+            first_day, skip = max(0, n_days - 150), None
+        o, h, l, c, v = _bp_shape(n_days, rng, d0, 8.0 + (i % 53) * 1.1,
+                                  0.002 + (i % 5) * 0.001)
+        for j, d in enumerate(days):
+            if j < first_day or (skip and j in skip):
+                continue
+            rows.append({
+                "asset_id": f"SSE:FM{i:05d}", "trade_date": d,
+                "open": o[j], "high": h[j], "low": l[j], "close": c[j],
+                "volume": v[j], "amount": v[j] * c[j], "adj_factor": 1.0,
+                "adj_close": c[j], "is_suspended": False,
+                "source": "s1t7_breakout_full_market",
+            })
+    return pl.DataFrame(rows).sort(["trade_date", "asset_id"])
+
+
+def run_breakout_capture(prices: pl.DataFrame, max_positions: int = 5) -> dict:
+    """Production-assembly run (BacktestRunner.run) over the scenario frame.
+
+    Returns gold_signals / gold_fills / gold_portfolio_snapshots for the run
+    plus rebalance-day count — the bit-level equivalence artifacts.
+    """
+    with tempfile.TemporaryDirectory(prefix="bp_equiv_") as tmp:
+        cwd = os.getcwd()
+        os.chdir(tmp)
+        try:
+            cat = Catalog(db_path=Path(tmp) / "bp_equiv.duckdb", repo_root=_REPO_ROOT)
+            cat.initialize()
+            conn = cat._get_conn()
+            _insert(conn, prices, "silver_prices_1d", PRICE_COLS)
+
+            days = sorted(prices["trade_date"].unique().to_list())
+            runner = BacktestRunner(cat)
+            run_id = runner.run(BacktestRunSpec(
+                dataset_version="perf_equiv_bp",
+                strategy_id="perf_equiv_bp",
+                start_date=days[210],
+                end_date=days[-1],
+                strategy_type="BreakoutPullback",
+                breakout_config={"max_positions": max_positions},
+                initial_cash=INITIAL_CASH,
+                random_seed=SEED,
+                tags={"perf_equiv_bp": True},
+            ))
+            signals = cat.query(
+                "SELECT trade_date, asset_id, signal, direction, confidence, "
+                "       target_weight "
+                "FROM gold_signals WHERE signal_set_version = ? "
+                "ORDER BY trade_date, asset_id, direction",
+                [run_id],
+            )
+            fills = cat.query(
+                "SELECT trade_date, asset_id, side, qty, price, notional, "
+                "       commission, stamp_duty, slippage, total_cost "
+                "FROM gold_fills WHERE run_id = ? "
+                "ORDER BY trade_date, asset_id, side",
+                [run_id],
+            )
+            nav = cat.query(
+                "SELECT trade_date, nav, cash, portfolio_return "
+                "FROM gold_portfolio_snapshots WHERE run_id = ? ORDER BY trade_date",
+                [run_id],
+            )
+            return {"signals": signals, "fills": fills, "nav": nav, "run_id": run_id}
+        finally:
+            os.chdir(cwd)
+
+
+def _write_breakout_set() -> None:
+    prices = build_breakout_scenario_prices()
+    print(f"[breakout] scenario prices={prices.height} "
+          f"assets={prices['asset_id'].n_unique()} days={BP_N_DAYS}")
+    rec = run_breakout_capture(prices)
+    out = FIXTURE_DIR / "breakout"
+    out.mkdir(parents=True, exist_ok=True)
+    rec["signals"].write_parquet(out / "signals.parquet")
+    rec["fills"].write_parquet(out / "fills.parquet")
+    rec["nav"].write_parquet(out / "nav.parquet")
+    git_rev = os.popen("git rev-parse --short HEAD").read().strip()
+    meta = {
+        "source": "synthetic (deterministic, seed=42 family)",
+        "git_rev": git_rev,
+        "n_assets": BP_SCENARIO_ASSETS, "n_days": BP_N_DAYS,
+        "run_window": {"start_index": 210, "end_index": BP_N_DAYS - 1},
+        "warmup_trading_days": 180,  # inferred from required_history_days
+        "recorded": {
+            "signals_rows": rec["signals"].height,
+            "fills_rows": rec["fills"].height,
+            "nav_rows": rec["nav"].height,
+            "n_long_signals": rec["signals"].filter(
+                pl.col("direction") == "long").height if rec["signals"].height else 0,
+            "n_distinct_assets": rec["signals"]["asset_id"].n_unique()
+                if rec["signals"].height else 0,
+        },
+        "notes": (
+            "S1-T7 等价闸门冻结参照：优化前后（及 R 系列 Rust 迁移）对同一场景"
+            "生产装配运行的 signals/fills/nav 必须逐位一致。"
+            "regenerate（会覆盖冻结基线，仅在语义故意变更时执行）: "
+            "python python/tests/fixtures/perf_equiv/generate_fixtures.py --only breakout"
+        ),
+    }
+    (out / "meta.json").write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"[breakout] signals={meta['recorded']['signals_rows']} "
+          f"(long={meta['recorded']['n_long_signals']}, "
+          f"assets={meta['recorded']['n_distinct_assets']}), "
+          f"fills={meta['recorded']['fills_rows']}, nav={meta['recorded']['nav_rows']}")
+
+
+def bench_breakout(
+    dims: list[tuple[int, int]],
+    n_probe_days: int = 5,
+    profile_top: int | None = None,
+) -> list[dict]:
+    """Time BreakoutPullbackStrategy.generate_signals on engine-shaped ctx.
+
+    Mimics the engine context exactly: prices sorted by (trade_date, asset_id),
+    per-as_of prefix slice via search_sorted, no tradability frame (strategy
+    tolerates None). Identical harness pre/post optimization → fair wall diff.
+    """
+    import time as _time
+
+    from cquant.backtest_vector.strategies.breakout_pullback import (
+        BreakoutPullbackStrategy,
+    )
+    from cquant.backtest_vector.strategy import StrategyContext
+
+    results = []
+    for n_assets, n_days in dims:
+        t0 = _time.perf_counter()
+        prices = build_breakout_full_market_prices(n_assets=n_assets, n_days=n_days)
+        gen_s = _time.perf_counter() - t0
+
+        # Engine-shaped ctx (P3 pattern): search_sorted over the FULL
+        # trade_date column (sorted non-decreasing because prices is sorted
+        # by trade_date) yields the row-prefix ending at as_of; probe days
+        # come from the separate unique-date axis (indexing the raw column
+        # would pick row #k ≈ day 0, not day k).
+        row_dates = prices.get_column("trade_date")
+        unique_days = row_dates.unique().sort()
+        probe = [n_days - 1 - k for k in reversed(range(n_probe_days))]
+        strat = BreakoutPullbackStrategy(strategy_id="bp_bench")
+
+        def _call(probe_i: int) -> pl.DataFrame:
+            as_of = unique_days[probe_i]
+            ctx_end = row_dates.search_sorted(as_of, side="right")
+            ctx = StrategyContext(
+                as_of_date=as_of, universe_id="all",
+                prices=prices.slice(0, ctx_end),
+            )
+            return strat.generate_signals(ctx)
+
+        import hashlib
+
+        walls = []
+        n_sig = 0
+        n_sig_counts: list[int] = []
+        sig_digests: list[str] = []
+        for probe_i in probe:
+            t0 = _time.perf_counter()
+            sig = _call(probe_i)
+            walls.append(_time.perf_counter() - t0)
+            n_sig = sig.height
+            n_sig_counts.append(sig.height)
+            # content hash: strategy-level equivalence artifact at full scale
+            payload = "".join(
+                f"{r['asset_id']}|{r['direction']}|"
+                f"{r['strength']!r}|{r['confidence']!r}"
+                for r in sig.sort(["asset_id", "direction"]).iter_rows(named=True)
+            )
+            sig_digests.append(hashlib.sha256(payload.encode()).hexdigest()[:16])
+
+        profile_out = None
+        if profile_top:
+            import cProfile
+            import pstats
+            import io as _io
+            pr = cProfile.Profile()
+            pr.enable()
+            _call(probe[-1])
+            pr.disable()
+            s = _io.StringIO()
+            pstats.Stats(pr, stream=s).sort_stats("cumulative").print_stats(profile_top)
+            profile_out = s.getvalue()
+
+        results.append({
+            "n_assets": n_assets, "n_days": n_days,
+            "n_price_rows": prices.height,
+            "gen_s": round(gen_s, 3),
+            "wall_s_per_call": [round(w, 3) for w in walls],
+            "wall_s_total": round(sum(walls), 3),
+            "n_signals_per_probe": n_sig_counts,
+            "signal_digests": sig_digests,
+            "profile": profile_out,
+        })
+        print(f"[bench] {n_assets}x{n_days}: rows={prices.height} "
+              f"gen={gen_s:.1f}s wall/call={[f'{w:.2f}' for w in walls]} "
+              f"signals(last)={n_sig}")
+    return results
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate perf equivalence fixtures")
-    parser.add_argument("--only", choices=["synthetic", "real"], default=None)
+    parser.add_argument("--only", choices=["synthetic", "real", "breakout"], default=None)
+    parser.add_argument("--bench-breakout", action="store_true",
+                        help="run the scaled BreakoutPullback strategy benchmark")
+    parser.add_argument("--bench-dims", default="5000x250",
+                        help="comma list of AXD dims for --bench-breakout")
+    parser.add_argument("--bench-probe-days", type=int, default=5)
+    parser.add_argument("--profile-top", type=int, default=None,
+                        help="cProfile top-N (cumulative) for the last probed call")
+    parser.add_argument("--bench-out", default=None,
+                        help="write bench results JSON to this path")
     args = parser.parse_args(argv)
 
     git_rev = os.popen("git rev-parse --short HEAD").read().strip()
+
+    if args.bench_breakout:
+        dims = []
+        for part in args.bench_dims.split(","):
+            a, d = part.lower().split("x")
+            dims.append((int(a), int(d)))
+        results = bench_breakout(
+            dims, n_probe_days=args.bench_probe_days, profile_top=args.profile_top)
+        if args.bench_out:
+            payload = {
+                "git_rev": git_rev,
+                "mode": "breakout_strategy_generate_signals",
+                "probe_days_per_dim": args.bench_probe_days,
+                "results": [
+                    {k: v for k, v in r.items() if k != "profile"} for r in results
+                ],
+                "profiles": {f"{r['n_assets']}x{r['n_days']}": r["profile"]
+                             for r in results if r.get("profile")},
+            }
+            out_path = Path(args.bench_out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            print(f"[bench] results written to {out_path}")
+        return 0
+
+    if args.only == "breakout":
+        _write_breakout_set()
+        return 0
 
     if args.only in (None, "synthetic"):
         prices = build_synthetic_prices()

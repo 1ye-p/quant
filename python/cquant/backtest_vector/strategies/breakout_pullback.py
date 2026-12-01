@@ -11,12 +11,55 @@ Core logic:
 
 This strategy operates per-stock (time-series) and then ranks across
 the cross-section to select top-N positions.
+
+S1-T7 performance rewrite (bit-equivalent, see
+python/tests/unit/test_breakout_perf_equivalence.py):
+
+The original implementation looped over every asset in Python and, for
+each asset, filtered the WHOLE context frame (O(assets x rows) scans per
+rebalance day), re-dropped NULL rows and re-evaluated all conditions from
+Python per-bar loops. At full-market scale (5000 assets x WF warmup) a
+single ``generate_signals`` call spent ~70% of its wall time in per-asset
+eager Polars operations (cProfile 2026-11-30: 7603 ``collect()`` calls,
+4.4 s of 6.3 s at 2000x250).
+
+The rewrite evaluates the whole cross-section in a fixed number of
+vectorized passes:
+
+* NULL/NaN OHLCV drop + listing-day gate: one mask pass (S1-T6 semantics
+  preserved — the same rows drop, the same assets gate out).
+* Rolling indicators run per asset over the FULL post-drop history via
+  ``over("asset_id")`` — the same contiguous series extent the historical
+  per-asset loop used, which keeps the rolling kernels bit-identical.
+  (A tail-truncation variant was measured 2x faster but REJECTED: Polars
+  rolling accumulators are not start-invariant, so even unread-window
+  cells can shift a read value by 1 ULP and flip the top-N ranking.)
+* The TDX dynamic-window helpers (BARSLAST / REF-off-T / LLV-off-T /
+  COUNT-off-T) map onto run-length expressions: ``run =
+  cum_sum(big_yang)`` segments each asset into "since last big yang"
+  runs, then ``first() / cum_min() / cum_sum()`` over
+  ``(asset_id, run)`` reproduce the per-bar dynamic windows exactly.
+* Only the last row per asset feeds the returned signals; ``_n``
+  (post-drop group size) is carried as a column so the listing gate and
+  ``barscount > min_list_days`` keep their original absolute-row
+  semantics.
+* Determinism (behaviour note, values unchanged): the historical loop
+  iterated assets in ``unique()`` hash order, so (a) equal-strength ties
+  at the max_positions cut and (b) the engine's fill sequence could
+  differ between identical runs. The rewrite emits a defined row order
+  (buys by strength desc then asset_id, sells by asset_id), making
+  runs reproducible bit for bit.
+
+Bit-equivalence gate: NAV/fills/signals on the recorded production
+fixture (``python/tests/fixtures/perf_equiv/breakout/``) must match the
+pre-rewrite reference exactly; the full-scale benchmark also compares a
+sha256 digest of the signal frame before/after.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 
 import polars as pl
@@ -28,6 +71,12 @@ logger = logging.getLogger(__name__)
 
 
 # ── TDX-style helper functions ────────────────────────────────────────────
+#
+# Kept as the reference (scalar) implementations: they document the exact
+# window semantics the vectorized path reproduces and remain unit-tested
+# (python/tests/unit/test_breakout_pullback.py). generate_signals no longer
+# calls them — it uses the run-length equivalents described in the module
+# docstring.
 
 
 def _barslast(cond: pl.Series) -> pl.Series:
@@ -169,6 +218,14 @@ class BreakoutPullbackStrategy(Strategy):
         # than min_list_days + 60 rows — WF fold warmup must cover this
         # lookback or every fold comes back empty.
         self.required_history_days = self._cfg.min_list_days + 60
+        self._gate = self._cfg.min_list_days + 60
+        # S1-T7 dropped-rows log aggregation: one INFO per strategy
+        # instance (= one backtest run / one WF job), per-call detail at
+        # DEBUG. Production logs used to repeat the full-rescan warning on
+        # every rebalance day with growing counters.
+        self._null_drop_rows = 0
+        self._null_drop_assets: set[str] = set()
+        self._null_drop_logged = False
 
     @property
     def strategy_id(self) -> str:
@@ -177,13 +234,24 @@ class BreakoutPullbackStrategy(Strategy):
     # ── Signal generation ─────────────────────────────────────────────
 
     def generate_signals(self, ctx: StrategyContext) -> SignalFrame:
-        """Generate buy/sell signals for the given context."""
+        """Generate buy/sell signals for the given context.
+
+        Vectorized cross-sectional rewrite (S1-T7); see module docstring
+        for the equivalence argument. Signal values (asset set, direction,
+        strength floats) are bit-identical to the historical per-asset
+        loop; row ORDER is now deterministic (the historical order came
+        from Polars' unordered ``unique()`` and varied run to run, which
+        made tie-broken top-N selection and the downstream fill sequence
+        non-reproducible — see the determinism note at the sort below).
+        """
         empty = _empty_signal_frame()
 
         if ctx.prices is None or ctx.prices.is_empty():
             return empty
 
-        # Get tradable assets on as_of_date
+        # Get tradable assets on as_of_date (same candidate derivation as
+        # the historical loop version; iteration order only affects
+        # assembly order, which the deterministic final sort normalizes).
         asset_ids = (
             ctx.prices
             .filter(pl.col("trade_date") == ctx.as_of_date)
@@ -209,57 +277,207 @@ class BreakoutPullbackStrategy(Strategy):
         if not asset_ids:
             return empty
 
+        missing = [c for c in _OHLCV_COLS if c not in ctx.prices.columns]
+        if missing:
+            # Historical loop failed per asset (KeyError swallowed into a
+            # warning) and returned no signals; fail the same way but with
+            # a single visible line (G5).
+            logger.warning(
+                "Strategy '%s': OHLCV columns %s missing from price frame — "
+                "no signals generated", self._strategy_id, missing,
+            )
+            return empty
+
+        cfg = self._cfg
+
+        # ── 1. Candidate rows: candidate assets, history <= as_of, f64 ──
+        frame = (
+            ctx.prices
+            .filter(
+                (pl.col("trade_date") <= ctx.as_of_date)
+                & pl.col("asset_id").is_in(asset_ids)
+            )
+            .select(
+                "asset_id", "trade_date",
+                *[pl.col(c).cast(pl.Float64) for c in _OHLCV_COLS],
+            )
+        )
+
+        # ── 2. NULL/NaN OHLCV drop — vectorized _drop_null_ohlcv_rows ──
+        bad = pl.any_horizontal(
+            pl.col(c).is_null() | pl.col(c).is_nan().fill_null(False)
+            for c in _OHLCV_COLS
+        )
+        n_bad = frame.select(bad.sum().alias("n"))["n"][0]
+        if n_bad:
+            affected = frame.filter(bad)["asset_id"].unique().to_list()
+            self._record_null_drops(int(n_bad), affected)
+            frame = frame.filter(~bad)
+
+        # ── 3. Per-asset row index + true (post-drop) size, listing gate ──
+        # NB: no tail truncation here. Polars rolling accumulators are not
+        # start-invariant (the same window yields 1-ULP-different results
+        # depending on where the series starts), so truncating history
+        # would break the bit-level equivalence gate — see
+        # test_breakout_perf_equivalence.py.
+        frame = frame.sort(["asset_id", "trade_date"]).with_columns(
+            pl.int_range(pl.len()).over("asset_id").alias("_i"),
+            pl.len().over("asset_id").alias("_n"),
+        ).filter(pl.col("_n") >= self._gate)
+        if frame.is_empty():
+            return empty
+
+        # ── 4. Rolling indicators (group-wise, bit-identical kernels) ──
+        frame = frame.with_columns(
+            pl.col("close").rolling_mean(5).over("asset_id").alias("ma5"),
+            pl.col("close").rolling_mean(10).over("asset_id").alias("ma10"),
+            pl.col("close").rolling_mean(20).over("asset_id").alias("ma20"),
+            pl.col("close").rolling_mean(30).over("asset_id").alias("ma30"),
+            pl.col("close").rolling_mean(60).over("asset_id").alias("ma60"),
+            pl.col("volume").rolling_mean(5).over("asset_id").alias("v5"),
+        )
+        frame = frame.with_columns(
+            pl.col("close").shift(1).over("asset_id").alias("prev_close"),
+            pl.col("v5").shift(1).over("asset_id").alias("prev_v5"),
+            pl.col("ma20").shift(5).over("asset_id").alias("ma20_5ago"),
+            pl.col("ma30").shift(3).over("asset_id").alias("ma30_3ago"),
+            pl.col("volume").shift(1).over("asset_id").alias("prev_volume"),
+        )
+
+        # ── 5. Big yang (启动大阳) / big yin (放量大阴线) ──
+        frame = frame.with_columns(
+            (
+                ((pl.col("close") / pl.col("prev_close") - 1) >= cfg.big_yang_gain)
+                & (pl.col("close") > pl.col("open"))
+                & ((pl.col("close") - pl.col("open")) / pl.col("prev_close") >= cfg.big_yang_body)
+                & (pl.col("volume") > cfg.big_yang_vol_mult * pl.col("prev_v5"))
+                & (pl.col("close") > pl.col("ma5"))
+                & (pl.col("close") > pl.col("ma10"))
+                & (pl.col("close") > pl.col("ma20"))
+                & (pl.col("close") > pl.col("ma30"))
+                & (pl.col("close") > pl.col("ma60"))
+                & (pl.col("ma20") >= pl.col("ma20_5ago"))
+            ).fill_null(False).alias("_big_yang"),
+            (
+                (pl.col("close") < pl.col("open"))
+                & ((pl.col("open") - pl.col("close")) / pl.col("prev_close") >= cfg.big_yin_drop)
+                & (pl.col("volume") > cfg.big_yin_vol_mult * pl.col("v5"))
+            ).fill_null(False).alias("_big_yin"),
+        )
+
+        # ── 6. BARSLAST(big_yang) + run segmentation ──
+        # run = cum_sum(big_yang) segments each asset at every big yang;
+        # first()/cum_min()/cum_sum() over (asset_id, run) then reproduce
+        # _dynamic_ref/_dynamic_min/_dynamic_count exactly (run 0 = "no
+        # big yang yet" -> T=9999 -> reference fill 0.0).
+        frame = frame.with_columns(
+            pl.when(pl.col("_big_yang")).then(pl.col("_i")).otherwise(None)
+            .forward_fill().over("asset_id").alias("_by_idx"),
+            pl.col("_big_yang").cast(pl.UInt32).cum_sum().over("asset_id").alias("_run"),
+        )
+        frame = frame.with_columns(
+            (pl.col("_i") - pl.col("_by_idx")).fill_null(9999).alias("T"),
+        )
+        frame = frame.with_columns(
+            pl.when(pl.col("_run") > 0)
+            .then(pl.col("close").first().over(["asset_id", "_run"]))
+            .otherwise(0.0).alias("by_close"),
+            pl.when(pl.col("_run") > 0)
+            .then(pl.col("open").first().over(["asset_id", "_run"]))
+            .otherwise(0.0).alias("by_open"),
+            pl.when(pl.col("_run") > 0)
+            .then(pl.col("volume").first().over(["asset_id", "_run"]))
+            .otherwise(0.0).alias("by_vol"),
+            pl.col("low").cum_min().over(["asset_id", "_run"]).alias("dynamic_llv"),
+            pl.col("_big_yin").cast(pl.UInt32).cum_sum()
+            .over(["asset_id", "_run"]).alias("big_yin_count"),
+        )
+
+        # ── 7. Entry conditions (per bar; only the last bar is read) ──
+        frame = frame.with_columns(
+            (
+                # ① TOUCHMA10: low touches MA10
+                (pl.col("low") <= pl.col("ma10") * cfg.touch_ma10_upper)
+                & (pl.col("low") >= pl.col("ma10") * cfg.touch_ma10_lower)
+                & (pl.col("close") >= pl.col("ma10") * cfg.touch_close_floor)
+                # ② SHRINKTODAY: volume < V5 * shrink_ratio
+                & (pl.col("volume") < pl.col("v5") * cfg.shrink_ratio)
+                # ③ STABLE: close ≈ open OR long lower shadow
+                & (
+                    (pl.col("close") >= pl.col("open") * 0.99)
+                    | ((pl.col("close") - pl.col("low"))
+                       / (pl.col("high") - pl.col("low") + 0.001) > 0.5)
+                )
+                # ④ NOTDUMP: no high-volume bearish dump
+                & ~(
+                    (pl.col("close") < pl.col("open"))
+                    & (pl.col("volume") > pl.col("prev_volume") * 1.5)
+                    & ((pl.col("open") - pl.col("close")) / pl.col("open") > 0.025)
+                )
+                # ⑤ HASBIGYANG: big yang within [2, N] days ago
+                & (pl.col("T") >= 2) & (pl.col("T") <= cfg.N)
+                # ⑥ NOTBROKEN: pullback low doesn't break breakout midpoint
+                & (pl.col("dynamic_llv")
+                   >= ((pl.col("by_close") + pl.col("by_open")) / 2)
+                   * cfg.pullback_depth_floor)
+                # ⑦ VOLOK: today's volume < breakout day volume * threshold
+                & (pl.col("volume") < pl.col("by_vol") * cfg.vol_vs_breakout)
+                # ⑧ RISEOK: cumulative rise since breakout is reasonable
+                & (((pl.col("close") - pl.col("by_close")) / pl.col("by_close")
+                    <= cfg.rise_upper)
+                   & ((pl.col("close") - pl.col("by_close")) / pl.col("by_close")
+                      >= cfg.rise_lower))
+                # ⑨ TRENDOK: MA10 > MA20 > MA30, MA30 rising
+                & (pl.col("ma10") > pl.col("ma20"))
+                & (pl.col("ma20") > pl.col("ma30"))
+                & (pl.col("ma30") >= pl.col("ma30_3ago"))
+                # ⑩ NOBIGYIN: no big yin during pullback period
+                & (pl.col("big_yin_count") == 0)
+                # ⑪ PRICEOK: price within bounds
+                & (pl.col("close") > cfg.price_min)
+                & (pl.col("close") < cfg.price_max)
+                # ⑫ LISTOK: enough listing history (absolute row count,
+                # from the post-drop group size _n)
+                & ((pl.col("_n") - 1) > cfg.min_list_days)
+            ).fill_null(False).alias("_entry"),
+        )
+
+        # ── 8. Last-bar rows: strength + exit ──
+        # Strength = inverse of shrinkage (lower volume/V5 = stronger).
+        # Exit: MA stop (close < MA20, null MA20 degrades to close) or
+        # take-profit (close > MA20 * mult). trend_stop is computed in the
+        # historical code but NOT part of exit_sig — kept out here too
+        # (dead-value parity, do not "fix").
+        last = frame.filter(pl.col("_i") == pl.col("_n") - 1).with_columns(
+            pl.when(pl.col("_entry") & (pl.col("v5") > 0))
+            .then((1.0 - pl.col("volume") / pl.col("v5")).clip(0.0))
+            .otherwise(1.0).alias("_strength"),
+            pl.col("ma20").fill_null(pl.col("close")).alias("_ma20_eff"),
+        )
+        last = last.with_columns(
+            (
+                (pl.col("close") < pl.col("_ma20_eff"))
+                | (pl.col("close") > pl.col("_ma20_eff") * cfg.take_profit_mult)
+            ).fill_null(False).alias("_exit"),
+        )
+
+        results = {
+            r["asset_id"]: (r["_entry"], r["_exit"], r["_strength"])
+            for r in last.iter_rows(named=True)
+        }
+
+        # ── 9. Assemble in asset_ids order (buy priority over sell) ──
         buy_frames: list[SignalFrame] = []
         sell_frames: list[SignalFrame] = []
-        null_rows_dropped = 0
-        assets_with_null_rows: set[str] = set()
-
         for asset_id in asset_ids:
-            # Historical prices up to (and including) as_of_date
-            hist = (
-                ctx.prices
-                .filter(
-                    (pl.col("asset_id") == asset_id)
-                    & (pl.col("trade_date") <= ctx.as_of_date)
-                )
-                .sort("trade_date")
-            )
-
-            # S1-T6 None hardening: suspended / vendor-gap days can carry
-            # NULL OHLCV (the run-level price preparation reindexes onto
-            # the full trade-date grid and forward-fills only `close`).
-            # Such rows used to blow up the per-asset float() calls and
-            # scrap the whole asset — instead, drop them here so the asset
-            # is evaluated on its valid rows only.
-            before = hist.height
-            hist = _drop_null_ohlcv_rows(hist)
-            dropped = before - hist.height
-            if dropped:
-                null_rows_dropped += dropped
-                assets_with_null_rows.add(asset_id)
-            if hist.height < self._cfg.min_list_days + 60:
-                continue  # not enough history
-
-            try:
-                entry_sig, exit_sig, strength = self._evaluate_asset(hist)
-            except Exception as exc:
-                logger.warning("Strategy '%s': failed for %s: %s", self._strategy_id, asset_id, exc)
-                continue
-
+            res = results.get(asset_id)
+            if res is None:
+                continue  # gated out (insufficient history)
+            entry_sig, exit_sig, strength = res
             if entry_sig and asset_id not in limit_up:
                 buy_frames.append(_signal_row(asset_id, ctx.as_of_date, "long", strength))
             elif exit_sig and asset_id not in limit_down:
                 sell_frames.append(_signal_row(asset_id, ctx.as_of_date, "sell", 1.0))
-
-        if null_rows_dropped:
-            logger.warning(
-                "Strategy '%s': dropped %d rows with NULL/NaN OHLCV across %d "
-                "assets (suspended/vendor-gap days); affected assets evaluated "
-                "on remaining valid rows",
-                self._strategy_id,
-                null_rows_dropped,
-                len(assets_with_null_rows),
-            )
 
         # Combine: buy takes priority over sell for same asset
         buy_df = _concat(buy_frames)
@@ -276,154 +494,53 @@ class BreakoutPullbackStrategy(Strategy):
         if not buy_df.is_empty() and buy_df.height > self._cfg.max_positions:
             buy_df = buy_df.sort("strength", descending=True).head(self._cfg.max_positions)
 
+        # S1-T7 determinism: the historical implementation assembled rows
+        # in ``unique()`` hash order, so two runs with identical inputs
+        # could emit different row orders — and equal-strength ties at the
+        # max_positions cut could select different assets. Signal VALUES
+        # are unchanged; row order is now a defined property (buys by
+        # strength, ties by asset_id; sells by asset_id) so that the
+        # engine's fill sequence — and therefore NAV — is reproducible.
+        if not buy_df.is_empty():
+            buy_df = buy_df.sort(["strength", "asset_id"], descending=[True, False])
+        if not sell_df.is_empty():
+            sell_df = sell_df.sort("asset_id")
+
         parts = [f for f in [buy_df, sell_df] if not f.is_empty()]
         return pl.concat(parts) if parts else empty
 
-    # ── Per-asset evaluation ──────────────────────────────────────────
+    # ── S1-T7: dropped-rows log aggregation (<=1 INFO per run) ────────
 
-    def _evaluate_asset(self, df: pl.DataFrame) -> tuple[bool, bool, float]:
-        """Evaluate entry/exit conditions for a single asset.
-
-        Returns (entry_signal, exit_signal, entry_strength).
-        """
-        cfg = self._cfg
-        n = df.height
-
-        # ── 1. Compute indicators ──
-        close = df["close"].cast(pl.Float64)
-        open_ = df["open"].cast(pl.Float64)
-        high = df["high"].cast(pl.Float64)
-        low = df["low"].cast(pl.Float64)
-        volume = df["volume"].cast(pl.Float64)
-
-        ma5 = close.rolling_mean(5)
-        ma10 = close.rolling_mean(10)
-        ma20 = close.rolling_mean(20)
-        ma30 = close.rolling_mean(30)
-        ma60 = close.rolling_mean(60)
-        v5 = volume.rolling_mean(5)
-        ma30_3ago = ma30.shift(3)
-
-        # ── 2. Detect big yang (启动大阳) ──
-        prev_close = close.shift(1)
-        prev_v5 = v5.shift(1)
-        ma20_5ago = ma20.shift(5)
-
-        big_yang = (
-            ((close / prev_close - 1) >= cfg.big_yang_gain)
-            & (close > open_)
-            & ((close - open_) / prev_close >= cfg.big_yang_body)
-            & (volume > cfg.big_yang_vol_mult * prev_v5)
-            & (close > ma5) & (close > ma10) & (close > ma20) & (close > ma30) & (close > ma60)
-            & (ma20 >= ma20_5ago)
-        ).fill_null(False)
-
-        # ── 3. BARSLAST(big_yang) ──
-        T = _barslast(big_yang)
-
-        # ── 4. Detect big yin (放量大阴线) ──
-        big_yin = (
-            (close < open_)
-            & ((open_ - close) / prev_close >= cfg.big_yin_drop)
-            & (volume > cfg.big_yin_vol_mult * v5)
-        ).fill_null(False)
-
-        # ── 5. Dynamic references based on T ──
-        by_close = _dynamic_ref(close, T)
-        by_open = _dynamic_ref(open_, T)
-        by_vol = _dynamic_ref(volume, T)
-        by_mid = pl.Series("_mid", [(c + o) / 2 for c, o in zip(by_close, by_open)])
-
-        # ── 6. Entry conditions ──
-        # ① TOUCHMA10: low touches MA10
-        touch_ma10 = (
-            (low <= ma10 * cfg.touch_ma10_upper)
-            & (low >= ma10 * cfg.touch_ma10_lower)
-            & (close >= ma10 * cfg.touch_close_floor)
+    def _record_null_drops(self, rows: int, affected_assets: list[str]) -> None:
+        """Aggregate S1-T6 NULL/NaN drop stats; first event logs one INFO,
+        subsequent events only DEBUG (per-call detail)."""
+        self._null_drop_rows += rows
+        self._null_drop_assets.update(affected_assets)
+        first = not self._null_drop_logged
+        self._null_drop_logged = True
+        if first:
+            logger.info(
+                "Strategy '%s': dropped NULL/NaN OHLCV rows (suspended/vendor-gap "
+                "days); affected assets evaluated on remaining valid rows — "
+                "further drops aggregate silently (DEBUG), run totals available "
+                "via null_drop_stats", self._strategy_id,
+            )
+        logger.debug(
+            "Strategy '%s': dropped %d NULL/NaN OHLCV rows across %d assets this "
+            "call (run totals: %d rows, %d assets)",
+            self._strategy_id, rows, len(affected_assets),
+            self._null_drop_rows, len(self._null_drop_assets),
         )
 
-        # ② SHRINKTODAY: volume < V5 * shrink_ratio
-        shrink_today = volume < v5 * cfg.shrink_ratio
-
-        # ③ STABLE: close ≈ open OR long lower shadow
-        body_range = high - low + 0.001
-        stable = (close >= open_ * 0.99) | ((close - low) / body_range > 0.5)
-
-        # ④ NOTDUMP: no high-volume bearish dump
-        not_dump = ~(
-            (close < open_)
-            & (volume > volume.shift(1) * 1.5)
-            & ((open_ - close) / open_ > 0.025)
-        )
-
-        # ⑤ HASBIGYANG: big yang within [2, N] days ago
-        has_big_yang = (T >= 2) & (T <= cfg.N)
-
-        # ⑥ NOTBROKEN: pullback low doesn't break below breakout midpoint
-        dynamic_llv = _dynamic_min(low, T)
-        not_broken = dynamic_llv >= by_mid * cfg.pullback_depth_floor
-
-        # ⑦ VOLOK: today's volume < breakout day volume * threshold
-        vol_ok = volume < by_vol * cfg.vol_vs_breakout
-
-        # ⑧ RISEOK: cumulative rise since breakout is reasonable
-        rise = (close - by_close) / by_close
-        rise_ok = (rise <= cfg.rise_upper) & (rise >= cfg.rise_lower)
-
-        # ⑨ TRENDOK: MA10 > MA20 > MA30, MA30 rising
-        trend_ok = (ma10 > ma20) & (ma20 > ma30) & (ma30 >= ma30_3ago)
-
-        # ⑩ NOBIGYIN: no big yin during pullback period
-        big_yin_count = _dynamic_count(big_yin, T)
-        no_big_yin = big_yin_count == 0
-
-        # ⑪ PRICEOK: price within bounds
-        price_ok = (close > cfg.price_min) & (close < cfg.price_max)
-
-        # ⑫ LISTOK: enough listing history
-        barscount = pl.arange(0, n, eager=True).cast(pl.Int64)
-        list_ok = barscount > cfg.min_list_days
-
-        # ── 7. Composite entry signal (last bar only) ──
-        entry = (
-            touch_ma10 & shrink_today & stable & not_dump
-            & has_big_yang & not_broken & vol_ok & rise_ok
-            & trend_ok & no_big_yin & price_ok & list_ok
-        ).fill_null(False)
-
-        last_entry = bool(entry[-1]) if n > 0 else False
-
-        # Strength = inverse of shrinkage (lower volume/V5 = stronger signal)
-        last_strength = 1.0
-        if last_entry and n > 0:
-            vol_last = volume[-1]
-            v5_last = v5[-1]
-            if (
-                vol_last is not None
-                and v5_last is not None
-                and float(v5_last) > 0
-            ):
-                ratio = float(vol_last) / float(v5_last)
-                last_strength = max(0.0, 1.0 - ratio)  # higher when more shrunk
-
-        # ── 8. Exit conditions (for the last bar) ──
-        close_last = close[-1]
-        last_close = float(close_last) if close_last is not None else float("nan")
-        last_ma20 = float(ma20[-1]) if ma20[-1] is not None else last_close
-        last_ma10 = float(ma10[-1]) if ma10[-1] is not None else last_close
-
-        # MA stop: close < MA20
-        ma_stop = last_close < last_ma20
-
-        # Trend stop: MA10 < MA20 (would need hold_days tracking — simplified)
-        trend_stop = last_ma10 < last_ma20
-
-        # Take profit: close > MA20 * mult
-        take_profit = last_close > last_ma20 * cfg.take_profit_mult
-
-        exit_sig = ma_stop or take_profit
-
-        return last_entry, exit_sig, last_strength
+    @property
+    def null_drop_stats(self) -> dict:
+        """Run-to-date NULL/NaN drop aggregate (rows/assets) for callers
+        that want the final totals without scraping logs."""
+        return {
+            "rows": self._null_drop_rows,
+            "assets": len(self._null_drop_assets),
+            "logged_info": self._null_drop_logged,
+        }
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -440,6 +557,9 @@ def _drop_null_ohlcv_rows(hist: pl.DataFrame) -> pl.DataFrame:
     open/high/low/volume, and silver-layer ``strict=False`` casts can also
     produce NULLs. Those rows used to crash the per-asset ``float()`` calls;
     drop them instead so the asset survives on its valid rows.
+
+    S1-T7: ``generate_signals`` now applies the equivalent predicate as a
+    vectorized mask; this scalar helper stays as the tested reference.
     """
     subset = [c for c in _OHLCV_COLS if c in hist.columns]
     if not subset:

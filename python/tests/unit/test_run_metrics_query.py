@@ -40,11 +40,28 @@ def catalog_with_run(tmp_path):
     conn.register("_price_stage", df.to_arrow())
     conn.execute("INSERT INTO silver_prices_1d SELECT * FROM _price_stage")
     conn.unregister("_price_stage")
+    # R0-G2 fixture repair: StaticTopN needs factor rows in
+    # gold_factor_values, otherwise the run is signal-less and S1-T5
+    # zero-signal honesty rejects it (StrategyProducedNoSignalsError).
+    feature_rows = []
+    for row in rows:
+        feature_rows.append((
+            "fs_run_metrics_v1", "ret_20d", row["trade_date"],
+            row["asset_id"],
+            0.02 if row["asset_id"] == "SSE:600036" else 0.01,
+        ))
+    cat.upsert(
+        "gold_factor_values",
+        ["feature_set_version", "factor_name", "trade_date", "asset_id", "value"],
+        feature_rows,
+        ["feature_set_version", "factor_name", "trade_date", "asset_id"],
+    )
     runner = BacktestRunner(cat)
     spec = BacktestRunSpec(
         dataset_version="v1", strategy_id="top2",
         start_date=date(2025, 1, 2), end_date=date(2025, 1, 6),
-        top_n=2, initial_cash=Decimal("100000"),
+        top_n=2, feature_set_version="fs_run_metrics_v1",
+        initial_cash=Decimal("100000"),
     )
     run_id = runner.run(spec)
     return cat, runner, run_id

@@ -12,20 +12,16 @@ from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 
 
-class _EmptyStrategy(Strategy):
-    @property
-    def strategy_id(self) -> str:
-        return "empty"
-
-    def generate_signals(self, ctx: StrategyContext) -> pl.DataFrame:
-        return pl.DataFrame(
-            schema={"asset_id": pl.Utf8, "signal_date": pl.Date,
-                    "direction": pl.Utf8, "strength": pl.Float64, "confidence": pl.Float64}
-        )
-
-
 class _BuyAndHoldStrategy(Strategy):
-    """Always buys the first available asset with full strength."""
+    """Always buys the first available asset with full strength.
+
+    Note (R0-G2 fixture repair): the ``no benchmark`` / ``nonexistent
+    benchmark`` cases previously used an always-empty strategy, which
+    S1-T5 zero-signal honesty now rejects with
+    StrategyProducedNoSignalsError. Those cases test benchmark-metric
+    degradation, not empty runs — a signal-producing strategy keeps them
+    on the intended path.
+    """
 
     def __init__(self, asset_id: str) -> None:
         self._asset_id = asset_id
@@ -67,7 +63,7 @@ class TestBenchmarkMetricsWired:
         engine = VectorBacktestEngine()
         prices = _make_prices(30)
         spec = BacktestSpec(
-            strategy=_EmptyStrategy(),
+            strategy=_BuyAndHoldStrategy("SSE:600036"),
             prices=prices,
             start_date=date(2025, 1, 10),
             end_date=date(2025, 1, 31),
@@ -93,7 +89,7 @@ class TestBenchmarkMetricsWired:
         engine = VectorBacktestEngine()
         prices = _make_prices(30)
         spec = BacktestSpec(
-            strategy=_EmptyStrategy(),
+            strategy=_BuyAndHoldStrategy("SSE:600036"),
             prices=prices,
             start_date=date(2025, 1, 10),
             end_date=date(2025, 1, 31),
@@ -101,3 +97,4 @@ class TestBenchmarkMetricsWired:
         )
         result = engine.run(spec)
         assert result.metrics.information_ratio is None
+        assert result.metrics.beta is None

@@ -181,7 +181,13 @@ class MultiFactorStrategy(Strategy):
                 .alias("_composite")
             ).drop("_null_count")
 
-        scored = scored.sort("_composite", descending=True)
+        # S30 (R0-G2): deterministic tiebreak — ties in _composite resolve
+        # by asset_id ascending, aligning with the S1-T7/S29 determinism
+        # standard (strategies/breakout_pullback.py). Without this, equal
+        # composite scores at the top_n cut resolved in undefined Polars
+        # sort order, so repeated runs could select different assets (and
+        # therefore produce different fills/NAV).
+        scored = scored.sort(["_composite", "asset_id"], descending=[True, False])
 
         # B2: expose per-call score detail (full ranked cross-section).
         # Columns: asset_id / score / rank, then `_w_{factor}` weighted

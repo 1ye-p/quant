@@ -1,0 +1,40 @@
+{
+  "source": "synthetic (deterministic, seed-free constants)",
+  "git_rev": "7001856",
+  "n_assets": 5,
+  "n_days": 40,
+  "top_n": 3,
+  "boundary_assets": {
+    "clip": {
+      "asset": "SSE:700100",
+      "volume": 10000.0,
+      "max_qty": 1000
+    },
+    "partial": {
+      "asset": "SSE:700200",
+      "volume": 25000.0,
+      "max_qty": 2500
+    },
+    "tiny_zero_lot": {
+      "asset": "SSE:700300",
+      "volume": 900.0,
+      "max_qty": 0
+    },
+    "zero_volume_exempt": {
+      "asset": "SSE:700400",
+      "volume": 0.0,
+      "semantics": "S21 exemption"
+    },
+    "control": {
+      "asset": "SSE:700500",
+      "volume": 100000000.0
+    }
+  },
+  "recorded": {
+    "n_rebalance_days_recorded": 30,
+    "tradability_rows": 150,
+    "fills_rows": 75,
+    "nav_rows": 29
+  },
+  "notes": "R0-G1 GAP1 位级闸门冻结参照：S14 参与率 clip + sqrt 量能滑点 + S21 volume=0 豁免 + 整手归零拒单，经生产装配（BacktestRunner.run）录制。regenerate: python python/tests/fixtures/perf_equiv/generate_fixtures.py --only participation"
+}

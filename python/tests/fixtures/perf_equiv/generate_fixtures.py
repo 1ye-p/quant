@@ -245,9 +245,16 @@ FACTOR_COLS = ["feature_set_version", "factor_name", "trade_date", "asset_id", "
 def run_production_capture(
     prices: pl.DataFrame,
     factors: pl.DataFrame,
+    *,
+    top_n: int = TOP_N,
 ) -> dict:
     """Build a sandbox catalog, run BacktestRunner.run (production assembly),
-    capture tradability frames + fills + NAV. Returns recorded artifacts."""
+    capture tradability frames + fills + NAV. Returns recorded artifacts.
+
+    ``top_n`` keyword (R0-G1) lets the participation-gate scenario rotate a
+    3-of-5 membership without touching the synthetic set's recorded TOP_N=6
+    behaviour (default keeps the original value bit-for-bit).
+    """
     captured: dict = {"trad_frames": [], "none_days": []}
     orig = VectorBacktestEngine._build_tradability_today
 
@@ -281,7 +288,7 @@ def run_production_capture(
                     feature_set_version=FEATURE_SET,
                     strategy_type="DSL",
                     dsl_spec=DSL_SPEC,
-                    top_n=TOP_N,
+                    top_n=top_n,
                     initial_cash=INITIAL_CASH,
                     random_seed=SEED,
                     warmup_days=5,
@@ -350,6 +357,116 @@ def _write_set(name: str, prices: pl.DataFrame, factors: pl.DataFrame, meta: dic
           f"fills={meta['recorded']['fills_rows']}, nav={meta['recorded']['nav_rows']}, "
           f"none_days={rec['none_days']}, "
           f"missing_col_none={rec['missing_is_suspended_is_none']}")
+
+
+# ── R0-G1 GAP1：参与率闸门场景（S14 参与率 clip + sqrt 滑点从未被 fixture ────
+#    触发——合成数据订单量远低于 volume×10%。本区块为位级闸门补场景，
+#    仅新增，不改既有场景函数。）
+#
+# 五资产 × 40 交易日，价格恒 10.0（零涨跌幅 → 不触涨跌停/价格有效性带），
+# is_suspended=False。mom 因子排名按 (day_idx + asset_idx) % 5 每日轮换 →
+# top-3 成员每日流动 → 买卖两方向的参与率路径都被反复触发。
+#   PG_CLIP_ASSET     volume=10_000   → max_qty=round_lot(1_000)=1_000（clip+滑点）
+#   PG_PARTIAL_ASSET  volume=25_000   → max_qty=2_500（clip+滑点）
+#   PG_TINY_ASSET     volume=900      → max_qty=round_lot(90)=0（整手归零 → 永不成交）
+#   PG_ZERO_VOL_ASSET volume=0        → S21 豁免（不 clip、无量能滑点；模拟 ffill 缺口行）
+#   PG_CONTROL_ASSET  volume=1e8      → 不 clip、participation<0.01（纯基准滑点对照）
+
+PG_N_DAYS = 40
+PG_TOP_N = 3
+PG_CLIP_ASSET = "SSE:700100"
+PG_PARTIAL_ASSET = "SSE:700200"
+PG_TINY_ASSET = "SSE:700300"
+PG_ZERO_VOL_ASSET = "SSE:700400"
+PG_CONTROL_ASSET = "SSE:700500"
+PG_ASSETS = [PG_CLIP_ASSET, PG_PARTIAL_ASSET, PG_TINY_ASSET,
+             PG_ZERO_VOL_ASSET, PG_CONTROL_ASSET]
+PG_VOLUMES = {
+    PG_CLIP_ASSET: 10_000.0,
+    PG_PARTIAL_ASSET: 25_000.0,
+    PG_TINY_ASSET: 900.0,
+    PG_ZERO_VOL_ASSET: 0.0,
+    PG_CONTROL_ASSET: 100_000_000.0,
+}
+
+
+def build_participation_gate_prices() -> pl.DataFrame:
+    """Deterministic 5×40 participation-boundary frame (see block docstring)."""
+    days = _trade_days(PG_N_DAYS)
+    rows: list[dict] = []
+    for di, d in enumerate(days):
+        for aid in PG_ASSETS:
+            rows.append({
+                "asset_id": aid, "trade_date": d,
+                "open": 10.0, "high": 10.0, "low": 10.0, "close": 10.0,
+                "volume": PG_VOLUMES[aid], "amount": PG_VOLUMES[aid] * 10.0,
+                "adj_factor": 1.0, "adj_close": 10.0,
+                "is_suspended": False, "source": "r0g1_participation_synth",
+            })
+    return pl.DataFrame(rows).sort(["asset_id", "trade_date"])
+
+
+def build_participation_gate_factors(prices: pl.DataFrame) -> pl.DataFrame:
+    """Rotating strict ranks: value = 4 - ((day_idx + asset_idx) % 5).
+
+    asset_idx 取 PG_ASSETS 序（0..4），每日 (di+ai)% 5 在资产间互异 →
+    排名无平值 → top-3 成员每日确定性轮换（买卖循环触发）。
+    """
+    days = prices["trade_date"].unique().sort().to_list()
+    return pl.DataFrame([
+        {"feature_set_version": FEATURE_SET, "factor_name": "mom",
+         "trade_date": d, "asset_id": aid,
+         "value": float(4 - ((di + ai) % 5))}
+        for di, d in enumerate(days)
+        for ai, aid in enumerate(PG_ASSETS)
+    ])
+
+
+def _write_participation_set() -> None:
+    prices = build_participation_gate_prices()
+    factors = build_participation_gate_factors(prices)
+    print(f"[participation] prices={prices.height} factors={factors.height}")
+    rec = run_production_capture(prices, factors, top_n=PG_TOP_N)
+    out = FIXTURE_DIR / "participation"
+    out.mkdir(parents=True, exist_ok=True)
+    rec["tradability_all"].write_parquet(out / "tradability_all.parquet")
+    rec["fills"].write_parquet(out / "fills.parquet")
+    rec["nav"].write_parquet(out / "nav.parquet")
+    git_rev = os.popen("git rev-parse --short HEAD").read().strip()
+    meta = {
+        "source": "synthetic (deterministic, seed-free constants)",
+        "git_rev": git_rev,
+        "n_assets": len(PG_ASSETS), "n_days": PG_N_DAYS, "top_n": PG_TOP_N,
+        "boundary_assets": {
+            "clip": {"asset": PG_CLIP_ASSET, "volume": PG_VOLUMES[PG_CLIP_ASSET],
+                     "max_qty": 1000},
+            "partial": {"asset": PG_PARTIAL_ASSET,
+                        "volume": PG_VOLUMES[PG_PARTIAL_ASSET], "max_qty": 2500},
+            "tiny_zero_lot": {"asset": PG_TINY_ASSET,
+                              "volume": PG_VOLUMES[PG_TINY_ASSET], "max_qty": 0},
+            "zero_volume_exempt": {"asset": PG_ZERO_VOL_ASSET,
+                                   "volume": 0.0, "semantics": "S21 exemption"},
+            "control": {"asset": PG_CONTROL_ASSET,
+                        "volume": PG_VOLUMES[PG_CONTROL_ASSET]},
+        },
+        "recorded": {
+            "n_rebalance_days_recorded": rec["n_rebalance_days_recorded"],
+            "tradability_rows": rec["tradability_all"].height,
+            "fills_rows": rec["fills"].height,
+            "nav_rows": rec["nav"].height,
+        },
+        "notes": (
+            "R0-G1 GAP1 位级闸门冻结参照：S14 参与率 clip + sqrt 量能滑点 + "
+            "S21 volume=0 豁免 + 整手归零拒单，经生产装配（BacktestRunner.run）"
+            "录制。regenerate: python python/tests/fixtures/perf_equiv/"
+            "generate_fixtures.py --only participation"
+        ),
+    }
+    (out / "meta.json").write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"[participation] fills={meta['recorded']['fills_rows']}, "
+          f"nav={meta['recorded']['nav_rows']}, "
+          f"trad={meta['recorded']['tradability_rows']}")
 
 
 # ── S1-T4 parity 扩充：一字板场景构造（仅新增，不改既有函数） ──────────────
@@ -796,7 +913,8 @@ def bench_breakout(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate perf equivalence fixtures")
-    parser.add_argument("--only", choices=["synthetic", "real", "breakout"], default=None)
+    parser.add_argument("--only", choices=["synthetic", "real", "breakout", "participation"],
+                        default=None)
     parser.add_argument("--bench-breakout", action="store_true",
                         help="run the scaled BreakoutPullback strategy benchmark")
     parser.add_argument("--bench-dims", default="5000x250",
@@ -837,6 +955,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.only == "breakout":
         _write_breakout_set()
+        return 0
+
+    if args.only == "participation":
+        _write_participation_set()
         return 0
 
     if args.only in (None, "synthetic"):

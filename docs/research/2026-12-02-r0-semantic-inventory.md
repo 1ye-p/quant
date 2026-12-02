@@ -186,3 +186,14 @@
 - 建议序：(a) → 位级闸门绿 → 再评估 (b) 按状态机分段迁移。
 
 （全文完）
+
+## 5. R0 决议（2026-12-02 用户拍板）
+
+| # | 决策项 | 裁决 |
+|---|--------|------|
+| ① | S15 双 tradability 路径收敛 | **A：收敛到 market_calendar rules 层**（唯一路径，import 失败 fail-loud；闸门迁移重制） |
+| ② | quirk 处置 | **S07 修**（指标年化按收益序列实际频率）+ **S55 修**（benchmark 统一 simple returns）+ S30 修（MultiFactor tiebreaker）；S03/S10/S20/S35/S37/S54 冻结复刻 |
+| ③ | D1-D4 | **全走选项 B**：Rust 直接实现 vector 语义；EventDrivenEngine 标 legacy/non-normative；parity xfail 转 legacy 分歧存证 |
+| ④ | R1 切入线 | **切线 (a) Rust fill 内核先行**（纯函数 + GA/GB/GAP1 fixture 位级闸门）；日循环/状态机留 (b) 分段评估 |
+
+生效：本清单 + 决议 = Rust 重构语义规范。后续实现以 [D]/[F] 标注为可复现性约束，[E] 项在 R0-G1 收敛后绝迹。

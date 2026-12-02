@@ -31,7 +31,11 @@ from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.fees import FeeModel, apply_fee_model
 from cquant.backtest_vector.fill_simulator import AShareFillSimulator
 from cquant.backtest_vector.limit_rules import get_limit_pct
-from cquant.backtest_vector.metrics import BacktestMetrics, compute_metrics
+from cquant.backtest_vector.metrics import (
+    BacktestMetrics,
+    compute_metrics,
+    infer_periods_per_year,
+)
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.core.enums import EngineType, OrderSide, RiskDecisionType
 from cquant.core.jobs import JobCancelledError
@@ -1038,10 +1042,17 @@ class VectorBacktestEngine:
                 & (pl.col("trade_date") <= spec.end_date)
             ).sort("trade_date")
             if not bm_prices.is_empty():
+                # S55 (R0-G2): benchmark returns are simple returns. The
+                # previous log-diff series was mixed with the portfolio's
+                # simple returns in beta/IR/TE/alpha (log vs simple
+                # compounding mismatch). This also aligns the engine with
+                # run.py's `_extract_benchmark_returns`, which already used
+                # the simple-return convention for the risk-persistence
+                # layer.
                 bm_rets = (
                     bm_prices
                     .with_columns(
-                        pl.col("close").log().diff().alias("_bm_ret")
+                        (pl.col("close") / pl.col("close").shift(1) - 1.0).alias("_bm_ret")
                     )
                     .drop_nulls("_bm_ret")
                 )
@@ -1051,9 +1062,17 @@ class VectorBacktestEngine:
         # 计算真实成交笔数
         total_fills = len(fills_df) if not fills_df.is_empty() else 0
 
+        # S07 (R0-G2): annualize by the ACTUAL frequency of the return
+        # series. NAV snapshots only exist on execution days, so 1w/1mo
+        # runs produce multi-day interval returns; inferring ppy from the
+        # snapshot dates maps daily series to exactly 252 (bit-identical
+        # legacy behaviour) and weekly/monthly to 52/12.
+        periods_per_year = infer_periods_per_year(port_returns["trade_date"])
+
         metrics = compute_metrics(
             port_returns["portfolio_return"],
             risk_free_rate=0.0,
+            trading_days_per_year=periods_per_year,
             benchmark_returns=benchmark_returns,
             total_fills=total_fills,
         )

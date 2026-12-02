@@ -6,10 +6,65 @@ All metrics are computed from a returns Series (daily or at bar frequency).
 from __future__ import annotations
 
 import math
-from typing import NamedTuple
+import statistics
+from datetime import date, datetime
+from typing import NamedTuple, Sequence
 
 import numpy as np
 import polars as pl
+
+# Canonical annualization factors per return-series frequency bucket (S07).
+_DAILY_PPY = 252
+_WEEKLY_PPY = 52
+_MONTHLY_PPY = 12
+
+
+def infer_periods_per_year(dates: pl.Series | Sequence[date | datetime]) -> int:
+    """Infer the annualization factor from the return-series dates (S07).
+
+    The vectorized engine only writes NAV snapshots on execution days, so a
+    1w/1mo rebalance frequency yields multi-day interval returns. Annually
+    scaling those with the daily constant 252 distorted vol/Sharpe/annReturn
+    by sqrt(252/52) (weekly) or sqrt(252/12) (monthly). The frequency is
+    bucketed from the median calendar-day gap between consecutive dates:
+
+        median gap <= 4  -> daily   (252: adjacent trading days sit 1-4
+                                     calendar days apart across weekends
+                                     and long holidays)
+        median gap <= 15 -> weekly  (52: typical 5-9 day gaps; the median
+                                     absorbs holiday stretches like CNY)
+        otherwise        -> monthly (12)
+
+    A daily series maps to exactly 252, so daily-frequency metrics stay
+    bit-identical to the previous fixed-252 behaviour (R0-G2 guardrail).
+    Fewer than 2 dates cannot be inferred -> 252 (legacy default).
+
+    Only 1d/1w/1mo rebalance calendars exist in the engine (S05); unknown
+    frequencies already degrade to daily there, so three buckets cover the
+    reachable series shapes.
+    """
+    if isinstance(dates, pl.Series):
+        values = dates.to_list()
+    else:
+        values = list(dates)
+    if len(values) < 2:
+        return _DAILY_PPY
+
+    normalized: list[date] = [
+        v.date() if isinstance(v, datetime) else v for v in values
+    ]
+    normalized.sort()
+
+    gaps = [
+        (normalized[i] - normalized[i - 1]).days for i in range(1, len(normalized))
+    ]
+    median_gap = statistics.median(gaps)
+
+    if median_gap <= 4:
+        return _DAILY_PPY
+    if median_gap <= 15:
+        return _WEEKLY_PPY
+    return _MONTHLY_PPY
 
 
 class BacktestMetrics(NamedTuple):

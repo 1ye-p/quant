@@ -5,6 +5,17 @@
 
 ---
 
+## [2026-12-02] R0-G2：指标语义修正——S07 年化频率 + S55 benchmark 口径 + S30 tiebreaker（类型: fix）
+
+- **执行**：backtest-engineer（worktree；限额中断后复活完成，Lead 复测 25/25 合并 `a2f2b19`）
+- **变更**（9 文件 +750/-69）：①`infer_periods_per_year()`（中位日历间隙分桶 252/52/12）接入 `compute_metrics`——**日频 15 字段与固定 252 逐位不变**（repr 级证据）、周频手算公式逐位一致、旧口径 vol 失真 **2.2 倍**实证（R0 决议②-S07）；②benchmark 收益 log→简单收益（修正同一生产路径两层口径分裂，engine vs simple oracle 逐位一致；决议②-S55）；③MultiFactor 平值截断 tiebreaker（composite desc, asset_id asc，对齐 S29；决议②-S30）；④顺带修复 **8+3 例 S1-T5 零信号余波测试**（5 文件；原则：补 fixture 保原意图，仅 test_total_trades_fix 意图过时改 raises 契约）
+- **验证**：worker 侧 47+36+118+38 全绿 + ruff 净零新增；G3 生产装配冒烟（周频 metrics 工件 52 口径 rel=1e-15 一致）
+- **行为变更声明**：1w/1mo 年化类指标全面修正（此前系统性失真）；全频率 beta/IR/TE/alpha 微移（log→simple）；MultiFactor 平值确定化
+- **遗留**：bt_analyzer/run.py:97 重算回退仍默认 252（一行接线入 GAP 批卡）；1w/1mo benchmark 日频 vs 组合执行日频率长度不等 → beta None（未裁决项，列入后续）
+- **关联**：`docs/plans/2026-12-02-r0-g2-metrics-semantics.md`（随分支入库） · R0 清单 S07/S55/S30 + 决议②
+
+---
+
 ## [2026-12-02] R0-G1：tradability 路径收敛（rules 层唯一）+ 参与率闸门 GAP1（类型: fix）
 
 - **执行**：backtest-engineer（worktree；限额中断后复活完成，Lead 复测 21/21 合并 `2b12cc9`）

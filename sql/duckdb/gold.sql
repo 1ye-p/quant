@@ -131,6 +131,10 @@ CREATE TABLE IF NOT EXISTS gold_risk_budgets (
 );
 
 -- ── Fills (order executions) ─────────────────────────────────────────────────
+-- S1-T8: 列集与 python/cquant/backtest_vector/run.py 的 _GOLD_FILLS_COLUMNS
+-- 保持同步（新增列时两处同改）。存量库缺列时由 _ensure_fills_schema 在
+-- fills 写路径上按清单 diff 自动 ALTER 补齐（CREATE TABLE IF NOT EXISTS
+-- 对存量表是 no-op，不会补列）。
 CREATE TABLE IF NOT EXISTS gold_fills (
     fill_id             VARCHAR PRIMARY KEY,
     run_id              VARCHAR NOT NULL,

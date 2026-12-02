@@ -187,6 +187,86 @@ def _ensure_run_schema_extensions(catalog: Catalog) -> None:
     _schema_ensured_for.add(cat_id)
 
 
+# S1-T8: gold_fills 列清单（单一事实源）。_persist_fills 的 INSERT 列集与
+# sql/duckdb/gold.sql 的 gold_fills DDL 均以此为准——新增列时三处同步改，
+# 存量库由 _ensure_fills_schema 按此清单 diff 自动补列。
+_GOLD_FILLS_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("fill_id", "VARCHAR"),
+    ("run_id", "VARCHAR"),
+    ("trade_date", "DATE"),
+    ("asset_id", "VARCHAR"),
+    ("side", "VARCHAR"),
+    ("qty", "INTEGER"),
+    ("price", "DOUBLE"),
+    ("notional", "DOUBLE"),
+    ("commission", "DOUBLE DEFAULT 0"),
+    ("stamp_duty", "DOUBLE DEFAULT 0"),
+    ("slippage", "DOUBLE DEFAULT 0"),
+    ("total_cost", "DOUBLE DEFAULT 0"),
+    ("raw_close", "DOUBLE"),
+)
+
+# 已完成 gold_fills 自迁移的库（db_path 为 key；id(catalog) 在测试间会被
+# GC 复用，按地址缓存会跳过新库的迁移）。
+_fills_schema_ensured_for: set[str] = set()
+
+
+def _ensure_fills_schema(catalog: Catalog) -> list[str]:
+    """S1-T8: gold_fills schema 自迁移（INSERT 列集 vs 存量表列集全量 diff）。
+
+    生产证据（run da85dfb8）：存量库的 gold_fills 建表早于 raw_close 列的
+    引入，_persist_fills 的 INSERT 带 raw_close → Binder Error → 556 笔成交
+    全部丢失持久化（fills_persisted=false）。CREATE TABLE IF NOT EXISTS 对
+    存量表是 no-op、_try_alter_add_column 只在 DDL 语句报错时触发——漂移
+    无法经 initialize() 自愈，故在写路径上按清单显式补列（用户不应需要
+    手工 ALTER）。
+
+    Returns the list of columns actually added (empty = already in sync).
+    """
+    db_key = str(getattr(catalog, "_db_path", "") or id(catalog))
+    if db_key in _fills_schema_ensured_for:
+        return []
+    try:
+        existing = catalog.query(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'gold_fills'"
+        )
+    except Exception as exc:
+        logger.debug("_ensure_fills_schema introspect: %s", exc)
+        return []
+    existing_cols = set(existing["column_name"].to_list())
+    if not existing_cols:
+        # 表尚不存在（DDL initialize 前的裸 catalog）——由 DDL 建全列，无需迁移。
+        _fills_schema_ensured_for.add(db_key)
+        return []
+
+    added: list[str] = []
+    failed: list[str] = []
+    for col, ddl_type in _GOLD_FILLS_COLUMNS:
+        if col in existing_cols:
+            continue
+        try:
+            catalog.execute(
+                f"ALTER TABLE gold_fills ADD COLUMN IF NOT EXISTS {col} {ddl_type}"
+            )
+            added.append(col)
+        except Exception as exc:
+            # 单列失败不阻断（G5：随后 upsert 的 Binder 错误会带列名显式落
+            # 到 fills_error tag）；不缓存，下次写路径重试迁移。
+            failed.append(col)
+            logger.warning(
+                "_ensure_fills_schema: ALTER gold_fills ADD %s failed: %s", col, exc
+            )
+    if added:
+        logger.info(
+            "gold_fills schema self-migration: added %d drifted column(s): %s",
+            len(added), ", ".join(added),
+        )
+    if not failed:
+        _fills_schema_ensured_for.add(db_key)
+    return added
+
+
 def _ensure_policy_state_table(catalog: Catalog) -> None:
     """Create gold_risk_policy_states table if it does not exist."""
     catalog.execute("""
@@ -1280,20 +1360,67 @@ class BacktestRunner:
     def _stamp_benchmark_presence(
         self, spec: BacktestRunSpec, prices: pl.DataFrame
     ) -> None:
-        """S1-T2: 基准数据缺失显式留痕（G5：不许静默 null）。
+        """S1-T2/S1-T8: 基准数据缺失与部分覆盖显式留痕（G5：不许静默 null）。
 
-        请求了基准但 prices 中无行 → tags 记 ``benchmark_data=missing`` 并
-        warning；metrics 侧 beta/IR/TE/alpha 保持 null 属诚实呈现。
+        - 请求了基准但 prices 中无行（或窗口内无行）→ tags 记
+          ``benchmark_data=missing`` 并 warning；
+        - S1-T8: 基准行在库但未覆盖整个回测窗口（生产案例：SSE:000300
+          仅覆盖 2025-02-05 起，窗口 1 月起）→ tags 记
+          ``benchmark_data=partial`` + ``benchmark_coverage_from/to``（含
+          覆盖起止）并 warning。metrics 的严格等长对齐（len(bm)==n）使
+          部分覆盖下 beta/IR/TE/alpha 为 null——null 的原因从「无痕」
+          变「有痕」。
         """
         bench_id = getattr(spec, "benchmark_asset_id", "") or ""
         if not bench_id:
             return
-        if prices.is_empty() or bench_id not in prices["asset_id"].unique().to_list():
+
+        def _tag_missing(detail: str) -> None:
             spec.tags["benchmark_data"] = "missing"
             logger.warning(
-                "Benchmark %s has no rows in silver_prices_1d for %s..%s — "
+                "Benchmark %s has no rows in silver_prices_1d for %s..%s (%s) — "
                 "beta/IR/TE/alpha will be null (tagged benchmark_data=missing)",
-                bench_id, spec.start_date, spec.end_date,
+                bench_id, spec.start_date, spec.end_date, detail,
+            )
+
+        if prices.is_empty() or bench_id not in prices["asset_id"].unique().to_list():
+            _tag_missing("absent from loaded prices")
+            return
+
+        # 窗口数学需要真日期列（prices 可能带 warmup 前缀， Utf8 时归一化）。
+        df = prices
+        if df["trade_date"].dtype == pl.Utf8:
+            df = df.with_columns(pl.col("trade_date").str.to_date())
+        window = df.filter(
+            (pl.col("trade_date") >= spec.start_date)
+            & (pl.col("trade_date") <= spec.end_date)
+        )
+        bench_win = window.filter(pl.col("asset_id") == bench_id)
+        if bench_win.is_empty():
+            # 行只存在于 warmup 前缀、窗口内无行——对 metrics 等同缺失。
+            _tag_missing("rows only outside the backtest window")
+            return
+
+        # 覆盖度基准历：股票面窗口内首末交易日（而非 spec 日期——start_date
+        # 落在非交易日时， 基准与股票同日开盘不该误报 partial）。
+        stocks_win = window.filter(pl.col("asset_id") != bench_id)
+        if stocks_win.is_empty():
+            first_trade, last_trade = spec.start_date, spec.end_date
+        else:
+            first_trade = stocks_win["trade_date"].min()
+            last_trade = stocks_win["trade_date"].max()
+        bench_first = bench_win["trade_date"].min()
+        bench_last = bench_win["trade_date"].max()
+        if bench_first > first_trade or bench_last < last_trade:
+            spec.tags["benchmark_data"] = "partial"
+            spec.tags["benchmark_coverage_from"] = bench_first.isoformat()
+            spec.tags["benchmark_coverage_to"] = bench_last.isoformat()
+            logger.warning(
+                "Benchmark %s covers %s..%s but the backtest window trades "
+                "%s..%s — strict length alignment makes beta/IR/TE/alpha null "
+                "(tagged benchmark_data=partial, coverage_from=%s)",
+                bench_id, bench_first, bench_last, first_trade, last_trade,
+                bench_first.isoformat(),
             )
 
     def _custom_pool_assets(self, spec: BacktestRunSpec) -> list[str] | None:
@@ -1724,6 +1851,9 @@ class BacktestRunner:
         import uuid as _uuid
 
         try:
+            # S1-T8: 写前自迁移——存量库缺列（如 raw_close）时先补齐，
+            # 否则下方 INSERT 直接 Binder Error（生产 run da85dfb8 教训）。
+            _ensure_fills_schema(self._catalog)
             rows = []
             for row in fills.iter_rows(named=True):
                 rows.append((
@@ -1743,9 +1873,9 @@ class BacktestRunner:
                 ))
             self._catalog.upsert(
                 "gold_fills",
-                ["fill_id", "run_id", "trade_date", "asset_id", "side", "qty",
-                 "price", "notional", "commission", "stamp_duty", "slippage",
-                 "total_cost", "raw_close"],
+                # S1-T8: 列集派生自 _GOLD_FILLS_COLUMNS（与迁移清单单一事实源，
+                # 杜绝 INSERT 加列而清单漏改的二次漂移）。
+                [col for col, _ in _GOLD_FILLS_COLUMNS],
                 rows,
                 ["fill_id"],
             )

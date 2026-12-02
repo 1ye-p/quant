@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-02] S1-T8：gold_fills schema 自动迁移 + benchmark 部分覆盖留痕（类型: fix，插队热修）
+
+- **执行**：backtest-engineer（worktree，限额中断后 Lead 验收合并 `7953aea`）
+- **生产证据**：用户验证 run `da85dfb8`（StaticTopN 556 笔交易/116 日/约 1 分钟）tags 实录 `fills_persisted: false`——生产库 gold_fills 缺 `raw_close` 列（CREATE IF NOT EXISTS 对存量表 no-op，代码加列后无迁移通道）；另 benchmark 指数行情仅覆盖 2025-02-05 起 → 指标诚实 null 但无留痕
+- **变更**（3 文件 +454/-10）：`_ensure_fills_schema()` information_schema 全量 diff（13 列任意 vintage 自愈，INSERT 列集由 `_GOLD_FILLS_COLUMNS` 清单派生）；benchmark 覆盖度三态 missing/**partial（含 coverage_from/to + warning）**/全覆盖，基准历=股票面窗口首末交易日
+- **验证**：Lead 独立复测 14/14 + worker e2e（DROP 列→run→自动恢复+API fills total>0）+ 相邻回归 38/38；worker 转交发现：test_benchmark_metrics/test_metrics_persistence 各 2 例为 S1-T5 零信号严格化基线余波（转 R0-G2 处理）
+- **关联**：`docs/plans/2026-12-02-s1-t8-fills-schema-migration.md` · R0 清单 S22/S49
+
+---
+
 ## [2026-12-02] S1-T7：BreakoutPullback 全市场性能优化——向量化 ~50x + 位级等价闸门（类型: perf）
 
 - **执行**：backtest-engineer（worktree，2 commits）+ Team Lead（独立复测 19/19/合并，`00dc24a`）

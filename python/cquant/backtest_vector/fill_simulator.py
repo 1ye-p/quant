@@ -1,11 +1,18 @@
 """cquant.backtest_vector.fill_simulator — A-share fill simulation engine.
 
 Simulates realistic order execution with A-share market constraints:
-- Price limit (涨跌停): orders at limit price cannot execute
-- Suspension (停牌): suspended stocks cannot trade
+- Price limit (涨跌停): bars beyond the limit band (rules-layer
+  ``detect_limit``) block BOTH buy and sell sides
+- Suspension (停牌): NOT enforced at this layer — the market_calendar
+  rules layer receives no suspension lookup here; suspension visibility
+  is the engine-side tradability layer's job (S52/S53)
 - T+1 settlement: shares bought today cannot be sold until tomorrow
 - Lot size (手数): orders must be multiples of 100 shares
 - Tick size: price must be multiples of 0.01
+
+Tradability source of truth (R0-G1 / S15 convergence): the
+``cquant.market_calendar`` rules layer is the ONLY path; construction
+fails loud if it cannot be loaded.
 
 Produces real fills with commission, stamp duty, and slippage costs.
 """
@@ -21,7 +28,6 @@ from decimal import Decimal, ROUND_HALF_UP
 import polars as pl
 
 from cquant.backtest_vector.costs import CostModel
-from cquant.backtest_vector.limit_rules import is_at_limit_up as _is_limit_up, is_at_limit_down as _is_limit_down
 from cquant.core.enums import TradabilityReason
 from cquant.core.jobs import JobCancelledError
 from cquant.market_calendar.rules.base import TradabilityResult
@@ -227,17 +233,27 @@ class AShareFillSimulator:
         self._adj_type = adj_type  # DEPRECATED: stored but unused; raw_close now captures unadjusted price
         self._catalog = catalog
         self._max_volume_pct = max(0.01, min(1.0, max_volume_pct))
-        self._rules = None
-        self._status_tracker = None
-        # Lazy-init market rules if market_calendar is available
+        # R0-G1 (S15 convergence, R0 decision ①A): the market_calendar rules
+        # layer is the ONLY tradability path. Import/config failure must fail
+        # loud — the former silent legacy fallback made fills depend on the
+        # import environment (same input, different fills). The legacy
+        # limit_rules band survives only as the engine-side tradability
+        # oracle (S53, engine._build_tradability_today) and its GD tests.
         try:
             from cquant.market_calendar import get_market_rules, load_market_config, StatusTracker
             config = load_market_config(market)
             self._rules = get_market_rules(market, config)
             self._status_tracker = StatusTracker()
             self._rules.set_status_tracker(self._status_tracker)
-        except Exception:
-            logger.debug("Market rules not available, using legacy limit_rules")
+        except Exception as exc:
+            raise RuntimeError(
+                f"AShareFillSimulator requires market_calendar rules for market "
+                f"{market!r} and no longer falls back to legacy limit_rules "
+                f"(R0 decision ①A / S15 environment-dependent-fills fix). "
+                f"Check that cquant.market_calendar imports cleanly and "
+                f"configs/markets/{market.lower()}.yml exists / the market has "
+                f"rules registered. Caused by: {exc!r}"
+            ) from exc
 
     def _emit_risk_alert(
         self, policy_name: str, decision: str, reason: str, asset_id: str, trade_date: date
@@ -478,51 +494,6 @@ class AShareFillSimulator:
         data = lookup.get((td, asset_id), {})
         return data.get(field, 0.0)
 
-    def _is_suspended(self, td: date, asset_id: str, lookup) -> bool:
-        """Check if stock is suspended."""
-        if isinstance(lookup, _ArrayPriceLookup):
-            return lookup.is_suspended_at(td, asset_id)
-        data = lookup.get((td, asset_id), {})
-        return data.get("is_suspended", False)
-
-    def _is_at_limit_up(self, td: date, asset_id: str, lookup) -> bool:
-        """Check if stock is at price limit up (涨停)."""
-        if isinstance(lookup, _ArrayPriceLookup):
-            row = lookup.row(td, asset_id)
-            if row is None:
-                return False
-            close, high, prev_close = row["close"], row["high"], row["prev_close"]
-            if prev_close <= 0:
-                return False
-            return _is_limit_up(close, prev_close, asset_id) and close == high
-        key = (td, asset_id)
-        if key not in lookup:
-            return False
-        row = lookup[key]
-        close, high, prev_close = row["close"], row["high"], row.get("prev_close", 0)
-        if prev_close <= 0:
-            return False
-        return _is_limit_up(close, prev_close, asset_id) and close == high
-
-    def _is_at_limit_down(self, td: date, asset_id: str, lookup) -> bool:
-        """Check if stock is at price limit down (跌停)."""
-        if isinstance(lookup, _ArrayPriceLookup):
-            row = lookup.row(td, asset_id)
-            if row is None:
-                return False
-            close, low, prev_close = row["close"], row["low"], row["prev_close"]
-            if prev_close <= 0:
-                return False
-            return _is_limit_down(close, prev_close, asset_id) and close == low
-        key = (td, asset_id)
-        if key not in lookup:
-            return False
-        row = lookup[key]
-        close, low, prev_close = row["close"], row["low"], row.get("prev_close", 0)
-        if prev_close <= 0:
-            return False
-        return _is_limit_down(close, prev_close, asset_id) and close == low
-
     def _can_sell(self, td: date, asset_id: str, buy_dates: dict) -> bool:
         """Check T+1 constraint: can only sell if bought before today."""
         last_buy = buy_dates.get(asset_id)
@@ -557,26 +528,21 @@ class AShareFillSimulator:
         return 0.5 <= ratio <= 2.0
 
     def _check_tradability(self, td: date, asset_id: str, lookup) -> TradabilityResult:
-        """Check tradability using market rules layer if available, else legacy."""
+        """Tradability via the market_calendar rules layer (unique path since
+        R0-G1; ``self._rules`` is a constructor invariant — never None)."""
         if isinstance(lookup, _ArrayPriceLookup):
             data: dict = lookup.row(td, asset_id) or {}
         else:
             data = lookup.get((td, asset_id), {})
-        if self._rules:
-            bar = {
-                "open": data.get("open", 0),
-                "high": data.get("high", 0),
-                "low": data.get("low", 0),
-                "close": data.get("close", 0),
-                "volume": data.get("volume", 0),
-                "pre_close": data.get("prev_close", data.get("close", 0)),
-            }
-            return self._rules.check_tradable(asset_id, td, bar)
-
-        # Legacy fallback
-        if self._is_suspended(td, asset_id, lookup):
-            return TradabilityResult(False, TradabilityReason.SUSPENDED)
-        return TradabilityResult(True, TradabilityReason.TRADABLE)
+        bar = {
+            "open": data.get("open", 0),
+            "high": data.get("high", 0),
+            "low": data.get("low", 0),
+            "close": data.get("close", 0),
+            "volume": data.get("volume", 0),
+            "pre_close": data.get("prev_close", data.get("close", 0)),
+        }
+        return self._rules.check_tradable(asset_id, td, bar)
 
     def _round_lot(self, qty: float) -> int:
         """Round down to nearest lot (100 shares)."""
@@ -647,28 +613,19 @@ class AShareFillSimulator:
             self._emit_risk_alert("T+1", "REJECTED", "T+1 限制，当日买入不可卖出", asset_id, td)
             return 0
 
-        # Use market rules layer if available
-        if self._rules:
-            result = self._check_tradability(td, asset_id, lookup)
-            if not result.tradable:
-                # Handle delist forced liquidation
-                if result.reason == TradabilityReason.DELISTED:
-                    positions = {asset_id: current_qty}
-                    forced = self._rules.handle_delist(positions, asset_id, td,
-                                                       self._get_price(td, asset_id, lookup, "close"))
-                    if forced:
-                        return forced[0].qty
-                self._emit_risk_alert("tradability", "REJECTED",
-                                      f"不可交易: {result.reason}", asset_id, td)
-                return 0
-        else:
-            # Legacy checks
-            if self._is_suspended(td, asset_id, lookup):
-                self._emit_risk_alert("suspension", "REJECTED", "停牌", asset_id, td)
-                return 0
-            if self._is_at_limit_down(td, asset_id, lookup):
-                self._emit_risk_alert("limit_down", "REJECTED", "跌停无法卖出", asset_id, td)
-                return 0
+        # Tradability via the rules layer (unique path, R0-G1)
+        result = self._check_tradability(td, asset_id, lookup)
+        if not result.tradable:
+            # Handle delist forced liquidation
+            if result.reason == TradabilityReason.DELISTED:
+                positions = {asset_id: current_qty}
+                forced = self._rules.handle_delist(positions, asset_id, td,
+                                                   self._get_price(td, asset_id, lookup, "close"))
+                if forced:
+                    return forced[0].qty
+            self._emit_risk_alert("tradability", "REJECTED",
+                                  f"不可交易: {result.reason}", asset_id, td)
+            return 0
 
         # Check price validity (reject bad data)
         if not self._is_price_valid(td, asset_id, lookup):
@@ -698,21 +655,12 @@ class AShareFillSimulator:
         lookup: dict,
     ) -> int:
         """Calculate quantity to buy."""
-        # Use market rules layer if available
-        if self._rules:
-            result = self._check_tradability(td, asset_id, lookup)
-            if not result.tradable:
-                self._emit_risk_alert("tradability", "REJECTED",
-                                      f"不可交易: {result.reason}", asset_id, td)
-                return 0
-        else:
-            # Legacy checks
-            if self._is_suspended(td, asset_id, lookup):
-                self._emit_risk_alert("suspension", "REJECTED", "停牌", asset_id, td)
-                return 0
-            if self._is_at_limit_up(td, asset_id, lookup):
-                self._emit_risk_alert("limit_up", "REJECTED", "涨停无法买入", asset_id, td)
-                return 0
+        # Tradability via the rules layer (unique path, R0-G1)
+        result = self._check_tradability(td, asset_id, lookup)
+        if not result.tradable:
+            self._emit_risk_alert("tradability", "REJECTED",
+                                  f"不可交易: {result.reason}", asset_id, td)
+            return 0
 
         # Check price validity (reject bad data)
         if not self._is_price_valid(td, asset_id, lookup):

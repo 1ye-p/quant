@@ -5,6 +5,18 @@
 
 ---
 
+## [2026-12-02] R0-G1：tradability 路径收敛（rules 层唯一）+ 参与率闸门 GAP1（类型: fix）
+
+- **执行**：backtest-engineer（worktree；限额中断后复活完成，Lead 复测 21/21 合并 `2b12cc9`）
+- **变更**（5 文件，源码净 -58 行 + 闸门 +632）：fill_simulator 的 `market_calendar` rules 层成为**唯一**撮合 tradability 路径——import/配置失败 RuntimeError（fail-loud），legacy 死方法与静默回退删除；**S15 环境依赖分歧绝迹**（R0 决议①A 落地）
+- **位级中性零迁移**：GA/GB/GC 冻结基线本录制于健康环境（rules 路径）；七项路径分歧（停牌不阻断/涨停双拒/阈值带宽 [9.5,9.9)%/BSE 板缺失/close==high 条件/退市强平通道/警报面）仅存在于破损环境回退——全部存证语义清单，**Rust 复刻以收敛后语义为准**（勿在撮合层加停牌检查、涨停双拒是规范）
+- **GAP1（P0）补闸门**：`participation/` 冻结参照（clip/partial/tiny 整手归零拒单/zero_vol 豁免五资产）+ sqrt 滑点公式同序浮点位级断言；附带发现：sqrt 滑点 1% cap 为死上界（clip ⇒ participation ≤ max_pct ⇒ 滑点项 ≤0.001，S14 细化素材）
+- **环境一致性**：7 测试（构造不变式 + 源码 tripwire 防回退 + import 毒化→RuntimeError + 未注册市场 US→RuntimeError——原静默用 A 股规则撮合美股的行为诚实化）
+- **验证**：Lead 独立复测 21/21；worker 六闸门 52 passed/3 skipped；Rust 复刻注记四条入报告⑥
+- **关联**：`docs/plans/2026-12-02-r0-g1-tradability-convergence.md` · R0 清单 S14/S15/S21 + 决议①
+
+---
+
 ## [2026-12-02] S1-T8：gold_fills schema 自动迁移 + benchmark 部分覆盖留痕（类型: fix，插队热修）
 
 - **执行**：backtest-engineer（worktree，限额中断后 Lead 验收合并 `7953aea`）

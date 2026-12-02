@@ -37,7 +37,14 @@ def _frame(n_days: int, n_assets: int = 3) -> pl.DataFrame:
 
 
 class _CtxRecorder:
-    """Strategy that records ctx.prices snapshots per rebalance call."""
+    """Strategy that records ctx.prices snapshots per rebalance call.
+
+    R0-G2 fixture repair: this recorder used to return zero signals and
+    rely on the pre-S1-T5 "empty result is fine" behaviour. Zero-signal
+    runs now raise StrategyProducedNoSignalsError, so it emits one signal
+    per call — the ctx snapshots it exists to capture are unaffected by
+    whether signals are emitted.
+    """
 
     def __init__(self) -> None:
         self.snapshots: list[pl.DataFrame] = []
@@ -48,11 +55,13 @@ class _CtxRecorder:
 
     def generate_signals(self, ctx) -> pl.DataFrame:
         self.snapshots.append(ctx.prices)
-        return pl.DataFrame(
-            schema={"asset_id": pl.Utf8, "signal_date": pl.Date,
-                    "direction": pl.Utf8, "strength": pl.Float64,
-                    "confidence": pl.Float64}
-        )
+        return pl.DataFrame({
+            "asset_id": ["SSE:600000"],
+            "signal_date": [ctx.as_of_date],
+            "direction": ["long"],
+            "strength": [1.0],
+            "confidence": [1.0],
+        })
 
 
 @pytest.fixture()
@@ -71,7 +80,7 @@ def recorder_snapshots():
         warmup_days=10,
     )
     engine = VectorBacktestEngine()
-    engine.run(spec)  # zero signals → caught internally, empty result fine
+    engine.run(spec)
     return prices, rec.snapshots
 
 

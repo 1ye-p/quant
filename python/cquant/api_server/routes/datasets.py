@@ -630,6 +630,73 @@ def backfill_fundamentals_announce(
     return backfill_announce_dates(catalog, dry_run=body.dry_run)
 
 
+class IndexImportBody(BaseModel):
+    """POST /datasets/index-import 请求体（D1 宽基指数回填）。
+
+    ``end`` 缺省锚定既有非指数数据 MAX(trade_date)（防指数尾巴推高全局
+    universe 锚）；``dry_run`` 只抓取出报告不写库。
+    """
+
+    start: str = "2024-01-01"
+    end: str | None = None
+    dry_run: bool = False
+
+
+@router.post("/index-import")
+async def index_import(
+    body: IndexImportBody, background_tasks: BackgroundTasks, catalog: CatalogDep
+) -> dict:
+    """D1: 宽基指数行情回填 + 成分股导入（akshare，异步 job）。
+
+    数据导入非交易端点。任务经 ``run_job_async`` 排队执行（含网络抓取与
+    礼貌限速，分钟级）；终端态落 ``_api_jobs``（job_type=index_import），
+    报告全文打服务日志——**dry-run 报告请用 CLI**
+    ``python -m cquant.cli.main index-import --dry-run``（同步打印 JSON）。
+    抓取失败显式落 failed（G5，不静默 completed）。
+    """
+    import uuid
+    from datetime import date as _d
+
+    from cquant.api_server.deps import run_job_async
+    from cquant.api_server.routes.backtests import _save_job
+    from cquant.datahub.pipelines.index_importer import run_index_import
+
+    try:
+        start = _d.fromisoformat(body.start)
+        end = _d.fromisoformat(body.end) if body.end else None
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"日期格式非法（需 YYYY-MM-DD）: {exc}"
+        ) from exc
+
+    job_id = str(uuid.uuid4())
+    _save_job(catalog, job_id, job_type="index_import", status="running")
+
+    def _run() -> dict:
+        report = run_index_import(
+            catalog, start=start, end=end, dry_run=body.dry_run
+        )
+        logger.info("index_import job %s report: %s", job_id, report)
+        _save_job(catalog, job_id, "index_import", "completed")
+        return report
+
+    def _run_guarded() -> dict:
+        try:
+            return _run()
+        except Exception as exc:
+            _save_job(
+                catalog, job_id, "index_import", "failed",
+                error=f"index-import failed: {str(exc)[:500]}",
+            )
+            raise
+
+    background_tasks.add_task(
+        run_job_async, _run_guarded, job_id=job_id,
+        job_type="index_import", catalog=catalog,
+    )
+    return {"job_id": job_id, "status": "running", "dry_run": body.dry_run}
+
+
 @router.post("/bootstrap")
 async def bootstrap_assets(catalog: CatalogDep) -> dict:
     """从 silver_prices_1d 中提取资产列表并填充 silver_assets 表。"""

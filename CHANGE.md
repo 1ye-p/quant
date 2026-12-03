@@ -5,6 +5,18 @@
 
 ---
 
+## [2026-12-03] R0-G3：闸门补缺批——51 条确定性闸门 + 周频 benchmark 对齐（类型: test）
+
+- **执行**：backtest-engineer（worktree，4 commits）+ Team Lead（独立复测 39/39/合并 `9d69918`）
+- **变更**（11 文件，测试 +666）：9 文件 51 测试覆盖 GAP3/5/6/8/9/10/11/13（forced-exit 状态机 S37-S41 / entry_price 契约 S35 / 退市 NAV 归零 S20 / 行序→买入竞争 S27 / policy 顺序链 S33 / 风控快照基数 S34 / regime 状态机 S42 / 末日丢弃与空信号保留 S04/S63）——**15 项实现突变红证**闸门有效性；附带 A：bt_analyzer 重算回退接 `infer_periods_per_year`；附带 B：benchmark asof 对齐组合执行日序列
+- **行为变更**：①1w/1mo 的 beta/IR/TE/alpha 从恒 None 变可用（asof 对齐，日频恒等逐位不变）；②无工件旧 run 周频重算 252→52 口径；perf_equiv 冻结基线全绿（零参照移动）
+- **Rust 复刻注记**：执行日快照即可观测全貌（两次执行日间不可观测是有意语义）；lot 量化权重入 rows 需复刻 int() 截断+整手运算次序；asof 缺行取前收为规范
+- **验证**：worker 侧 51+153+95+68+61 全绿 + py_compile；闸门自身缺陷一处自愈（GAP11 期望集改交易日历推导）
+- **遗留（backlog）**：9 文件脚手架 helper 重复（建议拆 tests/unit/_r0_gates_helpers.py）；bt_analyzer 部分工件 NamedTuple 回退静默重算（存量行为未动）
+- **关联**：`docs/plans/2026-12-03-r0-g3-gate-batch.md` · R0 清单 §2 · 至此 **R0 全部 13 项 GAP 闭合，语义冻结完备**
+
+---
+
 ## [2026-12-02] R0-G2：指标语义修正——S07 年化频率 + S55 benchmark 口径 + S30 tiebreaker（类型: fix）
 
 - **执行**：backtest-engineer（worktree；限额中断后复活完成，Lead 复测 25/25 合并 `a2f2b19`）

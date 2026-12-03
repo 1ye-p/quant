@@ -130,6 +130,28 @@ def cmd_ingest(args: argparse.Namespace) -> None:
             sys.exit(1)
 
 
+def cmd_index_import(args: argparse.Namespace) -> None:
+    """Handle 'index-import' command (D1: 宽基指数行情回填 + 成分股导入).
+
+    dry-run 只抓取并打印报告（不写库）；实跑幂等可重入。``--end`` 缺省
+    锚定到既有非指数数据的 MAX(trade_date)（防指数尾巴推高全局锚导致
+    股票池坍缩，见 index_importer 模块说明）。
+    """
+    import json
+
+    from cquant.datahub.pipelines.index_importer import run_index_import
+
+    with _open_catalog(args.catalog, "index-import") as catalog:
+        _ensure_schema(catalog)
+        report = run_index_import(
+            catalog,
+            start=date.fromisoformat(args.start),
+            end=date.fromisoformat(args.end) if args.end else None,
+            dry_run=args.dry_run,
+        )
+    print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+
+
 def cmd_bootstrap(args: argparse.Namespace) -> None:
     """Handle 'bootstrap' command."""
     from cquant.datahub.bootstrap import bootstrap_assets_from_tdx, bootstrap_calendar_from_tdx
@@ -730,6 +752,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="API token for sources that require it (e.g. Tushare token)",
     )
     ingest_parser.set_defaults(func=cmd_ingest)
+
+    # index-import command (D1)
+    index_import_parser = subparsers.add_parser(
+        "index-import",
+        help="Backfill broad-index daily bars + import constituents (akshare)",
+    )
+    index_import_parser.add_argument(
+        "--start", default="2024-01-01", help="Backfill start date (YYYY-MM-DD)"
+    )
+    index_import_parser.add_argument(
+        "--end",
+        default=None,
+        help=(
+            "Backfill end date (YYYY-MM-DD); default anchors to existing "
+            "non-index MAX(trade_date) to protect universe anchors"
+        ),
+    )
+    index_import_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Fetch and report only — no writes",
+    )
+    index_import_parser.set_defaults(func=cmd_index_import)
 
     # bootstrap command
     bootstrap_parser = subparsers.add_parser("bootstrap", help="Bootstrap metadata tables")

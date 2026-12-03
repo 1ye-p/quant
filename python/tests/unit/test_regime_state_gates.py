@@ -145,11 +145,14 @@ class TestS42ScaleZeroLatchedThroughEmptySignalDay:
         (T1) through M3 inclusive. The empty-signal M2 rebalance must NOT
         clear them: with no evaluation that day, the cleanup's
         regime_desired.get(td, 1.0) default would read "recovered" and
-        silently drop the pending sells (the B3 fix this locks)."""
+        silently drop the pending sells (the B3 fix this locks). The
+        expected set comes from the TRADE CALENDAR, so a regression that
+        simply stops emitting rows cannot pass vacuously."""
         result, d = self._scenario()
         zero_dates = {td for td, w in _rows(result, X) if w == 0.0}
-        all_days = sorted(set(result.positions["trade_date"].to_list()))
-        expected = {td for td in all_days if d["M1"] < td <= d["M3"]}
+        calendar = _weekdays(date(2025, 1, 6), 20)
+        expected = {td for td in calendar if d["M1"] < td <= d["M3"]}
+        assert expected, "scenario must expect a non-empty retry window"
         assert zero_dates == expected, (
             f"regime pendings must survive the latched empty-signal M2; "
             f"missing {expected - zero_dates}, extra {zero_dates - expected}"
@@ -224,8 +227,9 @@ class TestS42ImmediateRecoveryAndCooldownExemption:
         scales = {d["M0"]: 1.0, d["M1"]: 0.0, d["M2"]: 1.0}
         result = _run(scales, n_days=15)
         zero_dates = {td for td, w in _rows(result, X) if w == 0.0}
-        all_days = sorted(set(result.positions["trade_date"].to_list()))
-        expected = {td for td in all_days if d["M1"] < td <= d["M2"]}
+        calendar = _weekdays(date(2025, 1, 6), 15)
+        expected = {td for td in calendar if d["M1"] < td <= d["M2"]}
+        assert expected, "scenario must expect a non-empty retry window"
         assert zero_dates == expected, (
             "pendings must stop at the recovering rebalance (M2 cleanup)"
         )

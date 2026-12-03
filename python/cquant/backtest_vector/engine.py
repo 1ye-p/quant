@@ -1049,15 +1049,48 @@ class VectorBacktestEngine:
                 # run.py's `_extract_benchmark_returns`, which already used
                 # the simple-return convention for the risk-persistence
                 # layer.
-                bm_rets = (
+                #
+                # Sidecar B (R0-G3): the portfolio return series lives on
+                # execution days only — under 1w/1mo rebalance the NAV
+                # snapshots are spaced multiple trading days apart, while
+                # this benchmark series is daily. compute_metrics requires
+                # equal lengths, so the daily benchmark closes are
+                # asof-aligned onto the portfolio dates (backward: last
+                # benchmark close on or before each portfolio date) and
+                # re-based into window returns over the exact same
+                # intervals, with the close preceding the first portfolio
+                # date as the anchor. For daily runs the alignment is the
+                # identity — every portfolio date has a benchmark row and
+                # consecutive portfolio dates are consecutive benchmark
+                # dates — so the series (and every derived metric) stays
+                # bit-identical to the plain daily computation.
+                bm_close = (
                     bm_prices
-                    .with_columns(
-                        (pl.col("close") / pl.col("close").shift(1) - 1.0).alias("_bm_ret")
-                    )
-                    .drop_nulls("_bm_ret")
+                    .select(["trade_date", "close"])
+                    .sort("trade_date")
                 )
-                if not bm_rets.is_empty():
-                    benchmark_returns = bm_rets["_bm_ret"]
+                aligned = (
+                    port_returns["trade_date"].to_frame()
+                    .join_asof(bm_close, on="trade_date", strategy="backward")
+                )
+                first_port = port_returns["trade_date"][0]
+                anchor = bm_close.filter(
+                    pl.col("trade_date") < first_port
+                )["close"].to_list()
+                closes = anchor + aligned["close"].to_list()
+                if len(closes) == port_returns.height + 1 and all(
+                    c is not None for c in closes
+                ):
+                    benchmark_returns = (
+                        pl.DataFrame({"close": closes})
+                        .with_columns(
+                            (pl.col("close") / pl.col("close").shift(1) - 1.0)
+                            .alias("_bm_ret")
+                        )
+                        .drop_nulls("_bm_ret")["_bm_ret"]
+                    )
+                else:
+                    benchmark_returns = None
 
         # 计算真实成交笔数
         total_fills = len(fills_df) if not fills_df.is_empty() else 0

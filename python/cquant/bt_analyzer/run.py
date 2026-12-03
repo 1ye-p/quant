@@ -80,7 +80,11 @@ def _load_or_compute_metrics(
     run_info: dict, ret_df: pl.DataFrame, n_fills: int
 ) -> "BacktestMetrics":
     """Load metrics from the run's JSON artifact, or recompute from returns."""
-    from cquant.backtest_vector.metrics import BacktestMetrics, compute_metrics
+    from cquant.backtest_vector.metrics import (
+        BacktestMetrics,
+        compute_metrics,
+        infer_periods_per_year,
+    )
 
     uri = run_info.get("metrics_uri") or ""
     if uri:
@@ -94,7 +98,16 @@ def _load_or_compute_metrics(
             logger.debug("Could not read metrics artifact %s: %s", uri, exc)
 
     returns = ret_df.get_column("portfolio_return").fill_null(0.0)
-    return compute_metrics(returns, total_fills=n_fills or None)
+    # Sidecar A (R0-G3, S07 follow-up): old 1w/1mo runs may have no metrics
+    # artifact, so metrics are recomputed here from the persisted snapshot
+    # series — the annualization must follow the series' actual frequency
+    # (weekly snapshots -> 52), matching the engine-side R0-G2 fix instead
+    # of silently defaulting to the daily 252 constant.
+    return compute_metrics(
+        returns,
+        trading_days_per_year=infer_periods_per_year(ret_df["trade_date"]),
+        total_fills=n_fills or None,
+    )
 
 
 def load_result(run_id: str, catalog: Catalog) -> BacktestResult:

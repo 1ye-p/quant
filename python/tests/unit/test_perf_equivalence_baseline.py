@@ -129,6 +129,10 @@ def test_synthetic_reproduction_rust_engine_matches_fixture(
     pytest.importorskip(
         "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
     monkeypatch.setenv("CQUANT_RUST_FILL", "1")
+    # Ephemeral sandbox catalogs don't need the WAL checkpoint daemon; each
+    # Catalog() would otherwise park one thread for the whole pytest process
+    # and the full-suite run eventually hits the OS thread cap.
+    monkeypatch.setenv("CQUANT_CHECKPOINT_INTERVAL_SEC", "0")
     rec = _rerun_synthetic()
 
     trad_fix = pl.read_parquet(_FIXTURE_DIR / "tradability_all.parquet").sort(

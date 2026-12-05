@@ -171,6 +171,7 @@ def test_synthetic_fixture_rust_fill_engine_exact(monkeypatch: pytest.MonkeyPatc
     pytest.importorskip(
         "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
     monkeypatch.setenv("CQUANT_RUST_FILL", "1")
+    monkeypatch.setenv("CQUANT_CHECKPOINT_INTERVAL_SEC", "0")  # thread-budget: see GA-rust note
     prices = gen.build_synthetic_prices()
     rec = gen.run_production_capture(prices, gen.build_synthetic_factors(prices))
     buy_days = _assert_fixture_equivalence(rec, "synthetic")

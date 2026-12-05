@@ -115,6 +115,7 @@ class TestProductionBitEquivalence:
         pytest.importorskip(
             "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
         monkeypatch.setenv("CQUANT_RUST_FILL", "1")
+        monkeypatch.setenv("CQUANT_CHECKPOINT_INTERVAL_SEC", "0")  # thread-budget: see GA-rust note
         prices = gf.build_breakout_scenario_prices()
         rec = gf.run_breakout_capture(prices)
         ref_dir = _FIXTURE_DIR / "breakout"

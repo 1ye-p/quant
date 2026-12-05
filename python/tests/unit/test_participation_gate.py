@@ -337,6 +337,7 @@ def _production_recapture_rust(monkeypatch_module):  # noqa: ANN001
     pytest.importorskip(
         "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
     monkeypatch_module.setenv("CQUANT_RUST_FILL", "1")
+    monkeypatch_module.setenv("CQUANT_CHECKPOINT_INTERVAL_SEC", "0")  # thread-budget: see GA-rust note
     prices = gen.build_participation_gate_prices()
     factors = gen.build_participation_gate_factors(prices)
     return gen.run_production_capture(prices, factors, top_n=gen.PG_TOP_N)

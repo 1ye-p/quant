@@ -165,6 +165,18 @@ def test_synthetic_fixture_fills_exact_nav_close() -> None:
     assert buy_days.issubset(nav_days), "buys 日必须有当日 NAV 快照"
 
 
+def test_synthetic_fixture_rust_fill_engine_exact(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R1 Rust 内核路径（GB-rust）：CQUANT_RUST_FILL=1 下生产装配重跑，
+    fills/NAV 与冻结参照同样逐位一致（Python oracle 路径见上）。"""
+    pytest.importorskip(
+        "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
+    monkeypatch.setenv("CQUANT_RUST_FILL", "1")
+    prices = gen.build_synthetic_prices()
+    rec = gen.run_production_capture(prices, gen.build_synthetic_factors(prices))
+    buy_days = _assert_fixture_equivalence(rec, "synthetic")
+    assert buy_days, "rust 路径 fixture 未覆盖任何 buys 日"
+
+
 @pytest.mark.skipif(
     not (_FIXTURE_DIR / "real_sample" / "fills.parquet").exists(),
     reason="real-sample fixture not recorded",

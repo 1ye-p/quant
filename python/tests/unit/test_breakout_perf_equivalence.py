@@ -107,6 +107,21 @@ class TestProductionBitEquivalence:
         assert meta["recorded"]["fills_rows"] > 0
         assert meta["recorded"]["nav_rows"] > 0
 
+    def test_signals_fills_nav_bit_identical_rust_fill(self, monkeypatch):
+        """R1 Rust 内核路径（GC-rust）：CQUANT_RUST_FILL=1 下同场景生产装配，
+        signals/fills/NAV 仍与冻结参照逐位一致。"""
+        import pytest  # noqa: F401  (needed for importorskip symmetry)
+
+        pytest.importorskip(
+            "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
+        monkeypatch.setenv("CQUANT_RUST_FILL", "1")
+        prices = gf.build_breakout_scenario_prices()
+        rec = gf.run_breakout_capture(prices)
+        ref_dir = _FIXTURE_DIR / "breakout"
+        for name in ("signals", "fills", "nav"):
+            ref = pl.read_parquet(ref_dir / f"{name}.parquet")
+            _assert_bit_equal(rec[name], ref, name)
+
 
 @pytest.fixture(scope="module")
 def full_market_1000() -> pl.DataFrame:

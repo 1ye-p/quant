@@ -179,8 +179,10 @@ def test_cn_commission_minimum() -> None:
 
 def test_cn_stamp_duty_sell() -> None:
     cquant_py = _rust()
+    # 0.0005 rate (Python authority, 2023-08-28 halving) — R1 corrected the
+    # stale 0.001 expectation that predated the Python-side rate change.
     _assert_parity(CostModel.for_cn(), cquant_py.cost_model_cn(),
-                   "stamp_duty", Decimal("100000"), Decimal("100.00"), is_sell=True)
+                   "stamp_duty", Decimal("100000"), Decimal("50.00"), is_sell=True)
 
 
 def test_cn_no_stamp_duty_buy() -> None:
@@ -191,8 +193,9 @@ def test_cn_no_stamp_duty_buy() -> None:
 
 def test_cn_total_cost_sell() -> None:
     cquant_py = _rust()
+    # commission 30 + stamp 50 + slippage 10 (0.0005 stamp rate)
     _assert_parity(CostModel.for_cn(), cquant_py.cost_model_cn(),
-                   "total_cost", Decimal("100000"), Decimal("140.00"), is_sell=True)
+                   "total_cost", Decimal("100000"), Decimal("90.00"), is_sell=True)
 
 
 def test_cn_total_cost_buy() -> None:

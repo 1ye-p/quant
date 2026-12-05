@@ -317,3 +317,56 @@ def test_fixture_meta_documents_boundaries() -> None:
     assert b["tiny_zero_lot"]["max_qty"] == 0
     assert b["zero_volume_exempt"]["semantics"] == "S21 exemption"
     assert meta["recorded"]["fills_rows"] > 0
+
+
+# ---------------------------------------------------------------------------
+# ③ R1 Rust 内核路径（GAP1-rust）：CQUANT_RUST_FILL=1 下生产装配重跑，
+# S14 参与率语义（clip/sqrt 滑点/豁免）在 Rust 路径下与冻结参照逐位一致。
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def monkeypatch_module(request):  # noqa: ANN001
+    from pytest import MonkeyPatch
+    mp = MonkeyPatch()
+    request.addfinalizer(mp.undo)
+    return mp
+
+
+@pytest.fixture(scope="module")
+def _production_recapture_rust(monkeypatch_module):  # noqa: ANN001
+    pytest.importorskip(
+        "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
+    monkeypatch_module.setenv("CQUANT_RUST_FILL", "1")
+    prices = gen.build_participation_gate_prices()
+    factors = gen.build_participation_gate_factors(prices)
+    return gen.run_production_capture(prices, factors, top_n=gen.PG_TOP_N)
+
+
+def test_rust_engine_fills_nav_bit_identical(_production_recapture_rust, _frozen) -> None:
+    """Rust 内核重跑 vs 冻结参照：fills/nav 逐位一致（S14 语义跨引擎冻结）。"""
+    rec = _production_recapture_rust
+    assert_frame_equal(
+        rec["fills"].sort(["trade_date", "asset_id", "side"]),
+        _frozen["fills"].sort(["trade_date", "asset_id", "side"]),
+        check_exact=True)
+    assert_frame_equal(
+        rec["nav"].sort("trade_date"),
+        _frozen["nav"].sort("trade_date"),
+        check_exact=True)
+
+
+def test_rust_engine_boundaries_named(_production_recapture_rust) -> None:
+    """Rust 路径边界命名断言（与 Python 路径同标尺）。"""
+    fills = _production_recapture_rust["fills"]
+    assert not fills.is_empty()
+
+    clip = fills.filter(pl.col("asset_id") == gen.PG_CLIP_ASSET)
+    assert clip.height > 0
+    assert clip["qty"].unique().to_list() == [1000]
+
+    zero_vol = fills.filter(pl.col("asset_id") == gen.PG_ZERO_VOL_ASSET)
+    assert zero_vol.height > 0
+    assert zero_vol["qty"].max() >= 30_000, "S21 豁免语义必须在 Rust 路径保持"
+
+    tiny = fills.filter(pl.col("asset_id") == gen.PG_TINY_ASSET)
+    assert tiny.is_empty(), "整手归零拒单语义必须在 Rust 路径保持"

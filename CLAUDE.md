@@ -1,7 +1,7 @@
 # cQuant — 项目文档
 
 > 初次扫描时间：2026-05-11T11:18:07+08:00
-> 当前状态：**Phase 0-4 完成**（因子→ML→信号→优化→回测→风控→AI Advisor→MCP Server）
+> 当前状态：**Agent Teams 研发模式 · Python+Rust 混合架构**（R1.5 fill 内核已上线，S0-S1 收口完毕，R0 语义冻结完备）
 
 ---
 
@@ -9,6 +9,16 @@
 
 | 日期 | 操作 | 说明 |
 |------|------|------|
+| 2026-12-05 | R1.5 lookup 迁 Rust | fill 内核 lookup 构建（84% 瓶颈）迁入 Rust：5000×500 rust 路径 1.42s→0.26s（5.5×）；`CQUANT_RUST_FILL=1` 启用；子模块 main 推送 |
+| 2026-12-05 | R1 Rust fill 内核 | cQuant 首个生产 Rust 组件：939 行 fill_kernel.rs（S08-S26 全语义位级复刻）+ pyo3 绑定；31 项 parity + 100 种子 fuzz 全绿 |
+| 2026-12-05 | D1 指数回填 | akshare 7 宽基指数行情（2024-01~2025-12 全覆盖）+ 4,589 成分股导入生产；idx_* universe 全部可用；benchmark beta/IR/TE 不再 null |
+| 2026-12-04 | R0 语义冻结 | 63 个决策点清单 + 51 条确定性闸门 + 位级冻结参照 + D1-D4 裁决（全走 Rust）；tradability 收敛 rules 层 + GAP1-13 闭合 |
+| 2026-12-02 | S1-T8 fills 修复 | gold_fills schema 自动迁移（生产库缺 raw_close 致 556 笔丢失）+ benchmark partial 留痕 |
+| 2026-12-02 | S1-T7 性能 | BreakoutPullback 向量化 ~50×（53.6s→1.1s@5000×250）；可复现性缺陷修复（unique() 非确定序）|
+| 2026-11-22 | S1-T5/T6 热修 | 零信号显式化 + 指数池修复 + 参数强转 + None 硬化（用户实测反馈驱动）|
+| 2026-11-11 | S1 回测可信批 | T1 止损平仓复活 / T2 基准默认 / T3 TCA 引导 / T4 parity 扩充 + D1-D4 存证 |
+| 2026-11-11 | S0 稳定性收口 | WF 空结果修复 / 配置面审计 12 项死配置 / 风控接线 / 自选股池 / 死配置诚实化 / trainer 白名单 |
+| 2026-11-10 | Agent Teams 建立 | 团队体系 + 三路调研 + 续用决策；TEAM_DESIGN + CHANGE.md + 角色定义 |
 | 2026-10-06 | 性能批 P0-P6 | 回测性能优化收官：FillSimulator 5000×500 wall 436.5s→21.0s（-95%）、回测六维最大维 wall 186.0s→29.5s（-84%，峰值内存 2419MB→404MB）；基准补引擎循环分项计时（tradability/信号/撮合/持久化）+ wall>30% 防回归门禁（perf-gate CI + nightly，canonical 基线 `configs/benchmarks/baseline/`） |
 | 2026-05-11 | Phase 1 Step 1 | 环境初始化：environment.yml、pyproject.toml、CI、configs、scripts、目录骨架 |
 | 2026-05-11 | 初始生成 | 自动扫描空目录，生成文档骨架 |

@@ -191,3 +191,13 @@
   - **S0-T1 任务卡**：WF 滑窗空结果修复（`docs/plans/2026-11-10-s0-t1-wf-empty-result-fix.md`），根因到行级、零决策、含 G3 冒烟测试要求
 - **验证**：本批无代码变更（纯调研 + 体系文档）；GitHub 维护状态经 api.github.com 实测（2026-11-09）；参考资料内容经 curl 抓取原文核验；盘点结论全部附 file:line 证据
 - **关联**：`docs/research/2026-11-09-codebase-health-survey.md` · `docs/research/2026-11-09-landscape-and-references.md` · `docs/agents/TEAM_DESIGN.md`
+---
+
+## [2026-12-05] R1：Rust fill 内核——cQuant 首个生产 Rust 组件（类型: feat）
+
+- **执行**：backtest-engineer（worktree，3 commits）+ Team Lead（独立复测 53/53/合并 `c7a8686`）
+- **变更**（9 文件 +887/-3 + rust 子模块 dev/r1-fill-kernel 分支 2 commits）：1106 行 `fill_kernel.rs` 实现 S08-S26 全语义（卖先买后/T+1/手数/参与率 clip+sqrt 滑点/涨跌停/退市归零/费用 Decimal）；pyo3/numpy 绑定零拷贝；`CQUANT_RUST_FILL=1` feature flag（默认 off，Python oracle 保留）；跨域修复 costs.rs 印花税 0.0005 对齐；两个 1-ULP 浮点陷阱锚定（CPython Neumaier sum + libm pow）
+- **等价闸门**：Lead 独立复测 **53/53 绿**（R1 parity 31 + GAP1+GA+GC 22）；worker 侧 R0-G3 57 测试双路径全绿 + perf gate PASS + 19 专项 parity
+- **性能**：日频调仓 4.1x / 五日调仓 7x（day loop）；5000 资产场景 lookup 构建（Polars 侧）为下一步优化目标
+- **Rust 子模块**：`rust/` 指针更新至 `dev/r1-fill-kernel` 分支（含 fill_kernel.rs + pyo3 绑定 + costs.rs 修复）；maturin develop --release 构建
+- **关联**：`docs/plans/2026-12-05-r1-fill-kernel.md` · R0 清单 §1.B S08-S26 · R0 决议④

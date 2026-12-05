@@ -392,26 +392,69 @@ class AShareFillSimulator:
         initial_cash: Decimal,
         suspension_col: str,
     ) -> tuple[pl.DataFrame, pl.DataFrame]:
-        """R1 Rust fill kernel path — bit-exact with ``_simulate_impl``.
+        """R1/R1.5 Rust fill kernel path — bit-exact with ``_simulate_impl``.
 
-        The price lookup build stays in ``_ArrayPriceLookup.build`` (Polars,
-        bit-locked vs the dict oracle by test_fill_equivalence.py); only the
-        per-day loop moves to Rust. Data plane: numpy arrays (zero-copy),
-        epoch-day int32 dates, dense [n_dates x n_assets] matrices.
+        R1 moved the per-day loop to Rust; R1.5 moves the lookup build
+        (dense [n_dates x n_assets] matrices + prev_close walk, the
+        ``_ArrayPriceLookup.build`` semantics) into the kernel too. The
+        Python side now only extracts raw row columns as zero-copy numpy
+        views: epoch-day int32 dates, Categorical uint32 asset codes +
+        category list, per-field float64 arrays (nulls pre-encoded as NaN)
+        with null masks only for columns that actually carry nulls. The
+        suspension column never crosses the bridge — it is not consumed at
+        this layer (S15); ``suspension_col`` stays in the signature for
+        call-site compatibility with the Python paths.
         """
         import json
 
         import numpy as np
         import cquant_py
 
-        lookup = self._build_price_arrays(prices, suspension_col)
-        mats = lookup._mats
-
-        epoch = date(1970, 1, 1)
+        # --- weights (frame order; epoch-day dates) ---
         w_dates = target_weights["trade_date"].cast(pl.Int32).to_numpy()
         w_assets = target_weights["asset_id"].to_list()
         w_weights = target_weights["target_weight"].cast(pl.Float64).to_numpy()
-        p_dates = np.array([(d - epoch).days for d in lookup.dates], dtype=np.int32)
+
+        # --- price rows (frame order; zero-copy views) ---
+        # Key nulls fail loud (G5): the legacy Polars-join coding raised on
+        # null keys; the Categorical coding would silently coerce NaN → 0.
+        for key in ("trade_date", "asset_id"):
+            if prices[key].null_count():
+                raise ValueError(
+                    f"fill_simulator rust path: prices column {key!r} contains "
+                    "nulls — (trade_date, asset_id) are row keys and must be "
+                    "non-null"
+                )
+        uniq_dates = prices["trade_date"].unique().sort().cast(pl.Int32).to_numpy()
+        row_dates = prices["trade_date"].cast(pl.Int32).to_numpy()
+        asset_cat = prices["asset_id"].cast(pl.Categorical)
+        row_codes = np.ascontiguousarray(
+            asset_cat.to_physical().to_numpy(), dtype=np.uint32)
+        categories = asset_cat.cat.get_categories().to_list()
+
+        def _raw_col(name: str, default: float):
+            """Raw float64 values (null → NaN via to_numpy) + null mask.
+
+            The mask preserves the null-vs-NaN distinction of the columnar
+            oracle: null → default, literal NaN → propagates. Columns
+            without nulls skip the mask entirely (common case). A missing
+            column degrades to a constant-default array — same as
+            ``_ArrayPriceLookup._field``'s missing-column branch.
+            """
+            if name in prices.columns:
+                s = prices[name].cast(pl.Float64)
+                vals = np.ascontiguousarray(s.to_numpy(), dtype=np.float64)
+                if s.null_count():
+                    return vals, s.is_null().to_numpy()
+                return vals, None
+            return np.full(prices.height, default, dtype=np.float64), None
+
+        open_v, open_n = _raw_col("open", 0.0)
+        high_v, high_n = _raw_col("high", 0.0)
+        low_v, low_n = _raw_col("low", 0.0)
+        close_v, close_n = _raw_col("close", 0.0)
+        volume_v, volume_n = _raw_col("volume", 0.0)
+        adj_v, adj_n = _raw_col("adj_factor", 1.0)
 
         # CNTradingRules._get_limit_pct fallbacks mirrored here so the Rust
         # side consumes the same values the rules layer would.
@@ -439,23 +482,20 @@ class AShareFillSimulator:
             },
         }
 
-        def _mat(name: str) -> np.ndarray:
-            return np.ascontiguousarray(mats[name], dtype=np.float64)
-
         out = cquant_py.fill_simulate(
             w_dates,
             w_assets,
             w_weights,
-            p_dates,
-            lookup.asset_ids,
-            _mat("open"),
-            _mat("high"),
-            _mat("low"),
-            _mat("close"),
-            _mat("volume"),
-            _mat("adj_factor"),
-            _mat("prev_close"),
-            np.ascontiguousarray(lookup.present),
+            uniq_dates,
+            row_dates,
+            row_codes,
+            categories,
+            open_v, open_n,
+            high_v, high_n,
+            low_v, low_n,
+            close_v, close_n,
+            volume_v, volume_n,
+            adj_v, adj_n,
             float(initial_cash),
             json.dumps(config),
         )

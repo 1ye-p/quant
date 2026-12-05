@@ -5,6 +5,19 @@
 
 ---
 
+## [2026-12-05] R1.5：Lookup 构建迁 Rust——5000 资产场景最后瓶颈消除（类型: perf）
+
+- **执行**：backtest-engineer（worktree；rust 子模块 `dev/r1.5-lookup` 已 push origin）
+- **瓶颈实证**（5000×500=2.5M 行，R1 遗留）：`_ArrayPriceLookup.build` 1.338s 占 rust 路径 1.42s 的 94%——其中 prev_close 块（np.lexsort+argsort+双 fancy scatter）**0.866s=65%**，2×hash join 0.158s、unique+sort 0.148s、6×field scatter 0.212s；另证 `asset_id.to_list()`（2.5M Python str）单项 0.206s，故弃字符串桥改 **Categorical u32 物理编码**（0.105s，编码即列号，Rust 侧零逐行哈希）
+- **变更**（3 文件）：①`fill_kernel.rs` 新增 `RawPriceRows`/`PriceMatrices`——Rust 侧构建稠密矩阵 + prev_close，单遍 fused scatter（帧序 last-wins），prev_close 走**帧序携带快径**（逐资产日期非降序探测，日主序/资产主序生产布局均命中），乱序帧回退 decorated (col,drow,row) 全序排序（numpy lexsort 位级同义）；紧凑日期段直接索引表替代 HashMap；删除死重 `present` 矩阵；`FillSimulateInput` 语义不变（内核日循环零改动）②`cquant-py/src/lib.rs` `fill_simulate` 签名改 raw-rows 平面（值列 NaN 预编码 + **仅含空值列携带 null mask**——保住 null→default vs 字面 NaN→传播的 oracle 语义区分）③`fill_simulator.py` `_simulate_rust` 净简化：Polars pivot/join/scatter/lexsort 全消，Python 残余仅零拷贝列提取（~0.11s）；null 键（trade_date/asset_id）显式 fail-loud（防 Categorical NaN→0 静默编码）
+- **等价闸门（未改任何测试）**：31/31 parity + GB 26（1 skip 既有）+ GA/GC/GAP1 22 + 邻域 113 全绿；cargo test 11/11（新增 5：gap/重复 last-wins/null-NaN 强制、乱序帧回退等价、G5 校验）；附加差分：null+字面 NaN 混合 / 缺 adj_factor 列 / 乱序帧 / null 键 fail-loud
+- **性能**（r1_fill_bench 同机同种子，帧逐位相等）：rust 路径 5000×500 **1.42s→0.26s（5.5×，vs 卡基线 1.67s≈6.4×）**；--daily **2.60s→0.39s（6.8×）**；超额达成 ≥2× 验收线
+- **行为变更**：无（输出逐位不变）；边角改善——rust 路径对空 prices+非空权重不再随数组路径崩溃（对齐 dict oracle 语义，原数组路径 Python 侧仍崩，未动）
+- **风险点**：乱序帧走回退排序路径（慢径 ~0.4s，仍远快于 R1）；Polars Categorical 编码为进程内布局细节（输出全部按 asset 字符串键控，无跨进程位序依赖）
+- **关联**：`docs/plans/2026-12-05-r15-lookup-rust.md`（含验收勾选）· R1 前置 `5d65635`
+
+---
+
 ## [2026-12-03] R0-G3：闸门补缺批——51 条确定性闸门 + 周频 benchmark 对齐（类型: test）
 
 - **执行**：backtest-engineer（worktree，4 commits）+ Team Lead（独立复测 39/39/合并 `9d69918`）

@@ -20,6 +20,7 @@ Produces real fills with commission, stamp duty, and slippage costs.
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -37,6 +38,41 @@ logger = logging.getLogger(__name__)
 # A-share constants
 _LOT_SIZE = 100
 _TICK_SIZE = Decimal("0.01")
+
+# R1 Rust fill kernel feature flag (default OFF). When enabled, the day loop
+# runs in the Rust kernel (bit-exact port, enforced by
+# python/tests/unit/test_rust_fill_parity.py); this Python implementation
+# stays the normative oracle and fallback.
+_RUST_FILL_ENV = "CQUANT_RUST_FILL"
+_RUST_FILL_TRUTHY = ("1", "true", "yes", "on")
+
+
+def rust_fill_requested() -> bool:
+    """True when CQUANT_RUST_FILL selects the Rust kernel for this process.
+
+    Fails loud (G5) when the flag is set but the extension is missing or
+    stale — never silently falls back to the Python path, which would make
+    runs depend on the build environment (same class of bug as the S15
+    dual-tradability-path issue fixed by R0-G1).
+    """
+    flag = os.environ.get(_RUST_FILL_ENV, "").strip().lower()
+    if flag not in _RUST_FILL_TRUTHY:
+        return False
+    try:
+        import cquant_py  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            f"{_RUST_FILL_ENV}=1 but the cquant_py Rust extension is not "
+            "importable. Build it with: cd rust && conda run -n cQuanty "
+            "maturin develop --release. Refusing to silently fall back to "
+            "the Python path."
+        ) from exc
+    if not hasattr(cquant_py, "fill_simulate"):
+        raise RuntimeError(
+            f"{_RUST_FILL_ENV}=1 but cquant_py lacks fill_simulate (stale "
+            "wheel) — rebuild via maturin develop."
+        )
+    return True
 
 
 @dataclass
@@ -301,6 +337,24 @@ class AShareFillSimulator:
         if target_weights.is_empty():
             return self._empty_fills(), self._empty_snapshots()
 
+        # R1 dispatch: CQUANT_RUST_FILL=1 routes the day loop to the Rust
+        # kernel (bit-exact port; parity gates in test_rust_fill_parity.py).
+        # Cancellable runs keep the Python path — the cooperative-cancel
+        # checkpoint lives in the Python day loop, and the Rust kernel is a
+        # pure function by design (no Python callbacks).
+        if rust_fill_requested():
+            if cancel_event is not None:
+                logger.warning(
+                    "CQUANT_RUST_FILL=1 ignored for cancellable run: the "
+                    "Rust fill kernel has no cancel checkpoint; using the "
+                    "Python oracle path (fills are identical — only "
+                    "cancellation responsiveness differs)."
+                )
+            else:
+                return self._simulate_rust(
+                    target_weights, prices, initial_cash, suspension_col
+                )
+
         # P2b (2026-10-06): array-backed columnar lookup — same accessor
         # semantics as the legacy dict, algorithm below is unchanged.
         price_lookup = self._build_price_arrays(prices, suspension_col)
@@ -330,6 +384,115 @@ class AShareFillSimulator:
         return self._simulate_impl(
             target_weights, price_lookup, initial_cash, cancel_event=cancel_event
         )
+
+    def _simulate_rust(
+        self,
+        target_weights: pl.DataFrame,
+        prices: pl.DataFrame,
+        initial_cash: Decimal,
+        suspension_col: str,
+    ) -> tuple[pl.DataFrame, pl.DataFrame]:
+        """R1 Rust fill kernel path — bit-exact with ``_simulate_impl``.
+
+        The price lookup build stays in ``_ArrayPriceLookup.build`` (Polars,
+        bit-locked vs the dict oracle by test_fill_equivalence.py); only the
+        per-day loop moves to Rust. Data plane: numpy arrays (zero-copy),
+        epoch-day int32 dates, dense [n_dates x n_assets] matrices.
+        """
+        import json
+
+        import numpy as np
+        import cquant_py
+
+        lookup = self._build_price_arrays(prices, suspension_col)
+        mats = lookup._mats
+
+        epoch = date(1970, 1, 1)
+        w_dates = target_weights["trade_date"].cast(pl.Int32).to_numpy()
+        w_assets = target_weights["asset_id"].to_list()
+        w_weights = target_weights["target_weight"].cast(pl.Float64).to_numpy()
+        p_dates = np.array([(d - epoch).days for d in lookup.dates], dtype=np.int32)
+
+        # CNTradingRules._get_limit_pct fallbacks mirrored here so the Rust
+        # side consumes the same values the rules layer would.
+        from cquant.market_calendar import load_market_config
+
+        mc = load_market_config(self._market) or {}
+        pl_cfg = mc.get("price_limits", {})
+        der = mc.get("derivation", {})
+        config = {
+            "granularity": "daily",
+            "max_volume_pct": self._max_volume_pct,
+            "cost": {
+                "commission_rate": str(self._cost_model.commission_rate),
+                "min_commission": str(self._cost_model.min_commission),
+                "stamp_duty_rate": str(self._cost_model.stamp_duty_rate),
+                "stamp_duty_side": str(self._cost_model.stamp_duty_side),
+                "slippage_rate": str(self._cost_model.slippage_rate),
+            },
+            "limits": {
+                "main_board": float(pl_cfg.get("main_board", {}).get("up", 0.10)),
+                "chinext": float(pl_cfg.get("chinext", {}).get("up", 0.20)),
+                "star": float(pl_cfg.get("star", {}).get("up", 0.20)),
+                "st": float(pl_cfg.get("st", {}).get("up", 0.05)),
+                "limit_tolerance": float(der.get("limit_tolerance", 0.99)),
+            },
+        }
+
+        def _mat(name: str) -> np.ndarray:
+            return np.ascontiguousarray(mats[name], dtype=np.float64)
+
+        out = cquant_py.fill_simulate(
+            w_dates,
+            w_assets,
+            w_weights,
+            p_dates,
+            lookup.asset_ids,
+            _mat("open"),
+            _mat("high"),
+            _mat("low"),
+            _mat("close"),
+            _mat("volume"),
+            _mat("adj_factor"),
+            _mat("prev_close"),
+            np.ascontiguousarray(lookup.present),
+            float(initial_cash),
+            json.dumps(config),
+        )
+
+        if len(out["fills_asset_id"]) == 0:
+            fills_df = self._empty_fills()
+        else:
+            fills_df = pl.DataFrame({
+                "trade_date": pl.Series(out["fills_trade_date"]).cast(pl.Date),
+                "asset_id": pl.Series(out["fills_asset_id"], dtype=pl.Utf8),
+                "side": pl.Series(out["fills_side"], dtype=pl.Utf8),
+                "qty": pl.Series(np.asarray(out["fills_qty"], dtype=np.int64)),
+                "price": np.asarray(out["fills_price"], dtype=np.float64),
+                "notional": np.asarray(out["fills_notional"], dtype=np.float64),
+                "commission": np.asarray(out["fills_commission"], dtype=np.float64),
+                "stamp_duty": np.asarray(out["fills_stamp_duty"], dtype=np.float64),
+                "slippage": np.asarray(out["fills_slippage"], dtype=np.float64),
+                "total_cost": np.asarray(out["fills_total_cost"], dtype=np.float64),
+                "raw_close": np.asarray(out["fills_raw_close"], dtype=np.float64),
+            })
+        snapshots_df = pl.DataFrame({
+            "trade_date": pl.Series(out["snap_trade_date"]).cast(pl.Date),
+            "cash": np.asarray(out["snap_cash"], dtype=np.float64),
+            "nav": np.asarray(out["snap_nav"], dtype=np.float64),
+            "positions_count": pl.Series(
+                np.asarray(out["snap_positions_count"], dtype=np.int64)),
+            # Python-oracle dtype quirk: sum() over an empty positions dict
+            # yields int 0, so a run with zero fills infers an Int64 column
+            # (any fill makes some snapshot day non-empty -> Float64).
+            # Replicate for dtype-level parity.
+            "gross_exposure": (
+                np.zeros(len(out["snap_trade_date"]), dtype=np.int64)
+                if len(out["fills_asset_id"]) == 0
+                else np.asarray(out["snap_gross_exposure"], dtype=np.float64)
+            ),
+        })
+        return fills_df, snapshots_df
 
     def _simulate_impl(
         self,

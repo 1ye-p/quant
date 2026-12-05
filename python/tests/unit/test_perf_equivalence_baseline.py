@@ -114,3 +114,33 @@ def test_real_sample_fixture_shape() -> None:
         df = pl.read_parquet(_GEN_PATH.parent / "real_sample" / name)
         assert not df.is_empty()
         assert set(must_cols).issubset(df.columns)
+
+
+# ---------------------------------------------------------------------------
+# R1 Rust fill 内核路径（GA-rust）：CQUANT_RUST_FILL=1 下重跑生产装配，
+# 三工件仍须与冻结参照逐位一致。wheel 缺席时 SKIP（flag 契约由
+# test_rust_fill_parity.py 锁定）。
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("engine", ["rust"])
+def test_synthetic_reproduction_rust_engine_matches_fixture(
+    monkeypatch: pytest.MonkeyPatch, engine: str,
+) -> None:
+    pytest.importorskip(
+        "cquant_py", reason="Rust cquant_py wheel not built (maturin develop)")
+    monkeypatch.setenv("CQUANT_RUST_FILL", "1")
+    # Ephemeral sandbox catalogs don't need the WAL checkpoint daemon; each
+    # Catalog() would otherwise park one thread for the whole pytest process
+    # and the full-suite run eventually hits the OS thread cap.
+    monkeypatch.setenv("CQUANT_CHECKPOINT_INTERVAL_SEC", "0")
+    rec = _rerun_synthetic()
+
+    trad_fix = pl.read_parquet(_FIXTURE_DIR / "tradability_all.parquet").sort(
+        ["trade_date", "asset_id"])
+    fills_fix = pl.read_parquet(_FIXTURE_DIR / "fills.parquet").sort(
+        ["trade_date", "asset_id", "side"])
+    nav_fix = pl.read_parquet(_FIXTURE_DIR / "nav.parquet").sort("trade_date")
+
+    assert_frame_equal(rec["tradability_all"], trad_fix, check_exact=True)
+    assert_frame_equal(rec["fills"], fills_fix, check_exact=True)
+    assert_frame_equal(rec["nav"], nav_fix, check_exact=True)

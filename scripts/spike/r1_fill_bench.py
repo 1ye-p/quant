@@ -1,4 +1,4 @@
-"""R1 fill kernel benchmark — Python oracle vs Rust kernel wall comparison.
+"""R1/R1.5 fill kernel benchmark — Python oracle vs Rust kernel wall comparison.
 
 Synthetic full-market scenario (default 5000 assets x 250 days, weekly-ish
 rebalance every 5 days over the last 200 days, top-50 equal weight), same
@@ -7,10 +7,14 @@ seeds for both engines. Run:
     conda run -n cQuanty env CQUANT_API_KEY= PYTHONPATH=python \
         python scripts/spike/r1_fill_bench.py [--assets 5000] [--days 250]
 
-Outputs per-engine wall for _ArrayPriceLookup.build + day loop (the full
-simulate() call, minus import time), plus fills/snapshots row counts as a
-sanity cross-check (counts must match; values are bit-checked by
-test_rust_fill_parity.py).
+Outputs per-engine wall for the full simulate() call (minus import time):
+Python = _ArrayPriceLookup.build (Polars) + Python day loop; Rust = raw
+row extraction + kernel-side lookup build + Rust day loop (R1 moved the
+day loop, R1.5 the lookup build). Fills/snapshots row counts must match;
+values are bit-checked by test_rust_fill_parity.py.
+
+R1.5 reference (5000x500, 2026-12-05): rust path 1.42s -> 0.26s (~5.5x);
+--daily variant 2.60s -> 0.39s (~6.8x).
 """
 
 from __future__ import annotations

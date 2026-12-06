@@ -32,6 +32,7 @@ from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
 from cquant.backtest_vector.run import _forward_fill_long_prices, _handle_delisting
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
+from tests.unit._r0_gates_helpers import weekdays as _weekdays
 
 START = date(2025, 1, 6)  # Monday
 N_DAYS = 20
@@ -40,16 +41,6 @@ END = START + timedelta(days=N_DAYS * 2)  # safely past the last weekday
 A_ID = "SSE:600000"
 B_ID = "SSE:600600"
 INITIAL_CASH = Decimal("1_000_000")
-
-
-def _weekdays(start: date, n: int) -> list[date]:
-    days: list[date] = []
-    d = start
-    while len(days) < n:
-        if d.weekday() < 5:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
 
 
 DAYS = _weekdays(START, N_DAYS)

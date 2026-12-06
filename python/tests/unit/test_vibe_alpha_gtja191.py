@@ -10,6 +10,12 @@ import polars as pl
 import pytest
 
 from cquant.factorlab.factor import FactorContext
+from cquant.vibe_bridge._compat import VIBE_AVAILABLE
+
+# B1 test-debt #4: gtja191 factors only register when the vibe-trading
+# submodule is initialized; in worktrees without lib/vibe-trading these
+# tests cannot run (siblings alpha101/qlib158 already use this guard).
+pytestmark = pytest.mark.skipif(not VIBE_AVAILABLE, reason="Vibe-Trading not installed")
 
 # 抽样 10 个因子
 SAMPLE_FACTORS = [

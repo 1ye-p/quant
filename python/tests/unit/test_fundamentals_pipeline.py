@@ -39,10 +39,25 @@ def catalog_with_fundamentals(tmp_path):
     """)
 
     cat._get_conn().execute("""
-        INSERT INTO silver_fundamentals (asset_id, report_date, pe_ttm, pb, roe, gross_margin, market_cap)
+        INSERT INTO silver_fundamentals
+            (asset_id, report_date, announce_date, pe_ttm, pb, roe, gross_margin, market_cap)
         VALUES
-            ('SSE:600036', '2024-12-31', 12.5, 1.8, 0.15, 0.42, 5.0e11),
-            ('SSE:000001', '2024-12-31', 8.3, 1.2, 0.12, 0.35, 3.0e11)
+            ('SSE:600036', '2024-12-31', '2025-01-01', 12.5, 1.8, 0.15, 0.42, 5.0e11),
+            ('SSE:000001', '2024-12-31', '2025-01-01', 8.3, 1.2, 0.12, 0.35, 3.0e11)
+    """)
+
+    # B1 test-debt #5: valuation factors (pe_ttm/pb) read silver_valuation_daily
+    # (per-(asset, trade_date), PIT-correct), NOT silver_fundamentals — the
+    # fixture must seed it or those factors materialize as NULL.
+    cat._get_conn().execute("""
+        INSERT INTO silver_valuation_daily (asset_id, trade_date, pe_ttm, pb)
+        VALUES
+            ('SSE:600036', '2025-01-02', 12.5, 1.8),
+            ('SSE:600036', '2025-01-03', 12.6, 1.8),
+            ('SSE:600036', '2025-01-06', 12.7, 1.9),
+            ('SSE:000001', '2025-01-02', 8.3, 1.2),
+            ('SSE:000001', '2025-01-03', 8.4, 1.2),
+            ('SSE:000001', '2025-01-06', 8.5, 1.3)
     """)
 
     return cat

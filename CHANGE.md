@@ -5,6 +5,18 @@
 
 ---
 
+## [2026-12-06] B1：测试债清偿——全量单测 0 红收口（类型: fix/test）
+
+- **执行**：backtest-engineer（worktree agent-a421063a0dc272f74；任务卡 `docs/plans/2026-12-05-b1-test-debt.md` 6 项逐项处置）
+- **基线→终态**：`pytest python/tests/unit -q --no-cov`（2526 例）从基线 ≥75 红（可见尾 24 FAILED + 15 ERROR + api/query_browser 整文件连坐 ~36，卡内估计 ~59）→ **0 failed**（两遍全量连跑一致；1 xfail 既有、vibe 类 skip 为子模块未 init 的预期守卫）
+- **卡内 6 项**：①checkpoint 泄漏——新增 `tests/unit/conftest.py` 硬设 `CQUANT_CHECKPOINT_INTERVAL_SEC=0`（套件级地板；显式测线程的 wal_governance 走 monkeypatch 覆盖不受影响）+ `generate_fixtures.py` 两处 catalog `finally: close()`（R1 worker 报告根因；基线实测 lsof 301 duckdb fd/118 wal 泄漏、wal_governance 8 红在批次 3 合跑转绿）②fundamental_pit fixture 补 `source` 列（Binder Error 消除）+ TestMigrationTiered 期望值从旧 +N 偏移对齐 D4-A 固定披露截止日（镜像权威 test_announce_backfill）③api_server/query_browser client fixture monkeypatch `deps._get_catalog`/`close_catalog`——lifespan 直调 `get_catalog()` 绕过 override，此前每个 TestClient 进站真开 cwd 相对 catalog（基线实测 worktree 生成 data/catalog.duckdb 3.4MB）；share_id 断言 8→12 对齐 share.py ④vibe 三处守卫（gtja191 skipif / bridge_compat 硬断言改「与子模块实际存在一致」/ alpha_adapter load_zoo 用例 skip——ValueError 信息构造本身依赖 zoo 目录）⑤fundamentals 两文件对齐 PIT 新契约（pipeline fixture 补 announce_date + silver_valuation_daily 种子；factors 新增 valuation fixture——估值因子已改读 `ctx.extra['valuation']`）⑥helper 去重——新增 `tests/unit/_r0_gates_helpers.py`（weekdays/signal_frame/ScriptedSignals/PctStop/lot_weight），9 闸门文件改 import（R0-G3 遗留闭合，净 -62 行）
+- **卡外必要修复（阻塞 0 红，均单独复现实证）**：`sql/duckdb/gold.sql` gold_backtest_runs 补 `benchmark_asset_id`/`strategy_type`（DDL 归位——`_ensure_run_schema_extensions` 以 `id(catalog)` 记忆已应用集，GC 后 id 复用跳过 ALTER → validation_suite/wf/zero_signal 12 ERROR 连坐：单独跑绿、合跑红）；api_server 4 处坏签名（news.get_news_impact / market.get_prices+search_assets / alerts.check_news_sentiment 的 `CatalogDep = None`，indicators.py 用 CatalogDep 未 import）——此前 `/openapi.json` 生成即崩且对应端点运行时必坏；test_catalog_backup 轮转用例改确定性构造（旧「取 12 个日历日」依赖今天星期几，跨周末窗口仅含 1 个周一）；test_qlib_routing token 用例 monkeypatch.delenv——`api_server.app` import 时 `load_dotenv()` 将主仓 `.env` 的 TUSHARE_TOKEN 注入进程 env（`"" or env` 回退命中，pair 复现锁定）
+- **验证**：全量 run2/run3 两遍 0 failed；各修复子集佐证（api+pit 52 passed、gate+vibe 59 passed+13 skip、三连坐+wal 30 passed、backup+qlib 41 passed）
+- **风险点/移交**：①`load_dotenv()` 进程级 env 注入是更广的测试密闭性隐患（凡断言 env 回退的用例都可能被染）——建议 tests/conftest.py 统一 delenv 或 api_server 改 lazy dotenv（platform 域）②run.py `id()`-keyed schema 缓存建议改 db-path 键（B2/run.py 领地，未动）③alpha_zoo ValueError 信息构造在子模块缺失时自身抛 FileNotFoundError（生产小瑕疵，未动）
+- **关联**：`docs/plans/2026-12-05-b1-test-debt.md`
+
+---
+
 ## [2026-12-05] R1.5：Lookup 构建迁 Rust——5000 资产场景最后瓶颈消除（类型: perf）
 
 - **执行**：backtest-engineer（worktree；rust 子模块 `dev/r1.5-lookup` 已 push origin）

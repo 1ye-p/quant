@@ -13,11 +13,11 @@ router = APIRouter(prefix="/market", tags=["market"])
 
 @router.get("/prices")
 async def get_prices(
+    catalog: CatalogDep,
     asset_id: str = Query(..., description="Asset ID, e.g. SSE:600036"),
     start: str = Query(..., description="Start date YYYY-MM-DD", pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end: str = Query(..., description="End date YYYY-MM-DD", pattern=r"^\d{4}-\d{2}-\d{2}$"),
     period: str = Query("daily", description="K-line period: daily, weekly, monthly", pattern=r"^(daily|weekly|monthly)$"),
-    catalog: CatalogDep = None,
 ):
     """Get OHLCV price data with summary statistics."""
     if period == "weekly":
@@ -76,9 +76,9 @@ async def get_prices(
 
 @router.get("/assets")
 async def search_assets(
+    catalog: CatalogDep,
     q: str = Query(..., min_length=2, description="Search keyword (min 2 chars)"),
     limit: int = Query(20, ge=1, le=100),
-    catalog: CatalogDep = None,
 ):
     """Search assets by ID or name."""
     df = catalog.query(

@@ -73,9 +73,18 @@ def catalog() -> _FakeCatalog:
 
 
 @pytest.fixture()
-def client(catalog: _FakeCatalog):
+def client(catalog: _FakeCatalog, monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides[deps.get_catalog] = lambda: catalog
     app.dependency_overrides[deps.get_kb_service] = lambda: None
+    # B1 test-debt #3: overrides only cover Depends() injection — the app
+    # lifespan calls get_catalog() DIRECTLY, so TestClient(app) entry
+    # eagerly opened the real cwd-relative data/catalog.duckdb (DuckDB
+    # lock contention cascading into setup errors). Patch the underlying
+    # _get_catalog factory (resolved at call time by both lifespan and
+    # routes); shutdown close is a no-op (the fake catalog's lifecycle is
+    # owned by the `catalog` fixture).
+    monkeypatch.setattr(deps, "_get_catalog", lambda: catalog)
+    monkeypatch.setattr(deps, "close_catalog", lambda: False)
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c
     app.dependency_overrides = {}

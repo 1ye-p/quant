@@ -269,7 +269,8 @@ def run_production_capture(
     with tempfile.TemporaryDirectory(prefix="perf_equiv_") as tmp:
         cwd = os.getcwd()
         os.chdir(tmp)  # run artifacts land in CWD-relative data/backtest_artifacts
-        try:
+        cat: Catalog | None = None  # B1 #1: must close — leaked checkpoint
+        try:  # threads poison the rest of the pytest process
             cat = Catalog(db_path=Path(tmp) / "perf_equiv.duckdb", repo_root=_REPO_ROOT)
             cat.initialize()
             conn = cat._get_conn()
@@ -317,6 +318,8 @@ def run_production_capture(
             missing_col_result = orig(no_col, days[len(days) // 2])
             captured["missing_is_suspended_is_none"] = missing_col_result is None
         finally:
+            if cat is not None:
+                cat.close()  # B1 #1: stop checkpoint thread + free DuckDB fd
             os.chdir(cwd)
 
     trad_all = (pl.concat(captured["trad_frames"]) if captured["trad_frames"]
@@ -735,7 +738,8 @@ def run_breakout_capture(prices: pl.DataFrame, max_positions: int = 5) -> dict:
     with tempfile.TemporaryDirectory(prefix="bp_equiv_") as tmp:
         cwd = os.getcwd()
         os.chdir(tmp)
-        try:
+        cat: Catalog | None = None  # B1 #1: must close — leaked checkpoint
+        try:  # threads poison the rest of the pytest process
             cat = Catalog(db_path=Path(tmp) / "bp_equiv.duckdb", repo_root=_REPO_ROOT)
             cat.initialize()
             conn = cat._get_conn()
@@ -775,6 +779,8 @@ def run_breakout_capture(prices: pl.DataFrame, max_positions: int = 5) -> dict:
             )
             return {"signals": signals, "fills": fills, "nav": nav, "run_id": run_id}
         finally:
+            if cat is not None:
+                cat.close()  # B1 #1: stop checkpoint thread + free DuckDB fd
             os.chdir(cwd)
 
 

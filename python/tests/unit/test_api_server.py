@@ -53,9 +53,21 @@ def _mock_kb_service() -> MagicMock:
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides[deps.get_catalog] = _mock_catalog
     app.dependency_overrides[deps.get_kb_service] = _mock_kb_service
+    # B1 test-debt #3: overrides only cover Depends() injection — the app
+    # lifespan calls get_catalog() DIRECTLY, so every TestClient(app) entry
+    # eagerly opened the real cwd-relative data/catalog.duckdb (DDL churn +
+    # DuckDB lock contention cascading into setup errors across the suite).
+    # Patch the underlying _get_catalog factory (both the lifespan and the
+    # routes' captured get_catalog resolve it at call time) — patching
+    # deps.get_catalog itself would break override keying in tests that
+    # re-assign app.dependency_overrides[deps.get_catalog] mid-run.
+    # Shutdown's close_catalog is neutralized so the patched factory is
+    # never asked for cache_info().
+    monkeypatch.setattr(deps, "_get_catalog", _mock_catalog)
+    monkeypatch.setattr(deps, "close_catalog", lambda: False)
     with TestClient(app) as c:
         yield c
     app.dependency_overrides = {}
@@ -200,7 +212,8 @@ class TestShare:
         assert resp.status_code == 201
         body = resp.json()
         assert "share_id" in body
-        assert len(body["share_id"]) == 8
+        # uuid4().hex[:12] — B1: align with share.py's 12-hex id (was 8)
+        assert len(body["share_id"]) == 12
         assert body["url"].startswith("/share/")
 
     def test_create_share_with_defaults(self, client: TestClient) -> None:

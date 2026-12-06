@@ -174,7 +174,7 @@ async def list_news_assets(catalog: CatalogDep) -> dict:
 
 
 @router.get("/impact")
-async def get_news_impact(asset: str = Query(...), catalog: CatalogDep = None) -> dict:
+async def get_news_impact(catalog: CatalogDep, asset: str = Query(...)) -> dict:
     """Get news impact analysis for a specific asset."""
     try:
         # Get recent news events mentioning this asset

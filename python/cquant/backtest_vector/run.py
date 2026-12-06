@@ -1880,6 +1880,9 @@ class BacktestRunner:
                 ["fill_id"],
             )
             logger.info("Persisted %d fills to gold_fills", len(rows))
+            # B2: explicit success stamp — absent no longer has to be read as
+            # "probably fine"; tags now carry the full true/false tri-state.
+            self._stamp_run_tags(run_id, {"fills_persisted": True})
         except Exception as exc:
             logger.error(
                 "Failed to persist %d fills to gold_fills for run %s: %s",

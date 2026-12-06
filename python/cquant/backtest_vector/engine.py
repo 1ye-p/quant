@@ -57,6 +57,13 @@ logger = logging.getLogger(__name__)
 # lot-rounding in FillSimulator would leave zero tradable shares).
 MIN_REMAINING_WEIGHT = 0.01
 
+# B2 perf (docs/research/2026-12-03-db-assessment.md §2.2.3): precomputed
+# prev_close column attached once after data load by
+# ``VectorBacktestEngine._with_prev_close`` and consumed per rebalance day by
+# ``_build_tradability_today``'s fast path — replaces the per-day
+# ``filter(trade_date < td).group_by`` scan (O(D×N) → O(N)).
+ENGINE_PREV_CLOSE_COL = "_engine_prev_close"
+
 
 @dataclass
 class BacktestSpec:
@@ -577,6 +584,19 @@ class VectorBacktestEngine:
         # Pre-compute price matrices for O(1) lookups
         price_matrix, date_to_idx = self._build_price_matrix(prices)
 
+        # B2 perf (db-assessment §2.2.3): one-time prev_close precompute for
+        # the per-rebalance-day tradability scan — the former per-day
+        # ``filter(trade_date < td).group_by`` made tradability O(D×N);
+        # this single O(N) pass is read back by _build_tradability_today.
+        # The trailing rechunk is load-bearing: ``over(..., order_by=...)``
+        # emits a single-chunk column, so appending it onto a chunked frame
+        # leaves the columns horizontally misaligned and every subsequent
+        # per-day filter pays a ~25ms realignment (measured 26.2ms vs
+        # 0.42ms on 3000×500). One O(N) copy here keeps the day loop on a
+        # single-chunk frame.
+        if "is_suspended" in prices.columns:
+            prices = self._with_prev_close(prices).rechunk()
+
         # Generate signals for each rebalance date
         # KEY FIX: signals on day T execute on day T+1 (next-bar execution)
         # This prevents time leakage where we use same-day close for both
@@ -642,8 +662,12 @@ class VectorBacktestEngine:
                 # Pre-filter suspended stocks from context prices.
                 # P3: row-range slice over the pre-sorted trade_date column —
                 # semantically identical to filter(trade_date <= td).
+                # B2: the internal prev_close precompute column is dropped
+                # here so ctx.prices keeps exactly the loaded price schema
+                # (strategy-facing contract — gated by
+                # test_ctx_incremental_equivalence).
                 ctx_end = ctx_dates.search_sorted(td, side="right")
-                prices_for_ctx = prices.slice(0, ctx_end)
+                prices_for_ctx = prices.slice(0, ctx_end).drop(ENGINE_PREV_CLOSE_COL)
                 if "is_suspended" in prices.columns:
                     suspended_today = prices.filter(
                         (pl.col("trade_date") == td) & pl.col("is_suspended")
@@ -1499,6 +1523,27 @@ class VectorBacktestEngine:
         return pl.DataFrame(rows)
 
     @staticmethod
+    def _with_prev_close(prices: pl.DataFrame) -> pl.DataFrame:
+        """Attach the engine's precomputed prev_close column in one O(N) pass.
+
+        ``ENGINE_PREV_CLOSE_COL`` = close of the previous row per asset in
+        ``trade_date`` order (= last close strictly before the row's date;
+        null on an asset's first row). Row-order agnostic via
+        ``over(..., order_by=...)`` so callers may pass unsorted frames.
+
+        Semantics are identical to the former per-day
+        ``filter(trade_date < td).group_by(asset_id).agg(
+        close.sort_by(trade_date).last())`` — gated bit-for-bit by the
+        perf_equiv fixtures (synthetic + real_sample) via
+        ``_build_tradability_today``'s on-the-fly fallback path.
+        """
+        return prices.with_columns(
+            pl.col("close").cast(pl.Float64)
+            .shift(1).over("asset_id", order_by="trade_date")
+            .alias(ENGINE_PREV_CLOSE_COL)
+        )
+
+    @staticmethod
     def _build_tradability_today(
         prices: pl.DataFrame,
         td: date,
@@ -1515,6 +1560,11 @@ class VectorBacktestEngine:
         band, same ``close == high`` / ``close == low`` joint conditions,
         assets without a prev_close keep default-False flags.
 
+        B2 perf: prev_close comes from the ``ENGINE_PREV_CLOSE_COL``
+        precomputed once after data load (O(N) total) when present, else is
+        computed on the fly with the same expression (standalone calls /
+        tests) — both paths share one semantic definition.
+
         Returns
         -------
         pl.DataFrame | None
@@ -1526,20 +1576,12 @@ class VectorBacktestEngine:
             logger.debug("Tradability filtering disabled: 'is_suspended' column not in prices")
             return None
 
+        if ENGINE_PREV_CLOSE_COL not in prices.columns:
+            prices = VectorBacktestEngine._with_prev_close(prices)
+
         today_prices = prices.filter(pl.col("trade_date") == td)
         if today_prices.is_empty():
             return None
-
-        # Last close strictly before *td* per asset — one group-by scan
-        # replaces the per-asset filter loop (O(N) instead of O(N^2)).
-        prev_close = (
-            prices.filter(pl.col("trade_date") < td)
-            .group_by("asset_id")
-            .agg(
-                pl.col("close").cast(pl.Float64)
-                .sort_by("trade_date").last().alias("prev_close")
-            )
-        )
 
         # Per-asset limit pct via the same detect_board path the loop used.
         limit_pct_map = {
@@ -1551,12 +1593,11 @@ class VectorBacktestEngine:
         high = pl.col("high").cast(pl.Float64)
         low = pl.col("low").cast(pl.Float64)
         pct = pl.col("asset_id").replace_strict(limit_pct_map, return_dtype=pl.Float64)
-        prev = pl.col("prev_close")
+        prev = pl.col(ENGINE_PREV_CLOSE_COL)
 
         return (
             today_prices
-            .select(["trade_date", "asset_id", "is_suspended", "close", "high", "low"])
-            .join(prev_close, on="asset_id", how="left")
+            .select(["trade_date", "asset_id", "is_suspended", "close", "high", "low", ENGINE_PREV_CLOSE_COL])
             .with_columns(
                 # prev null (asset has no row before td) → flag False,
                 # matching the loop's `continue` on empty prev.

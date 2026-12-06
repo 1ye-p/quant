@@ -26,7 +26,7 @@ same inputs → same weights rows, fills and exit log, bit-for-bit.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 import polars as pl
@@ -34,87 +34,22 @@ import pytest
 
 from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
-from cquant.backtest_vector.strategy import Strategy, StrategyContext
-from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
+from cquant.backtest_vector.strategy import Strategy
 from cquant.riskguard.policies.global_stop import GlobalStopPolicy
+from tests.unit._r0_gates_helpers import (
+    PctStop as _PctStop,
+    ScriptedSignals as _ScriptedSignals,
+    lot_weight,
+    signal_frame as _signal_frame,
+    weekdays as _weekdays,
+)
 
 INITIAL_CASH = Decimal("1_000_000")
 
 
 # ---------------------------------------------------------------- helpers
-
-
-def _weekdays(start: date, n: int) -> list[date]:
-    """First *n* weekdays from *start* (Monday starts are used by callers)."""
-    days: list[date] = []
-    d = start
-    while len(days) < n:
-        if d.weekday() < 5:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
-
-
-def _signal_frame(asset_ids: list[str], as_of: date) -> pl.DataFrame:
-    """Schema'd signals frame (empty-list input yields a typed empty frame)."""
-    n = len(asset_ids)
-    return pl.DataFrame({
-        "asset_id": asset_ids,
-        "signal_date": [as_of] * n,
-        "direction": ["long"] * n,
-        "strength": [1.0] * n,
-        "confidence": [1.0] * n,
-    })
-
-
-class _ScriptedSignals(Strategy):
-    """Signals per rebalance date from a fixed plan; unlisted dates fall
-    back to *default_assets* (empty list = deliberate empty-signal day)."""
-
-    def __init__(self, plan: dict[date, list[str]], default_assets: list[str]) -> None:
-        self._plan = plan
-        self._default = list(default_assets)
-
-    @property
-    def strategy_id(self) -> str:
-        return "scripted_signals"
-
-    def generate_signals(self, ctx: StrategyContext) -> pl.DataFrame:
-        assets = self._plan.get(ctx.as_of_date, self._default)
-        return _signal_frame(assets, ctx.as_of_date)
-
-
-class _PctStop(ForcedExitPolicy):
-    """Scripted stop: full-exit every position whose P&L vs entry breaches
-    *stop_pct*. Not a RiskPolicy → the engine's pre-trade gate is a no-op
-    and target weights pass through unmodified (engine.py guards with
-    isinstance(policy, RiskPolicy))."""
-
-    def __init__(self, stop_pct: float = -0.05) -> None:
-        self._stop_pct = stop_pct
-
-    def check_exits(
-        self,
-        positions: dict,
-        current_prices: dict[str, float],
-        entry_prices: dict[str, float],
-        state: dict | None = None,
-    ) -> list[ForcedExit]:
-        exits: list[ForcedExit] = []
-        for aid in positions:
-            ep = entry_prices.get(aid)
-            cp = current_prices.get(aid)
-            if not ep or ep <= 0 or cp is None:
-                continue
-            pnl = (cp - ep) / ep
-            if pnl <= self._stop_pct:
-                exits.append(ForcedExit(
-                    asset_id=aid,
-                    reason=f"pct_stop: P&L {pnl:.2%} <= {self._stop_pct:.2%}",
-                    urgency="high",
-                    exit_fraction=1.0,
-                ))
-        return exits
+# (_weekdays / _signal_frame / _ScriptedSignals / _PctStop deduplicated into
+# tests.unit._r0_gates_helpers — imported above.)
 
 
 def _bar_rows(
@@ -189,10 +124,7 @@ def _lot_weight(weight: float, price: float, cash: float = 1_000_000.0) -> float
     (requested qty = lot(initial_cash * w / price), weight = qty * price /
     initial_cash). The pre-trade gate runs whenever risk_policies is
     non-empty, so positive rebalance rows carry the quantized weight."""
-    target_value = cash * weight
-    qty = int(target_value / price)
-    qty = (qty // 100) * 100
-    return qty * price / cash
+    return lot_weight(weight, price, cash)
 
 
 def _fill_dates(result, asset_id: str, side: str) -> list[date]:

@@ -64,10 +64,15 @@ class TestStorageFactory:
         with pytest.raises(ValueError, match="Catalog is required"):
             factory.create_calendar_storage()
 
-    def test_tushare_requires_token(self):
+    def test_tushare_requires_token(self, monkeypatch):
         """StorageFactory raises ValueError when token is empty for tushare source."""
         from cquant.qlib_bridge.storage_factory import StorageFactory
 
+        # B1 test-debt: api_server.app's import-time load_dotenv() exports
+        # the repo .env's TUSHARE_TOKEN into os.environ process-wide; the
+        # "" token then falls back to it ("" or env). Ensure the env var is
+        # absent so the empty-token contract is actually exercised.
+        monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
         factory = StorageFactory(data_source="tushare", tushare_token="")
         with pytest.raises(ValueError, match="Tushare token is required"):
             factory.create_calendar_storage()

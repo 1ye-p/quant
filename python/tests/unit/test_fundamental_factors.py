@@ -60,10 +60,39 @@ def fundamentals() -> pl.DataFrame:
 
 
 @pytest.fixture
-def ctx(fundamentals: pl.DataFrame) -> FactorContext:
+def valuation() -> pl.DataFrame:
+    """Per-(asset_id, trade_date) valuation rows (silver_valuation_daily shape).
+
+    B1 test-debt #5: valuation factors (PE/PB/DividendYield/MarketCap family)
+    read ``ctx.extra['valuation']`` and align on BOTH asset_id and
+    trade_date (PIT-correct source); values repeat per date so multi-date
+    frames join cleanly.
+    """
+    assets = ["A", "B", "C", "D", "E"]
+    dates = [date(2025, 6, 1), date(2025, 6, 2), date(2025, 6, 3)]
+    pe = {"A": 15.0, "B": 25.0, "C": 35.0, "D": 45.0, "E": 55.0}
+    pb = {"A": 1.5, "B": 2.5, "C": 3.5, "D": 4.5, "E": 5.5}
+    dy = {"A": 0.03, "B": 0.02, "C": 0.01, "D": 0.04, "E": 0.05}
+    mc = {"A": 1e9, "B": 2e9, "C": 3e9, "D": 4e9, "E": 5e9}
+    rows = []
+    for d in dates:
+        for a in assets:
+            rows.append({
+                "asset_id": a,
+                "trade_date": d,
+                "pe_ttm": pe[a],
+                "pb": pb[a],
+                "dividend_yield": dy[a],
+                "market_cap": mc[a],
+            })
+    return pl.DataFrame(rows)
+
+
+@pytest.fixture
+def ctx(fundamentals: pl.DataFrame, valuation: pl.DataFrame) -> FactorContext:
     return FactorContext(
         as_of_date=date(2025, 6, 1),
-        extra={"fundamentals": fundamentals},
+        extra={"fundamentals": fundamentals, "valuation": valuation},
     )
 
 

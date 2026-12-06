@@ -39,6 +39,7 @@ from cquant.backtest_vector.metrics import compute_metrics
 from cquant.backtest_vector.run import BacktestRunner, BacktestRunSpec
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.datahub.catalog import Catalog
+from tests.unit._r0_gates_helpers import signal_frame
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _STOCK = "SSE:600036"
@@ -80,13 +81,7 @@ class _BuyAndHold(Strategy):
         return "bm_align_buy_and_hold"
 
     def generate_signals(self, ctx: StrategyContext) -> pl.DataFrame:
-        return pl.DataFrame({
-            "asset_id": [_STOCK],
-            "signal_date": [ctx.as_of_date],
-            "direction": ["long"],
-            "strength": [1.0],
-            "confidence": [1.0],
-        })
+        return signal_frame([_STOCK], ctx.as_of_date)
 
 
 def _run_engine(rebalance_frequency: str, n_days: int = 120, seed: int = 42):

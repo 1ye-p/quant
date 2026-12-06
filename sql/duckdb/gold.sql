@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS gold_backtest_runs (
     tearsheet_uri       VARCHAR,
     error_message       VARCHAR,
     tags                JSON,
+    -- B1 test-debt: run.py _persist_run INSERTs these (runtime ALTERs in
+    -- _ensure_run_schema_extensions predate them); DDL 归位 so fresh
+    -- catalogs get them at initialize() instead of relying on the
+    -- id(catalog)-keyed runtime patch.
+    benchmark_asset_id  VARCHAR DEFAULT '',
+    strategy_type       VARCHAR DEFAULT '',
     is_walk_forward     BOOLEAN DEFAULT FALSE,
     n_folds             INTEGER,
     aggregated_metrics_json JSON,

@@ -33,20 +33,11 @@ from cquant.core.types import OrderIntent, RiskDecision, RiskSnapshot, TargetWei
 from cquant.riskguard.models import RiskContext, SizingContext
 from cquant.riskguard.policies.base import RiskPolicy
 from cquant.riskguard.sizers.base import PositionSizer
+from tests.unit._r0_gates_helpers import weekdays as _weekdays
 
 INITIAL_CASH = Decimal("1_000_000")
 A_ID = "SSE:600000"
 B_ID = "SSE:600600"
-
-
-def _weekdays(start: date, n: int) -> list[date]:
-    days: list[date] = []
-    d = start
-    while len(days) < n:
-        if d.weekday() < 5:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
 
 
 class _BuyAndHold(Strategy):

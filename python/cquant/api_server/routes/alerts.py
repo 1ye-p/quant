@@ -132,8 +132,8 @@ class NewsSentimentCheckBody(BaseModel):
 
 @router.post("/check-news-sentiment")
 async def check_news_sentiment_endpoint(
+    catalog: CatalogDep,
     body: NewsSentimentCheckBody | None = None,
-    catalog: CatalogDep = None,
 ) -> dict:
     """手动触发组合新闻情感检查。
 

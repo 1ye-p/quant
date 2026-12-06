@@ -26,19 +26,10 @@ import pytest
 from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
+from tests.unit._r0_gates_helpers import weekdays as _weekdays
 
 INITIAL_CASH = Decimal("100_000")
 ASSETS = ["SSE:700100", "SSE:700200", "SSE:700300"]
-
-
-def _weekdays(start: date, n: int) -> list[date]:
-    days: list[date] = []
-    d = start
-    while len(days) < n:
-        if d.weekday() < 5:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
 
 
 class _OrderedBuyAndHold(Strategy):

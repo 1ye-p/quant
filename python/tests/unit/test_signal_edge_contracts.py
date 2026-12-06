@@ -16,7 +16,7 @@ inventory.md (promoted from implicit to explicit assertions):
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 import polars as pl
@@ -29,19 +29,14 @@ from cquant.backtest_vector.engine import (
     VectorBacktestEngine,
 )
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
+from tests.unit._r0_gates_helpers import (
+    PctStop as _PctStop,
+    lot_weight as _lot_weight,
+    weekdays as _weekdays,
+)
 
 X = "SSE:600100"
 INITIAL_CASH = Decimal("1_000_000")
-
-
-def _weekdays(start: date, n: int) -> list[date]:
-    days: list[date] = []
-    d = start
-    while len(days) < n:
-        if d.weekday() < 5:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
 
 
 class _ScriptedSignals(Strategy):
@@ -84,14 +79,6 @@ def _prices(closes: list[float]) -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def _lot_weight(weight: float, price: float, cash: float = 1_000_000.0) -> float:
-    """Lot-quantized weight — mirrors _apply_risk_checks' adjusted weight
-    (the pre-trade gate runs whenever risk_policies is non-empty)."""
-    qty = int(cash * weight / price)
-    qty = (qty // 100) * 100
-    return qty * price / cash
-
-
 def _run(closes: list[float], signal_days: set[date]):
     prices = _prices(closes)
     days = sorted(prices["trade_date"].unique().to_list())
@@ -131,8 +118,6 @@ class TestS04LastDaySignalsAreDropped:
         is queued for d3. The i+1 guard additionally bounds every
         injection to the window — the frame never exceeds the last trade
         date."""
-        from tests.unit.test_forced_exit_state_gates import _PctStop
-
         days = _weekdays(date(2025, 1, 6), 4)
         prices = _prices([100.0, 92.0, 92.0, 92.0])
         engine = VectorBacktestEngine()
@@ -199,8 +184,6 @@ class TestS63EmptySignalRebalanceRetainsBook:
     def test_empty_signals_after_exit_leave_book_flat(self) -> None:
         """Empty signals + a previously exited position: nothing re-enters
         (no stale weights), NAV stays at cash after the exit sell."""
-        from tests.unit.test_forced_exit_state_gates import _PctStop
-
         days = _weekdays(date(2025, 1, 6), 4)
         prices = _prices([100.0, 100.0, 92.0, 92.0])
         engine = VectorBacktestEngine()

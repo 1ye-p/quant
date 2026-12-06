@@ -7,6 +7,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from cquant.api_server.deps import CatalogDep
 from cquant.indicator import registry
 
 logger = logging.getLogger(__name__)

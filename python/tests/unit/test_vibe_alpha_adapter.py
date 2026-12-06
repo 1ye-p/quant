@@ -133,6 +133,14 @@ class TestLoadZoo:
 
     def test_load_zoo_raises_for_unknown_zoo(self) -> None:
         from cquant.vibe_bridge.alpha_zoo import load_zoo
+        from cquant.vibe_bridge._compat import VIBE_AVAILABLE
+
+        # B1 test-debt #4: load_zoo's ValueError message enumerates
+        # _VIBE_ZOO_ROOT.iterdir() — without the submodule that itself
+        # raises FileNotFoundError before the intended ValueError. The
+        # assertion needs the real zoo filesystem layout.
+        if not VIBE_AVAILABLE:
+            pytest.skip("Zoo filesystem layout requires the vibe-trading submodule")
 
         with patch("cquant.vibe_bridge.alpha_zoo.require_vibe"):
             with pytest.raises(ValueError, match="Zoo"):

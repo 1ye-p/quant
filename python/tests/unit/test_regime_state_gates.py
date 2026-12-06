@@ -19,29 +19,22 @@ forced-exit cooldown which would filter it from that day's signals.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 import polars as pl
 import pytest
 
 from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
-from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.strategy_dsl.regime import RegimeResult
+from tests.unit._r0_gates_helpers import (
+    ScriptedSignals as _ScriptedSignals,
+    weekdays as _weekdays,
+)
 
 INITIAL_CASH = 1_000_000
 X = "SSE:600100"
 Y = "SSE:600200"
-
-
-def _weekdays(start: date, n: int) -> list[date]:
-    days: list[date] = []
-    d = start
-    while len(days) < n:
-        if d.weekday() < 5:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
 
 
 def _day_names(n: int) -> dict[str, date]:
@@ -50,30 +43,6 @@ def _day_names(n: int) -> dict[str, date]:
     for w in range(n // 5 + 1):
         names += [f"M{w}", f"T{w}", f"W{w}", f"Th{w}", f"F{w}"]
     return {names[i]: days[i] for i in range(n)}
-
-
-class _ScriptedSignals(Strategy):
-    """asset list per date; unlisted dates fall back to *default_assets*
-    (empty list = deliberate empty-signal rebalance day)."""
-
-    def __init__(self, plan: dict[date, list[str]], default_assets: list[str]) -> None:
-        self._plan = plan
-        self._default = list(default_assets)
-
-    @property
-    def strategy_id(self) -> str:
-        return "s42_scripted"
-
-    def generate_signals(self, ctx: StrategyContext) -> pl.DataFrame:
-        assets = self._plan.get(ctx.as_of_date, self._default)
-        n = len(assets)
-        return pl.DataFrame({
-            "asset_id": assets,
-            "signal_date": [ctx.as_of_date] * n,
-            "direction": ["long"] * n,
-            "strength": [1.0] * n,
-            "confidence": [1.0] * n,
-        })
 
 
 class _ScriptedRegime:
@@ -107,7 +76,7 @@ def _run(scale_by_date, plan=None, default=(X, Y), n_days=15):
     days = sorted(prices["trade_date"].unique().to_list())
     engine = VectorBacktestEngine()
     return engine.run(BacktestSpec(
-        strategy=_ScriptedSignals(plan or {}, list(default)),
+        strategy=_ScriptedSignals(plan or {}, list(default), strategy_id="s42_scripted"),
         prices=prices,
         start_date=days[0],
         end_date=days[-1],

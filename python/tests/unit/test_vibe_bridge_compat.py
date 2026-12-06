@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
 import pytest
 
@@ -35,12 +36,21 @@ class TestVibeCompat:
         assert result == "fallback"
 
     def test_vibe_available_true_with_submodule(self) -> None:
-        """Actual VIBE_AVAILABLE should be True since submodule is installed."""
+        """VIBE_AVAILABLE must reflect actual submodule presence.
+
+        B1 test-debt #4: the old assertion hardcoded ``is True`` and errored
+        in any checkout/worktree that has not initialized lib/vibe-trading
+        (TEAM_DESIGN §3.7-③: tests must not assume repo-side-environment
+        state). Assert consistency instead of presence.
+        """
         from cquant.vibe_bridge._compat import VIBE_AVAILABLE
-        # With the submodule present, VIBE_AVAILABLE should be True
-        assert VIBE_AVAILABLE is True, (
-            "Expected VIBE_AVAILABLE=True since lib/vibe-trading/agent exists. "
-            "Check sys.path setup in _compat.py."
+
+        submodule_present = (
+            Path(__file__).resolve().parents[3] / "lib" / "vibe-trading" / "agent"
+        ).exists()
+        assert VIBE_AVAILABLE is submodule_present, (
+            f"VIBE_AVAILABLE={VIBE_AVAILABLE} but submodule presence="
+            f"{submodule_present}. Check sys.path setup in _compat.py."
         )
 
     def test_getattr_unknown_raises_attribute_error(self) -> None:

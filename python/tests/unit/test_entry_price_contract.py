@@ -32,21 +32,13 @@ from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
+from tests.unit._r0_gates_helpers import (
+    lot_weight as _lot_weight,
+    weekdays as _weekdays,
+)
 
 INITIAL_CASH = Decimal("1_000_000")
 X = "SSE:600100"
-
-
-def _weekdays(start: date, n: int) -> list[date]:
-    from datetime import timedelta
-
-    days: list[date] = []
-    d = start
-    while len(days) < n:
-        if d.weekday() < 5:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
 
 
 class _BuyAndHold(Strategy):
@@ -113,13 +105,6 @@ def _run(closes: list[float], stop_pct: float):
         cost_model=CostModel.for_cn(),
         risk_policies=[_PctStop(stop_pct)],
     ))
-
-
-def _lot_weight(weight: float, price: float, cash: float = 1_000_000.0) -> float:
-    """Lot-quantized weight — mirrors _apply_risk_checks' adjusted weight."""
-    qty = int(cash * weight / price)
-    qty = (qty // 100) * 100
-    return qty * price / cash
 
 
 class TestS35EntryPriceBasis:

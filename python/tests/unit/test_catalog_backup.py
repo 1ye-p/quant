@@ -85,18 +85,24 @@ class TestRunCatalogBackup:
 class TestRotateBackups:
     def test_daily_keep_7_weekly_keep_4(self, tmp_path):
         backup_dir = tmp_path / "backups"
-        # 12 historical files ending yesterday: 10 non-Monday + 2 Monday
-        days: list[date] = []
-        d = date.today() - timedelta(days=1)
-        mondays = 0
-        while len(days) < 12:
-            if d.weekday() == 0:  # Monday
-                if mondays >= 2:
-                    d -= timedelta(days=1)
-                    continue
-                mondays += 1
-            days.append(d)
+        # 12 historical files ending yesterday: 10 non-Monday + 2 Monday.
+        # B1: built deterministically (the old "take 12 calendar days" walk
+        # only contained 2 Mondays for some values of today — a calendar
+        # flake that fired when the suite crossed a weekend boundary).
+        yesterday = date.today() - timedelta(days=1)
+        mondays: list[date] = []
+        non_mondays: list[date] = []
+        d = yesterday
+        while len(mondays) < 2:
+            if d.weekday() == 0:
+                mondays.append(d)
             d -= timedelta(days=1)
+        d = yesterday
+        while len(non_mondays) < 10:
+            if d.weekday() != 0:
+                non_mondays.append(d)
+            d -= timedelta(days=1)
+        days = mondays + non_mondays
         for day in days:
             _touch_backup(backup_dir, day)
 

@@ -54,6 +54,9 @@ def _create_valuation_daily(cat: Catalog) -> None:
 
 
 def _create_fundamentals(cat: Catalog) -> None:
+    # Mirrors sql/duckdb/silver.sql silver_fundamentals (subset used here);
+    # `source` is required by announce_backfill's candidate WHERE clause
+    # (B1 test-debt #2: Binder Error "Referenced column source not found").
     cat.execute("""
         CREATE TABLE silver_fundamentals (
             asset_id            VARCHAR,
@@ -63,6 +66,7 @@ def _create_fundamentals(cat: Catalog) -> None:
             gross_margin        DOUBLE,
             market_cap          DOUBLE,
             announce_date       DATE,
+            source              VARCHAR,
             PRIMARY KEY (asset_id, report_date)
         )
     """)
@@ -178,15 +182,18 @@ class TestFundamentalFAnnDate:
 # ---------------------------------------------------------------------------
 
 class TestMigrationTiered:
-    """migrate() must apply the tier-based announce_date offset per report month."""
+    """migrate() must apply the D4-A fixed disclosure deadlines per report
+    period (announce_backfill.derive_conservative_announce — the legacy
+    +45/+90/+120 day offsets were replaced by rule-based fixed dates;
+    values below mirror the authoritative test_announce_backfill.py)."""
 
     @pytest.mark.parametrize(
         "report_date, expected_announce",
         [
-            (date(2024, 3, 31), date(2024, 5, 15)),    # Q1  → +45d
-            (date(2024, 6, 30), date(2024, 9, 28)),    # H1  → +90d
-            (date(2024, 9, 30), date(2024, 11, 14)),   # Q3  → +45d
-            (date(2024, 12, 31), date(2025, 4, 30)),   # Ann → +120d
+            (date(2024, 3, 31), date(2024, 4, 30)),    # Q1  → 04-30
+            (date(2024, 6, 30), date(2024, 8, 31)),    # H1  → 08-31
+            (date(2024, 9, 30), date(2024, 10, 31)),   # Q3  → 10-31
+            (date(2024, 12, 31), date(2025, 4, 30)),   # Ann → next 04-30
         ],
     )
     def test_migration_backfill_tiered(

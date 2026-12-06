@@ -78,6 +78,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # pyo3 (abi3-py312) build + maturin develop need a 3.12 interpreter
+      # with headers; setup-python's standalone CPython ships both.
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -88,29 +95,49 @@ jobs:
         with:
           workspaces: rust
 
+      # B2: hard gate — the submodule must actually initialize. The pinned
+      # URLs use SSH; rewrite to HTTPS so anonymous fetch works for the
+      # public repos (quant-rust verified fetchable via HTTPS).
       - name: Initialize Rust submodule
         shell: bash
         run: |
-          if grep -q "PLACEHOLDER" .gitmodules 2>/dev/null; then
-            echo "Rust submodule URL is still a placeholder; skipping."
-            exit 0
-          fi
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule sync --recursive
           git submodule update --init --recursive rust
+          test -f rust/Cargo.toml
 
-      - name: cargo fmt check
+      # B2: hard gate — proves the pyo3 extension module builds and installs
+      # (catches build-script / ABI breakage cargo test alone can miss).
+      - name: Build extension with maturin
         shell: bash
         run: |
-          [ -f rust/Cargo.toml ] && cargo fmt --manifest-path rust/Cargo.toml --all --check || true
+          python -m venv /tmp/cquant-venv
+          source /tmp/cquant-venv/bin/activate
+          pip install --upgrade pip maturin
+          maturin develop --manifest-path rust/Cargo.toml --release
+
+      # NOTE (B2): fmt/clippy stay soft (continue-on-error) — the pinned
+      # submodule HEAD carries fmt diffs + 4 clippy useless_conversion hits
+      # that cannot be fixed from the superproject (submodule discipline:
+      # TEAM_DESIGN §3 rule 5). Flip these to hard gates when the fmt/clippy
+      # cleanup lands in the submodule.
+      - name: cargo fmt check
+        shell: bash
+        run: cargo fmt --manifest-path rust/Cargo.toml --all --check
+        continue-on-error: true
 
       - name: cargo clippy
         shell: bash
-        run: |
-          [ -f rust/Cargo.toml ] && \
-            cargo clippy --manifest-path rust/Cargo.toml --all-targets --all-features -- -D warnings || true
+        run: >
+          cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets
+          --all-features -- -D warnings
+        continue-on-error: true
 
+      # B2: hard gate — Rust tests were previously local-only (|| true).
+      # --workspace is required: default-members is cquant-py only (0 tests);
+      # the 19 real tests live in cquant-event-engine / cquant-portfolio.
       - name: cargo test
         shell: bash
-        run: |
-          [ -f rust/Cargo.toml ] && \
-            cargo test --manifest-path rust/Cargo.toml --all-targets --all-features || true
+        run: >
+          cargo test --manifest-path rust/Cargo.toml --workspace --all-targets
+          --all-features

@@ -616,6 +616,16 @@ class VectorBacktestEngine:
         run_id: str,
         started_at: datetime,
     ) -> BacktestResult:
+        # R2 dispatch: CQUANT_RUST_ENGINE=1 routes the whole day loop
+        # (state machines + inline fill kernel) to the Rust engine_loop
+        # when the spec's surface is Rust-representable; anything else
+        # falls through to this Python oracle path unchanged.
+        from cquant.backtest_vector.engine_rust import try_rust_engine
+
+        rust_result = try_rust_engine(self, spec, run_id, started_at)
+        if rust_result is not None:
+            return rust_result
+
         # Filter prices to backtest window, plus an optional warmup prefix of
         # pre-window trading days. Warmup rows feed strategy context only —
         # the rebalance calendar below still starts at spec.start_date, so
@@ -1081,63 +1091,7 @@ class VectorBacktestEngine:
         port_returns = self._compute_returns_from_nav(snapshots_df, spec)
 
         # Compute benchmark returns if a benchmark asset is specified
-        benchmark_returns = None
-        if spec.benchmark_asset_id:
-            bm_prices = spec.prices.filter(
-                (pl.col("asset_id") == spec.benchmark_asset_id)
-                & (pl.col("trade_date") >= spec.start_date)
-                & (pl.col("trade_date") <= spec.end_date)
-            ).sort("trade_date")
-            if not bm_prices.is_empty():
-                # S55 (R0-G2): benchmark returns are simple returns. The
-                # previous log-diff series was mixed with the portfolio's
-                # simple returns in beta/IR/TE/alpha (log vs simple
-                # compounding mismatch). This also aligns the engine with
-                # run.py's `_extract_benchmark_returns`, which already used
-                # the simple-return convention for the risk-persistence
-                # layer.
-                #
-                # Sidecar B (R0-G3): the portfolio return series lives on
-                # execution days only — under 1w/1mo rebalance the NAV
-                # snapshots are spaced multiple trading days apart, while
-                # this benchmark series is daily. compute_metrics requires
-                # equal lengths, so the daily benchmark closes are
-                # asof-aligned onto the portfolio dates (backward: last
-                # benchmark close on or before each portfolio date) and
-                # re-based into window returns over the exact same
-                # intervals, with the close preceding the first portfolio
-                # date as the anchor. For daily runs the alignment is the
-                # identity — every portfolio date has a benchmark row and
-                # consecutive portfolio dates are consecutive benchmark
-                # dates — so the series (and every derived metric) stays
-                # bit-identical to the plain daily computation.
-                bm_close = (
-                    bm_prices
-                    .select(["trade_date", "close"])
-                    .sort("trade_date")
-                )
-                aligned = (
-                    port_returns["trade_date"].to_frame()
-                    .join_asof(bm_close, on="trade_date", strategy="backward")
-                )
-                first_port = port_returns["trade_date"][0]
-                anchor = bm_close.filter(
-                    pl.col("trade_date") < first_port
-                )["close"].to_list()
-                closes = anchor + aligned["close"].to_list()
-                if len(closes) == port_returns.height + 1 and all(
-                    c is not None for c in closes
-                ):
-                    benchmark_returns = (
-                        pl.DataFrame({"close": closes})
-                        .with_columns(
-                            (pl.col("close") / pl.col("close").shift(1) - 1.0)
-                            .alias("_bm_ret")
-                        )
-                        .drop_nulls("_bm_ret")["_bm_ret"]
-                    )
-                else:
-                    benchmark_returns = None
+        benchmark_returns = self._compute_benchmark_returns(port_returns, spec)
 
         # 计算真实成交笔数
         total_fills = len(fills_df) if not fills_df.is_empty() else 0
@@ -1364,6 +1318,55 @@ class VectorBacktestEngine:
                 adjusted_weights[asset_id] = adjusted_weight
 
         return adjusted_weights, decisions
+
+    @staticmethod
+    def _compute_benchmark_returns(
+        port_returns: pl.DataFrame,
+        spec: "BacktestSpec",
+    ) -> pl.Series | None:
+        """Benchmark simple-return series asof-aligned to the portfolio
+        dates (S55 + R0-G3 Sidecar B semantics).
+
+        R2 extraction: lifted verbatim from ``_run_impl`` so the Rust
+        engine path (engine_rust.py) shares one definition with the
+        Python oracle. For daily runs the alignment is the identity —
+        the series (and every derived metric) stays bit-identical.
+        """
+        if not spec.benchmark_asset_id:
+            return None
+        bm_prices = spec.prices.filter(
+            (pl.col("asset_id") == spec.benchmark_asset_id)
+            & (pl.col("trade_date") >= spec.start_date)
+            & (pl.col("trade_date") <= spec.end_date)
+        ).sort("trade_date")
+        if bm_prices.is_empty():
+            return None
+        bm_close = (
+            bm_prices
+            .select(["trade_date", "close"])
+            .sort("trade_date")
+        )
+        aligned = (
+            port_returns["trade_date"].to_frame()
+            .join_asof(bm_close, on="trade_date", strategy="backward")
+        )
+        first_port = port_returns["trade_date"][0]
+        anchor = bm_close.filter(
+            pl.col("trade_date") < first_port
+        )["close"].to_list()
+        closes = anchor + aligned["close"].to_list()
+        if len(closes) == port_returns.height + 1 and all(
+            c is not None for c in closes
+        ):
+            return (
+                pl.DataFrame({"close": closes})
+                .with_columns(
+                    (pl.col("close") / pl.col("close").shift(1) - 1.0)
+                    .alias("_bm_ret")
+                )
+                .drop_nulls("_bm_ret")["_bm_ret"]
+            )
+        return None
 
     def _compute_returns_from_nav(
         self,

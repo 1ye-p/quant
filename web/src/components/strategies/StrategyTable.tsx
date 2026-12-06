@@ -1,11 +1,9 @@
 import { useTranslation } from 'react-i18next'
 import type { Strategy } from '@/lib/types'
-import { OptimizationBadge } from './OptimizationReportModal'
 
 interface StrategyTableProps {
   strategies: Strategy[]
   isLoading: boolean
-  optimizationStatuses: Record<string, string>
   onEdit: (strategy: Strategy) => void
   onBacktest: (strategy: Strategy) => void
   onDelete: (strategyId: string) => void
@@ -15,7 +13,6 @@ interface StrategyTableProps {
 export function StrategyTable({
   strategies,
   isLoading,
-  optimizationStatuses,
   onEdit,
   onBacktest,
   onDelete,
@@ -42,14 +39,15 @@ export function StrategyTable({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-gray-900">{s.strategy_id}</span>
-                {optimizationStatuses[s.strategy_id] && (
-                  <button
-                    onClick={() => onViewReport(s.strategy_id)}
-                    title={t('component.optimization_report.badge.view')}
-                  >
-                    <OptimizationBadge status={optimizationStatuses[s.strategy_id]} />
-                  </button>
-                )}
+                {/* B2: 常驻按需入口（替代逐策略轮询的状态角标）——点击后
+                    弹窗内单次请求，无报告时展示解释文案，不再产生 404 噪音 */}
+                <button
+                  className="text-[10px] text-gray-400 hover:text-gray-600 underline-offset-2 hover:underline"
+                  onClick={() => onViewReport(s.strategy_id)}
+                  title={t('component.optimization_report.badge.view')}
+                >
+                  {t('component.optimization_report.badge.view')}
+                </button>
               </div>
               <div className="text-xs text-gray-400 mt-1">
                 {t('component.strategies.strategy_table.updated_at', { date: s.updated_at?.slice(0, 16) ?? '---' })}

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { strategiesApi } from '@/lib/api'
@@ -56,21 +56,9 @@ export function StrategiesPage() {
 
   const [reportStrategyId, setReportStrategyId] = useState<string | null>(null)
 
-  // Fetch latest optimization report status per strategy (badge source).
-  const strategyIds = data?.items.map((s) => s.strategy_id) ?? []
-  const reportQueries = useQueries({
-    queries: strategyIds.map((id) => ({
-      queryKey: extendedQueryKeys.strategies.optimizationReport(id),
-      queryFn: () => strategiesApi.optimizationReport(id),
-      retry: false as const,
-      staleTime: 60_000,
-    })),
-  })
-  const optimizationStatuses: Record<string, string> = {}
-  strategyIds.forEach((id, i) => {
-    const q = reportQueries[i]
-    if (q?.data) optimizationStatuses[id] = q.data.status
-  })
+  // B2: 不再对列表页每个策略轮询 /optimization-report（功能未落地时每次
+  // 刷新 N 个 404）。改为按需查看——StrategyTable 常驻「查看优化报告」
+  // 入口，弹窗内单次请求（retry:false），无报告时展示解释文案。
 
   // Handle navigation state (from other pages)
   useEffect(() => {
@@ -178,7 +166,6 @@ export function StrategiesPage() {
       <StrategyTable
         strategies={data?.items ?? []}
         isLoading={isLoading}
-        optimizationStatuses={optimizationStatuses}
         onEdit={openEdit}
         onBacktest={(s) => {
           setBacktestStrategyId(s.strategy_id)

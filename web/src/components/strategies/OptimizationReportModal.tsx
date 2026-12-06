@@ -35,21 +35,9 @@ function badgeClass(status: string): string {
   }
 }
 
-/** 策略优化状态角标（healthy=绿 / needs_review=琥珀 / 无报告=无角标） */
-export function OptimizationBadge({ status }: { status: string }) {
-  const { t } = useTranslation()
-  const cls =
-    status === 'needs_review'
-      ? 'bg-amber-100 text-amber-700'
-      : 'bg-green-100 text-green-700'
-  return (
-    <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-medium ${cls}`}>
-      {status === 'needs_review'
-        ? t('component.optimization_report.badge.needs_review')
-        : t('component.optimization_report.badge.healthy')}
-    </span>
-  )
-}
+// B2: OptimizationBadge（列表页状态角标）随逐策略轮询一并移除——
+// 角标数据源即被清理的 N 次 /optimization-report 请求；报告入口改为
+// StrategyTable 常驻按钮按需拉取，弹窗内已有完整状态徽章。
 
 export function OptimizationReportModal({ strategyId, onClose }: OptimizationReportModalProps) {
   const { t } = useTranslation()

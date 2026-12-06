@@ -731,7 +731,7 @@ class VectorBacktestEngine:
             if is_rebalance:
                 rebalance_dates.append(td)
 
-                ctx, signals = self._generate_day_signals(spec, prices, td, ctx_dates)
+                _ctx, signals = self._generate_day_signals(spec, prices, td, ctx_dates)
                 # B2 read-after-clear capture: snapshot the strategy's optional
                 # last_score_detail / missing_factors IMMEDIATELY after the
                 # call, then null the attribute so a reused strategy instance

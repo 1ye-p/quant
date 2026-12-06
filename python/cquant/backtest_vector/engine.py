@@ -545,6 +545,71 @@ class VectorBacktestEngine:
             return price_matrix.clear()
         return price_matrix.head(idx + 1)
 
+    def _generate_day_signals(
+        self,
+        spec: BacktestSpec,
+        prices: pl.DataFrame,
+        td: date,
+        ctx_dates: pl.Series,
+    ) -> tuple[StrategyContext, pl.DataFrame]:
+        """Build the rebalance-day StrategyContext and generate signals.
+
+        R2 Step 1 extraction: the ctx-construction block (tradability,
+        suspended-today pre-filter, S1-T2 benchmark separation) lifted
+        verbatim from ``_run_impl``'s rebalance branch so the Rust engine
+        path (``engine_rust.py`` precompute) shares one definition with
+        the Python oracle. Behaviour is bit-identical — the call site
+        substitutes 1:1 for the former inline block (gated by the
+        perf_equiv fixtures + R0-G3 suite).
+
+        Returns ``(ctx, signals)``; the cooldown filter (S39) stays in
+        the caller — it depends on engine state, not on the context.
+        """
+        # Build tradability flags for today
+        trad_today = self._build_tradability_today(prices, td)
+
+        # Pre-filter suspended stocks from context prices.
+        # P3: row-range slice over the pre-sorted trade_date column —
+        # semantically identical to filter(trade_date <= td).
+        # B2: the internal prev_close precompute column is dropped
+        # here so ctx.prices keeps exactly the loaded price schema
+        # (strategy-facing contract — gated by
+        # test_ctx_incremental_equivalence).
+        ctx_end = ctx_dates.search_sorted(td, side="right")
+        prices_for_ctx = prices.slice(0, ctx_end).drop(ENGINE_PREV_CLOSE_COL)
+        if "is_suspended" in prices.columns:
+            suspended_today = prices.filter(
+                (pl.col("trade_date") == td) & pl.col("is_suspended")
+            )["asset_id"].unique().to_list()
+            if suspended_today:
+                prices_for_ctx = prices_for_ctx.filter(
+                    ~pl.col("asset_id").is_in(suspended_today)
+                )
+
+        # S1-T2: universe 与基准分离——基准行（S1-T2 由 _load_prices
+        # 追查并入 prices，供 metrics/benchmark NAV 消费）绝不进入
+        # 选股候选：从策略上下文的 prices 与 features 两侧剔除。
+        features_for_ctx = spec.features
+        if spec.benchmark_asset_id:
+            prices_for_ctx = prices_for_ctx.filter(
+                pl.col("asset_id") != spec.benchmark_asset_id
+            )
+            if features_for_ctx is not None and not features_for_ctx.is_empty():
+                features_for_ctx = features_for_ctx.filter(
+                    pl.col("asset_id") != spec.benchmark_asset_id
+                )
+
+        ctx = StrategyContext(
+            as_of_date=td,
+            universe_id=spec.universe_id,
+            features=features_for_ctx,
+            prices=prices_for_ctx,
+            tradability=trad_today,
+            extra=spec.extra,
+        )
+        signals = spec.strategy.generate_signals(ctx)
+        return ctx, signals
+
     def _run_impl(
         self,
         spec: BacktestSpec,
@@ -656,49 +721,7 @@ class VectorBacktestEngine:
             if is_rebalance:
                 rebalance_dates.append(td)
 
-                # Build tradability flags for today
-                trad_today = self._build_tradability_today(prices, td)
-
-                # Pre-filter suspended stocks from context prices.
-                # P3: row-range slice over the pre-sorted trade_date column —
-                # semantically identical to filter(trade_date <= td).
-                # B2: the internal prev_close precompute column is dropped
-                # here so ctx.prices keeps exactly the loaded price schema
-                # (strategy-facing contract — gated by
-                # test_ctx_incremental_equivalence).
-                ctx_end = ctx_dates.search_sorted(td, side="right")
-                prices_for_ctx = prices.slice(0, ctx_end).drop(ENGINE_PREV_CLOSE_COL)
-                if "is_suspended" in prices.columns:
-                    suspended_today = prices.filter(
-                        (pl.col("trade_date") == td) & pl.col("is_suspended")
-                    )["asset_id"].unique().to_list()
-                    if suspended_today:
-                        prices_for_ctx = prices_for_ctx.filter(
-                            ~pl.col("asset_id").is_in(suspended_today)
-                        )
-
-                # S1-T2: universe 与基准分离——基准行（S1-T2 由 _load_prices
-                # 追查并入 prices，供 metrics/benchmark NAV 消费）绝不进入
-                # 选股候选：从策略上下文的 prices 与 features 两侧剔除。
-                features_for_ctx = spec.features
-                if spec.benchmark_asset_id:
-                    prices_for_ctx = prices_for_ctx.filter(
-                        pl.col("asset_id") != spec.benchmark_asset_id
-                    )
-                    if features_for_ctx is not None and not features_for_ctx.is_empty():
-                        features_for_ctx = features_for_ctx.filter(
-                            pl.col("asset_id") != spec.benchmark_asset_id
-                        )
-
-                ctx = StrategyContext(
-                    as_of_date=td,
-                    universe_id=spec.universe_id,
-                    features=features_for_ctx,
-                    prices=prices_for_ctx,
-                    tradability=trad_today,
-                    extra=spec.extra,
-                )
-                signals = spec.strategy.generate_signals(ctx)
+                ctx, signals = self._generate_day_signals(spec, prices, td, ctx_dates)
                 # B2 read-after-clear capture: snapshot the strategy's optional
                 # last_score_detail / missing_factors IMMEDIATELY after the
                 # call, then null the attribute so a reused strategy instance

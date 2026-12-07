@@ -697,6 +697,91 @@ async def index_import(
     return {"job_id": job_id, "status": "running", "dry_run": body.dry_run}
 
 
+class MinuteIngestBody(BaseModel):
+    """POST /datasets/minute-ingest 请求体（T1-A 分钟级回灌，异步 job）。
+
+    ``mock`` 缺省按 ``CQUANT_IFIND_MOCK`` 环境变量；真实模式需要
+    ``CQUANT_IFIND_REFRESH_TOKEN``（缺凭证 → job 显式 failed，G5）。
+    """
+
+    start: str
+    end: str
+    freq: str = "1m"
+    symbols: list[str] | None = None
+    dry_run: bool = False
+    mock: bool | None = None
+    quota_budget: int | None = None
+
+
+@router.post("/minute-ingest")
+async def minute_ingest(
+    body: MinuteIngestBody, background_tasks: BackgroundTasks, catalog: CatalogDep
+) -> dict:
+    """T1-A: iFinD 分钟级回灌 → parquet 湖（异步 job，复用 index-import 框架）。
+
+    数据导入非交易端点。任务经 ``run_job_async`` 排队执行（全市场月分片
+    分钟-小时级）；终端态落 ``_api_jobs``（job_type=minute_ingest），报告
+    全文打服务日志——**dry-run 报告请用 CLI** ``python -m cquant.cli.main
+    minute-ingest --dry-run``（同步打印 JSON）。失败显式落 failed（G5）。
+    """
+    import uuid
+    from datetime import date as _d
+
+    from cquant.api_server.deps import run_job_async
+    from cquant.api_server.routes.backtests import _save_job
+    from cquant.datahub.pipelines.minute_ingest import run_minute_ingest
+
+    try:
+        start = _d.fromisoformat(body.start)
+        end = _d.fromisoformat(body.end)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"日期格式非法（需 YYYY-MM-DD）: {exc}"
+        ) from exc
+    if body.freq not in ("1m", "5m", "15m", "30m", "60m"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"freq 非法：'{body.freq}'（允许 1m/5m/15m/30m/60m）",
+        )
+
+    job_id = str(uuid.uuid4())
+    _save_job(catalog, job_id, job_type="minute_ingest", status="running")
+
+    def _run() -> dict:
+        report = run_minute_ingest(
+            catalog,
+            start=start,
+            end=end,
+            freq=body.freq,
+            symbols=body.symbols,
+            dry_run=body.dry_run,
+            mock=body.mock,
+            quota_budget=body.quota_budget,
+        )
+        logger.info("minute_ingest job %s report: %s", job_id, report)
+        _save_job(catalog, job_id, "minute_ingest", "completed")
+        return report
+
+    def _run_guarded() -> dict:
+        try:
+            return _run()
+        except Exception as exc:
+            _save_job(
+                catalog, job_id, "minute_ingest", "failed",
+                error=f"minute-ingest failed: {str(exc)[:500]}",
+            )
+            raise
+
+    background_tasks.add_task(
+        run_job_async, _run_guarded, job_id=job_id,
+        job_type="minute_ingest", catalog=catalog,
+    )
+    return {
+        "job_id": job_id, "status": "running",
+        "dry_run": body.dry_run, "freq": body.freq,
+    }
+
+
 @router.post("/bootstrap")
 async def bootstrap_assets(catalog: CatalogDep) -> dict:
     """从 silver_prices_1d 中提取资产列表并填充 silver_assets 表。"""

@@ -75,7 +75,7 @@ knowledge/catalog/*.duckdb
 
 # ── Research outputs (top-level data directories) ─────────────────────────────
 data/
-lake/
+/lake/
 artifacts/
 runs/
 reports/

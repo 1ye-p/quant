@@ -53,13 +53,18 @@ class FactorMaterializer:
         self._pipeline = FeaturePipeline(registry)
 
     def _ensure_registry_populated(self) -> None:
-        """装配点：注册内置因子（若缺失）+ 自定义因子（meta_custom_factors → ExpressionFactor）。
+        """装配点：注册内置因子（若缺失）+ 自定义因子 + 外部指标 identity 因子。
 
         调用方（CLI/编排器）可能传入空 registry 或仅含子集的 registry；
-        此处统一补齐，使 spec.factor_names 中出现的任何内置/自定义名字都可解析。
+        此处统一补齐，使 spec.factor_names 中出现的任何内置/自定义/外部指标
+        名字都可解析。外部指标（silver_external_indicators 个股级 DISTINCT
+        indicator_key → ExternalIndicatorFactor）与内置同名时内置优先。
         """
         from cquant.factorlab.factors import BUILTIN_FACTORS
         from cquant.factorlab.custom_factor_loader import load_custom_factors
+        from cquant.factorlab.external_factor_loader import (
+            load_external_indicator_factors,
+        )
 
         for factor in BUILTIN_FACTORS:
             if factor.name not in self._registry:
@@ -67,24 +72,29 @@ class FactorMaterializer:
         for custom in load_custom_factors(self._catalog):
             if custom.name not in self._registry:
                 self._registry.register(custom)
+        for external in load_external_indicator_factors(self._catalog):
+            if external.name not in self._registry:
+                self._registry.register(external)
 
     def run(self, spec: FactorMaterializationSpec) -> str:
         """Compute factors and write to gold_factor_values. Returns feature_set_version.
 
         Uses a content-based data fingerprint over silver_prices_1d in the requested
-        date range as a cache key. When the fingerprint matches a previous
-        materialization for the same factor set + date range, the existing factor
-        values are reused and the run returns without recomputing. Any change to the
-        underlying prices (corrections, backfills, adj_factor updates) alters the
+        date range (plus, since S2-T1, the per-stock external indicators plane)
+        as a cache key. When the fingerprint matches a previous materialization
+        for the same factor set + date range, the existing factor values are
+        reused and the run returns without recomputing. Any change to the
+        underlying prices (corrections, backfills, adj_factor updates) or to the
+        external indicators (value revisions, inserts, deletes) alters the
         fingerprint and auto-invalidates the cache for the affected range.
         """
         self._catalog.initialize()
 
-        # Data fingerprint = deterministic digest of silver_prices_1d content over
-        # the date range. Any re-ingestion or correction that changes a row's OHLCV
-        # / adj_factor / membership alters the digest, invalidating the cache for
-        # this feature set. (silver_prices_1d has no per-row updated_at, so the
-        # fingerprint is computed from actual content rather than a timestamp.)
+        # Data fingerprint = deterministic digest of ALL materialization inputs:
+        # silver_prices_1d content over the date range (any re-ingestion or
+        # correction that changes a row's OHLCV / adj_factor / membership alters
+        # the digest) plus, since S2-T1, the per-stock external indicators plane
+        # (value revisions / inserts / deletes). See _compute_data_fingerprint.
         fingerprint = self._compute_data_fingerprint(spec)
 
         # Deterministic cache key = factor set + date range + universe + data fingerprint.
@@ -120,10 +130,12 @@ class FactorMaterializer:
             dataset_version=spec.dataset_version,
         )
 
-        # Load fundamentals + daily valuation + corporate actions into ctx.extra
+        # Load fundamentals + daily valuation + corporate actions + per-stock
+        # external indicators into ctx.extra
         fundamentals = self._load_fundamentals(spec)
         valuation = self._load_valuation(spec)
         corporate_actions = self._load_corporate_actions(spec)
+        external_indicators = self._load_external_indicators(spec)
         extra = {}
         if not fundamentals.is_empty():
             extra["fundamentals"] = fundamentals
@@ -131,6 +143,8 @@ class FactorMaterializer:
             extra["valuation"] = valuation
         if not corporate_actions.is_empty():
             extra["corporate_actions"] = corporate_actions
+        if not external_indicators.is_empty():
+            extra["external"] = external_indicators
 
         feature_set = self._pipeline.run(prices, pipeline_spec, extra=extra)
 
@@ -153,16 +167,32 @@ class FactorMaterializer:
         return feature_set_version
 
     def _compute_data_fingerprint(self, spec: FactorMaterializationSpec) -> str:
-        """Deterministic content digest of silver_prices_1d over the date range.
+        """Deterministic content digest of all materialization inputs.
 
-        Combines a row count with order-independent sums of the OHLCV and adj_factor
-        values so the digest changes on any data correction, backfill, or
-        adj_factor update — while being insensitive to row insertion order. The
-        digest is computed inside DuckDB (a single cheap aggregation scan) rather
-        than shipping the full price frame to Python. silver_prices_1d has no
+        Prices part: digest of silver_prices_1d over the date range — combines a
+        row count with order-independent sums of the OHLCV and adj_factor values
+        so the digest changes on any data correction, backfill, or adj_factor
+        update — while being insensitive to row insertion order. The digest is
+        computed inside DuckDB (a single cheap aggregation scan) rather than
+        shipping the full price frame to Python. silver_prices_1d has no
         per-row ``updated_at`` column, so the fingerprint is derived from actual
         content rather than a modification timestamp.
+
+        External part (S2-T1 坑 1): digest of per-stock rows in
+        silver_external_indicators (count + value sum + distinct key count).
+        Without this, UPSERT-edited indicator values would keep hitting the
+        stale prices-only cache. Content-based (not MAX(available_date)-based)
+        because a value revision does not move available_date.
         """
+        prices_digest = self._prices_fingerprint(spec)
+        external_digest = self._external_indicators_fingerprint()
+        if external_digest == "none":
+            return prices_digest
+        combined = f"{prices_digest}|ext={external_digest}"
+        return hashlib.sha1(combined.encode("utf-8")).hexdigest()[:16]
+
+    def _prices_fingerprint(self, spec: FactorMaterializationSpec) -> str:
+        """Content digest of silver_prices_1d over the date range."""
         try:
             df = self._catalog.query(
                 """
@@ -191,6 +221,38 @@ class FactorMaterializer:
         parts = [f"{k}={r.get(k)}" for k in
                  ("row_count", "sum_close", "sum_open", "sum_high",
                   "sum_low", "sum_volume", "sum_adj")]
+        return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+    def _external_indicators_fingerprint(self) -> str:
+        """Content digest of per-stock external indicators (S2-T1 坑 1).
+
+        Covers the whole asset-level plane (not just keys referenced by this
+        spec): any value revision, row insert, or row delete changes the digest
+        and invalidates the cache — the conservative direction (a spurious
+        recompute is safe; serving stale factor values is not). Returns
+        ``"none"`` when the table is missing/empty, in which case the combined
+        fingerprint degrades to the prices-only digest (legacy compatibility
+        for catalogs without external indicators).
+        """
+        try:
+            df = self._catalog.query(
+                """
+                SELECT COUNT(*)                            AS row_count,
+                       SUM(COALESCE(value, 0.0))           AS sum_value,
+                       COUNT(DISTINCT indicator_key)       AS n_keys
+                FROM silver_external_indicators
+                WHERE asset_id != '__MARKET__'
+                """
+            )
+        except Exception as exc:  # table missing → no external inputs at all
+            logger.debug("No silver_external_indicators for fingerprint: %s", exc)
+            return "none"
+
+        if df.is_empty() or df["row_count"][0] == 0:
+            return "none"
+
+        r = df.row(0, named=True)
+        parts = [f"{k}={r.get(k)}" for k in ("row_count", "sum_value", "n_keys")]
         return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
     @staticmethod
@@ -305,6 +367,44 @@ class FactorMaterializer:
             df = df.with_columns(pl.col("ex_date").str.to_date())
         elif df["ex_date"].dtype != pl.Date:
             df = df.with_columns(pl.col("ex_date").cast(pl.Date))
+        return df
+
+    def _load_external_indicators(self, spec: FactorMaterializationSpec) -> pl.DataFrame:
+        """加载个股级外部指标 → ctx.extra['external']（S2-T1 identity factor 桥）。
+
+        PIT 语义（坑 2）：外部指标的披露延迟是真实的 — 可见性由
+        ``available_date <= spec.end_date`` 门控（而非 trade_date）；物化值
+        的日期对齐到数据自身的 ``trade_date`` 列。跨 source 修订按
+        ``arg_max(value, updated_at)`` 去重，与 datahub.external_loader 的
+        读取语义一致。市场级行（``__MARKET__`` 哨兵）排除 — D1-A 裁决市场级
+        走 regime，不进因子面。
+
+        Returns long-format DataFrame: (asset_id, trade_date, factor_name, value).
+        """
+        try:
+            df = self._catalog.query(
+                """
+                SELECT asset_id,
+                       trade_date,
+                       indicator_key AS factor_name,
+                       arg_max(value, updated_at) AS value
+                FROM silver_external_indicators
+                WHERE asset_id != '__MARKET__'
+                  AND available_date <= ?
+                  AND trade_date <= ?
+                GROUP BY asset_id, trade_date, indicator_key
+                """,
+                [spec.end_date.isoformat(), spec.end_date.isoformat()],
+            )
+        except Exception as exc:
+            logger.warning("Could not load silver_external_indicators: %s", exc)
+            return pl.DataFrame()
+        if df.is_empty():
+            return df
+        if df["trade_date"].dtype == pl.Utf8:
+            df = df.with_columns(pl.col("trade_date").str.to_date())
+        elif df["trade_date"].dtype != pl.Date:
+            df = df.with_columns(pl.col("trade_date").cast(pl.Date))
         return df
 
     def _load_fundamentals(self, spec: FactorMaterializationSpec) -> pl.DataFrame:

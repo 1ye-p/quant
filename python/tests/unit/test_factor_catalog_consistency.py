@@ -233,3 +233,22 @@ def test_custom_name_conflicts_builtin_rejected(catalog: StubCatalog) -> None:
         "SELECT COUNT(*) AS n FROM meta_custom_factors WHERE name = 'ret_20d'"
     )["n"][0]
     assert n == 0
+
+
+# ── 8. S2-T1：外部指标物化进 gold 后自动进 /available ────────────────────────
+
+def test_external_indicator_materialized_visible_in_available(
+    catalog: StubCatalog,
+) -> None:
+    """identity factor 桥的名单一致性：silver_external_indicators 的个股级
+    key 物化到 gold_factor_values 后，/available 无需任何注册即出现
+    （status='materialized'）。sort_factor / FactorSelector 只认这份名单。"""
+    catalog.execute(
+        "INSERT INTO gold_factor_values VALUES "
+        "('fsv_test', 'compass_active_cap', '2025-01-06', '000001.SZ', 1.2e10)"
+    )
+    result = _available(catalog)
+    names = {f["name"] for f in result["factors"]}
+    assert "compass_active_cap" in names
+    item = next(f for f in result["factors"] if f["name"] == "compass_active_cap")
+    assert item["status"] == "materialized"

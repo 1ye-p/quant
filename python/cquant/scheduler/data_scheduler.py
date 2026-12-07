@@ -13,6 +13,7 @@ Runs recurring jobs (all times CST):
   10. daily_valuation          — daily at 18:30 (post-close valuation update)
   11. quarterly_fundamentals   — daily at 19:00 (end-of-day fundamentals refresh)
   12. ext_indicator_refresh    — daily at 18:15 (builtin external indicators)
+  16. minute_ingest            — daily at 18:40 (T1-A minute bars → parquet lake)
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ _HOST_JOB_IDS = (
     "strategy_optimization",
     "ext_indicator_refresh",
     "catalog_backup",
+    "minute_ingest",
 )
 
 # Jobs only this host registers (the api host covers the ingest/refresh pair):
@@ -399,6 +401,55 @@ def _job_ext_indicator_refresh(catalog: Any) -> None:
     )
 
 
+def _job_minute_ingest(catalog: Any) -> None:
+    """T1-A: 分钟级增量回灌（iFinD → parquet 湖；锚定 manifest 后追加）。
+
+    就绪前置：``CQUANT_IFIND_REFRESH_TOKEN``（真实）或 ``CQUANT_IFIND_MOCK=1``
+    （离线验证）。两者皆无 → 显式 skipped 留痕（不硬失败：凭证到位前该
+    job 每天空转报错只会淹没日志；skipped 状态可查 _scheduler_runs）。
+    每日增量 ~160 万条（全市场 1m），配额预算默认 1000 万条/日（环境变量
+    ``CQUANT_MINUTE_INGEST_BUDGET`` 可调，与回灌任务共享周配额——R5）。
+    """
+    import os
+    from datetime import date as _date, timedelta as _timedelta
+
+    from cquant.datahub.connectors.ifind_http_connector import mock_from_env
+    from cquant.datahub.pipelines.minute_ingest import run_minute_ingest
+
+    mock = mock_from_env()
+    has_token = bool(os.environ.get("CQUANT_IFIND_REFRESH_TOKEN")
+                     or os.environ.get("IFIND_REFRESH_TOKEN"))
+    if not (mock or has_token):
+        logger.warning(
+            "DataScheduler: minute ingest skipped — 无 iFinD 凭证且未开 mock"
+            "（设 CQUANT_IFIND_REFRESH_TOKEN 或 CQUANT_IFIND_MOCK=1）"
+        )
+        try:  # best-effort 留痕（与 _record_run 同构）
+            catalog.execute(
+                "INSERT INTO _scheduler_runs VALUES (?, ?, ?)",
+                ["minute_ingest", datetime.now(tz=timezone.utc),
+                 "skipped_no_credentials"],
+            )
+        except Exception:
+            logger.debug("Failed to record minute_ingest skip", exc_info=True)
+        return
+
+    budget = os.environ.get("CQUANT_MINUTE_INGEST_BUDGET")
+    report = run_minute_ingest(
+        catalog,
+        start=_date.today() - _timedelta(days=5),  # 湖锚前移后此窗口自动收敛为增量
+        end=_date.today(),
+        freq="1m",
+        mock=mock or None,
+        quota_budget=int(budget) if budget else 10_000_000,
+    )
+    logger.info(
+        "DataScheduler: minute ingest %s — %s~%s rows=%s",
+        report.get("status"), report.get("start"), report.get("end"),
+        report.get("rows_written"),
+    )
+
+
 def _job_weekly_retrain(catalog: Any) -> None:
     """Weekly retrain: run the full automated ML pipeline."""
     logger.info("DataScheduler: weekly retrain started")
@@ -576,6 +627,17 @@ class DataScheduler:
             replace_existing=True,
         )
 
+        # 14. Minute ingest — daily at 18:40 (T1-A：收盘后分钟级增量，锚定
+        #     湖 manifest 后追加；频率待用户定，先用每日一档。凭证未配置时
+        #     显式 skipped 留痕，见 _job_minute_ingest）
+        sched.add_job(
+            self._run_minute_ingest,
+            CronTrigger(hour=18, minute=40, timezone=self._tz),
+            id="minute_ingest",
+            name="Minute Bar Ingest",
+            replace_existing=True,
+        )
+
         self._scheduler = sched
         self._running = True
         logger.info("DataScheduler started with %d jobs (tz=%s)", len(sched.get_jobs()), self._tz)
@@ -630,6 +692,7 @@ class DataScheduler:
             "quarterly-fundamentals": self._run_quarterly_fundamentals,
             "strategy-optimization": self._run_strategy_optimization,
             "ext-ind-refresh": self._run_ext_indicator_refresh,
+            "minute-ingest": self._run_minute_ingest,
         }
         fn = dispatch.get(task_name)
         if fn is None:
@@ -769,6 +832,16 @@ class DataScheduler:
         except Exception as exc:
             logger.error("External indicator refresh failed after retries: %s", exc)
             self._record_run("ext_indicator_refresh", "failure")
+
+    def _run_minute_ingest(self) -> None:
+        """T1-A 分钟级增量回灌（_job_minute_ingest 内处理 skipped 留痕）。"""
+        logger.info("Running minute ingest ...")
+        try:
+            _with_retry(_job_minute_ingest, self._catalog, max_retries=2)
+            self._record_run("minute_ingest")
+        except Exception as exc:
+            logger.error("Minute ingest failed after retries: %s", exc)
+            self._record_run("minute_ingest", "failure")
 
     def _record_run(self, job_id: str, status: str = "success") -> None:
         """Persist last-run metadata into the catalog (best-effort)."""

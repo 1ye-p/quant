@@ -152,6 +152,34 @@ def cmd_index_import(args: argparse.Namespace) -> None:
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
 
 
+def cmd_minute_ingest(args: argparse.Namespace) -> None:
+    """Handle 'minute-ingest' command (T1-A: iFinD 分钟级回灌 → parquet 湖).
+
+    mock/真实模式由 ``--mock`` 或 ``CQUANT_IFIND_MOCK`` 控制；真实模式需要
+    ``CQUANT_IFIND_REFRESH_TOKEN``。dry-run 只出估算报告（零 API 零写盘）。
+    """
+    import json
+
+    from cquant.datahub.pipelines.minute_ingest import run_minute_ingest
+
+    with _open_catalog(args.catalog, "minute-ingest") as catalog:
+        _ensure_schema(catalog)
+        report = run_minute_ingest(
+            catalog,
+            start=date.fromisoformat(args.start),
+            end=date.fromisoformat(args.end),
+            freq=args.freq,
+            symbols=(
+                [s.strip() for s in args.symbols.split(",") if s.strip()]
+                if args.symbols else None
+            ),
+            dry_run=args.dry_run,
+            mock=args.mock,
+            quota_budget=args.quota_budget,
+        )
+    print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+
+
 def cmd_bootstrap(args: argparse.Namespace) -> None:
     """Handle 'bootstrap' command."""
     from cquant.datahub.bootstrap import bootstrap_assets_from_tdx, bootstrap_calendar_from_tdx
@@ -775,6 +803,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fetch and report only — no writes",
     )
     index_import_parser.set_defaults(func=cmd_index_import)
+
+    # minute-ingest command (T1-A: iFinD → parquet 湖)
+    minute_ingest_parser = subparsers.add_parser(
+        "minute-ingest",
+        help="Backfill minute bars to the Parquet lake (iFinD THS_HF)",
+    )
+    minute_ingest_parser.add_argument("--start", required=True, help="Start date (YYYY-MM-DD)")
+    minute_ingest_parser.add_argument(
+        "--end",
+        required=True,
+        help="Backfill end date (YYYY-MM-DD)",
+    )
+    minute_ingest_parser.add_argument(
+        "--freq", default="1m", choices=["1m", "5m", "15m", "30m", "60m"],
+        help="Bar frequency (THS_HF Interval; default 1m)",
+    )
+    minute_ingest_parser.add_argument(
+        "--symbols",
+        help="Comma-separated cQuant asset_ids (e.g. SSE:600000,SZSE:000001); "
+        "default resolves the full market from the daily window",
+    )
+    minute_ingest_parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Estimation report only — zero API calls, zero writes",
+    )
+    minute_ingest_parser.add_argument(
+        "--mock", action="store_true",
+        help="Force mock mode (synthetic data; also CQUANT_IFIND_MOCK=1)",
+    )
+    minute_ingest_parser.add_argument(
+        "--quota-budget", type=int, default=None,
+        help="Weekly quota budget in rows for this run (default: full 150M)",
+    )
+    minute_ingest_parser.set_defaults(func=cmd_minute_ingest)
 
     # bootstrap command
     bootstrap_parser = subparsers.add_parser("bootstrap", help="Bootstrap metadata tables")

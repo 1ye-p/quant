@@ -242,6 +242,30 @@ export const datasetsApi = {
       { source_config: sourceConfig },
       { timeout: 130_000, ...config },
     ),
+
+  // ── Data-plane overview (S2-T2 management page) ─────────────────────────
+
+  /** Aggregated rows per indicator_key actually present in
+   *  silver_external_indicators (complements the catalog view). */
+  listExtIndData: (config?: RequestConfig) =>
+    api.get<{ items: ExtIndDataOverview[]; total: number }>(
+      '/datasets/external-indicators',
+      config,
+    ),
+
+  /** Tail rows of one key (trade_date desc) incl. available_date/updated_at. */
+  getExtIndDataPreview: (key: string, limit = 30, config?: RequestConfig) =>
+    api.get<ExtIndDataPreview>(
+      `/datasets/external-indicators/${encodeURIComponent(key)}/preview?limit=${limit}`,
+      config,
+    ),
+
+  /** Delete the key's DATA rows (catalog row preserved). */
+  deleteExtIndData: (key: string, config?: RequestConfig) =>
+    api.delete<{ deleted: string; rows_deleted: number; catalog_preserved: boolean }>(
+      `/datasets/external-indicators/${encodeURIComponent(key)}`,
+      config,
+    ),
 }
 
 /** Extract the backend's stage-tagged 400 detail shape
@@ -449,4 +473,44 @@ export interface ExtIndTestResult {
     rows_parsed: number
     field_map_hit: boolean
   }
+}
+
+
+// ── Data-plane overview types (S2-T2) ──────────────────────────────────────
+
+/** One aggregated indicator_key row from GET /external-indicators (actual data
+ *  present in silver_external_indicators; catalog fields are LEFT-JOINed and
+ *  may be null for orphaned data). */
+export interface ExtIndDataOverview {
+  indicator_key: string
+  /** market = only __MARKET__ rows (regime-only, D1-A) / per_stock = identity
+   *  factor plane (S2-T1 bridge). */
+  level: 'market' | 'per_stock'
+  row_count: number
+  asset_count: number
+  per_stock_assets: number
+  first_date: string | null
+  last_date: string | null
+  latest_value: number | null
+  latest_trade_date: string | null
+  source_type: 'csv' | 'custom_http' | 'builtin' | null
+  source_name: string | null
+  display_name: string | null
+  enabled: boolean | null
+}
+
+/** GET /external-indicators/{key}/preview response row. */
+export interface ExtIndDataPreviewRow {
+  source: string
+  asset_id: string
+  trade_date: string
+  value: number | null
+  available_date: string | null
+  updated_at: string | null
+}
+
+export interface ExtIndDataPreview {
+  indicator_key: string
+  items: ExtIndDataPreviewRow[]
+  total: number
 }

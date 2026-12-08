@@ -36,6 +36,9 @@ export type {
   CustomHTTPSourceConfig,
   ExtIndCustomCreateBody,
   ExtIndTestResult,
+  ExtIndDataOverview,
+  ExtIndDataPreview,
+  ExtIndDataPreviewRow,
 } from './api/datasets'
 
 export { dashboardApi } from './api/dashboard'

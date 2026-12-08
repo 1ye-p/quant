@@ -486,7 +486,8 @@
         "selected_group": "已选因子",
         "status_materialized": "已物化",
         "status_custom": "自定义",
-        "no_matches": "无匹配因子"
+        "no_matches": "无匹配因子",
+        "status_external": "外部"
       },
       "factor_help_panel": {
         "close": "关闭",
@@ -3084,6 +3085,14 @@
           "inserted": "新写入",
           "deduped": "去重/更新",
           "skipped": "跳过"
+        },
+        "guide": {
+          "market_title": "导入成功：市场级指标",
+          "market_desc": "「{{key}}」已按市场级导入（__MARKET__）。在策略 DSL 的 regime 中用 indicator_key 引用它（PIT 按 available_date 门控）：",
+          "market_example": "regime:\n  mode: switch\n  indicators:\n    sent: {{key}}\n  states:\n    - risk_on:\n        enter_when: \"pct_change(sent, 1) >= 0.02\"\n        position_scale: 1.0",
+          "stock_title": "导入成功：个股级指标",
+          "stock_desc": "「{{key}}」已按个股级导入。到「因子研究」页物化该因子后，即可作为 sort_factor、打分因子或 ML 特征使用：",
+          "stock_example": "# StaticTopN 策略\nsort_factor: {{key}}\n\n# 物化：因子研究 → 因子选择 → 勾选 {{key}} → 物化"
         }
       },
       "extInd": {
@@ -3093,7 +3102,8 @@
           "catalog": "指标列表",
           "import": "CSV 导入",
           "builtin": "内置目录",
-          "custom": "自定义源"
+          "custom": "自定义源",
+          "data": "数据总览"
         },
         "catalog": {
           "total": "共 {{count}} 个指标",
@@ -3256,6 +3266,68 @@
             "save_failed": "保存失败",
             "duplicate": "指标键已存在（409）：请更换 indicator_key，或返回列表编辑已有条目",
             "load_failed": "加载配置失败"
+          },
+          "created_banner": "已创建 {{key}}——目录行已保存，但还没有数据。",
+          "created_hint": "立即拉取一次数据，或到「数据总览」查看拉取历史与管理。",
+          "fetch_now": "立即拉取数据",
+          "manage_data": "数据总览与拉取历史",
+          "dismiss_banner": "知道了"
+        },
+        "data": {
+          "total": "共 {{count}} 个指标（数据表实际内容）",
+          "empty": "暂无外部指标数据——请先在「快速开始」导入或启用内置指标",
+          "level": "级别",
+          "level_market": "市场级",
+          "level_per_stock": "个股级",
+          "level_market_hint": "仅含 __MARKET__ 行：用于策略 DSL 的 regime 择时，不进因子面",
+          "level_per_stock_hint": "含个股行：物化后自动注册为 identity factor，可作 sort_factor / 因子组合 / ML 特征",
+          "assets": "个股数",
+          "rows": "行数",
+          "coverage": "覆盖范围",
+          "latest": "最新值",
+          "refresh": "刷新",
+          "runs": "拉取历史",
+          "preview": "预览",
+          "preview_title": "数据预览：{{key}}（最新 30 行）",
+          "preview_hint": "available_date 晚于 trade_date 表示有披露延迟（PIT 口径），回测中按 available_date 门控可见性",
+          "delete_title": "删除数据：{{key}}",
+          "delete_message": "将删除该指标的全部数据行。",
+          "delete_hint": "目录行（配置）保留；个股级 key 删除后立即退出因子面。已物化的因子值不会自动回滚。",
+          "delete_confirm": "删除数据行",
+          "runs_title": "拉取历史：{{key}}",
+          "runs_empty": "暂无拉取记录",
+          "toast": {
+            "deleted": "已删除 {{key}} 的 {{count}} 行数据",
+            "delete_failed": "删除数据失败",
+            "refreshed": "刷新完成（{{ok}} 个指标成功）",
+            "refresh_partial": "部分成功：{{ok}} 成功 / {{failed}} 失败",
+            "refresh_failed": "刷新失败"
+          },
+          "refetch": "刷新列表"
+        },
+        "quickstart": {
+          "title": "快速开始：接入一个外部指标",
+          "subtitle": "三步完成：选择源类型 → 配置并预览 → 导入后在策略中使用",
+          "csv_title": "CSV 文件上传",
+          "csv_desc": "指南针/Wind 等导出的 CSV：映射日期、数值、可选股票代码列。不映射股票列即为市场级指标。",
+          "csv_cta": "上传 CSV",
+          "http_title": "HTTP API 拉取",
+          "http_desc": "配置 URL 模板、认证头与 JSON 提取规则，可先测试连接再保存，支持定时刷新。",
+          "http_cta": "配置 API 源",
+          "builtin_title": "内置指标库",
+          "builtin_desc": "两融余额、北向资金、SHIBOR 等 12 个内置指标，一键启用并自动回填历史。",
+          "builtin_cta": "浏览内置指标",
+          "guide_toggle": "如何在策略中使用？",
+          "dismiss": "关闭快速开始",
+          "reopen": "显示快速开始",
+          "guide": {
+            "title": "外部指标使用指南",
+            "market_title": "市场级指标 → 择时（regime）",
+            "market_desc": "市场级指标（未映射股票列）在策略 DSL 的 regime 中引用，按 available_date 严守 PIT：",
+            "market_example": "regime:\n  mode: switch\n  indicators:\n    sent: my_market_indicator   # 你的 indicator_key\n  states:\n    - risk_on:\n        enter_when: \"pct_change(sent, 1) >= 0.02\"\n        position_scale: 1.0\n    - risk_off:\n        enter_when: \"pct_change(sent, 1) <= -0.02\"\n        position_scale: 0.3",
+            "stock_title": "个股级指标 → 选股因子",
+            "stock_desc": "个股级指标（映射了股票列）物化后自动成为因子「{{key}}」，可直接用于排序、打分与组合：",
+            "stock_example": "# 策略 sort_factor 直接填 indicator_key\nsort_factor: my_stock_indicator\n\n# 或在因子研究中物化后查看 IC / 分层收益\n# 「因子研究」页 → 选择因子 → IC 计算"
           }
         }
       }

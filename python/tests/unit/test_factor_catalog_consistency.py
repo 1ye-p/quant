@@ -195,14 +195,14 @@ def test_materialized_cache_ttl(catalog: StubCatalog, monkeypatch: pytest.Monkey
 
     catalog.query = counting_query  # type: ignore[method-assign]
 
-    _, m1, _ = factors_routes._factor_catalog_state(catalog)
-    _, m2, _ = factors_routes._factor_catalog_state(catalog)
+    _, m1, _, _ = factors_routes._factor_catalog_state(catalog)
+    _, m2, _, _ = factors_routes._factor_catalog_state(catalog)
     assert counter["n"] == 1, "TTL 内第二次调用不应重查 DISTINCT"
     assert m1 == m2 and "ret_20d" in m1
 
     # 失效后重查
     factors_routes._invalidate_factors_cache()
-    _, m3, _ = factors_routes._factor_catalog_state(catalog)
+    _, m3, _, _ = factors_routes._factor_catalog_state(catalog)
     assert counter["n"] == 2, "失效后应重新查询"
     assert m3 == m1
 

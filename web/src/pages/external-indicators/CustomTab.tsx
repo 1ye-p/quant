@@ -15,7 +15,7 @@
  *   server-side and never round-trip to the browser (backend redact_config).
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -295,7 +295,16 @@ function StageErrorBanner({ stage, message }: { stage: string | null; message: s
   )
 }
 
-export function CustomTab() {
+export function CustomTab({
+  openCreateToken = 0,
+  onManageData,
+}: {
+  /** Bumped by the host page (quick-start 'http' card) to open the create
+   *  form. Initial 0 is ignored so mounting alone doesn't reset the view. */
+  openCreateToken?: number
+  /** Navigate to the data-overview tab (post-create guidance link). */
+  onManageData?: () => void
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
@@ -312,6 +321,9 @@ export function CustomTab() {
    *  source_config when the current build differs from this. */
   const [configSnapshot, setConfigSnapshot] = useState('')
   const [loadingEdit, setLoadingEdit] = useState(false)
+  /** S2-T2: key of the just-created source — drives the post-create
+   *  guidance card (refresh now / manage data). */
+  const [lastCreated, setLastCreated] = useState<string | null>(null)
 
   const [testResult, setTestResult] = useState<ExtIndTestResult | null>(null)
   const [testError, setTestError] = useState<{ stage: string | null; message: string } | null>(null)
@@ -328,6 +340,12 @@ export function CustomTab() {
     setConfigSnapshot('')
     resetFeedback()
   }
+
+  // Quick-start entry: token bump opens the create form
+  useEffect(() => {
+    if (openCreateToken > 0) startCreate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCreateToken])
 
   const resetFeedback = () => {
     setTestResult(null)
@@ -419,6 +437,7 @@ export function CustomTab() {
     onSuccess: () => {
       toast.success(t('page.datasets.extInd.custom.toast.saved'))
       invalidateCatalog()
+      if (mode === 'create') setLastCreated(form.indicatorKey.trim())
       setMode('idle')
       setEditKey('')
     },
@@ -439,6 +458,25 @@ export function CustomTab() {
         toast.error(`${t('page.datasets.extInd.custom.toast.save_failed')}: ${err.message}`)
       }
     },
+  })
+
+  /** Post-create first fetch (S2-T2 "跳转到 refresh 管理"): manual refresh of
+   *  the just-created key — catalog rows start with zero data until fetched. */
+  const firstFetchMutation = useMutation({
+    mutationFn: (key: string) => datasetsApi.refreshExtIndicators({ keys: [key] }),
+    onSuccess: summary => {
+      const failed = summary.error ?? 0
+      if (failed > 0) {
+        toast.warning(t('page.datasets.extInd.data.toast.refresh_partial', {
+          ok: summary.ok ?? 0, failed,
+        }))
+      } else {
+        toast.success(t('page.datasets.extInd.data.toast.refreshed', { ok: summary.ok ?? 0 }))
+      }
+      invalidateCatalog()
+    },
+    onError: (e: Error) =>
+      toast.error(`${t('page.datasets.extInd.data.toast.refresh_failed')}: ${e.message}`),
   })
 
   const handleSave = () => {
@@ -471,6 +509,38 @@ export function CustomTab() {
   if (mode === 'idle') {
     return (
       <div className="space-y-3">
+        {lastCreated && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 space-y-2">
+            <p className="text-sm text-blue-800">
+              {t('page.datasets.extInd.custom.created_banner', { key: lastCreated })}
+            </p>
+            <p className="text-xs text-blue-600">
+              {t('page.datasets.extInd.custom.created_hint')}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                className="btn-primary text-xs"
+                disabled={firstFetchMutation.isPending}
+                onClick={() => firstFetchMutation.mutate(lastCreated)}
+              >
+                {firstFetchMutation.isPending
+                  ? t('common.loading')
+                  : t('page.datasets.extInd.custom.fetch_now')}
+              </button>
+              {onManageData && (
+                <button className="btn-secondary text-xs" onClick={onManageData}>
+                  {t('page.datasets.extInd.custom.manage_data')}
+                </button>
+              )}
+              <button
+                className="text-xs text-blue-600 hover:underline self-center"
+                onClick={() => setLastCreated(null)}
+              >
+                {t('page.datasets.extInd.custom.dismiss_banner')}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-between">
           <span className="text-xs text-gray-500">
             {t('page.datasets.extInd.custom.total', { count: customRows.length })}

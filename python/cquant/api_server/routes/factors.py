@@ -332,11 +332,57 @@ def _get_materialized_names(catalog) -> set:
     return materialized
 
 
-def _factor_catalog_state(catalog) -> tuple[dict, set, list[dict]]:
-    """单一事实源：因子目录状态（注册表 + 已物化 + 自定义）。
+# 个股级外部指标可见性信息（S2-T2 徽标）的短 TTL 缓存：与 materialized
+# 集合同策略——silver_external_indicators 是大表时不逐请求 DISTINCT。
+_external_info_cache: tuple[float, dict] | None = None  # (monotonic_ts, info)
 
-    /available 与 /definitions 共用此函数，消除三套名单漂移。
-    Returns (builtin_by_name, materialized_names, custom_rows).
+
+def _get_external_factor_info(catalog) -> dict[str, dict]:
+    """个股级外部指标 → identity factor 可见性信息（S2-T2 外部徽标数据源）。
+
+    只收 ``asset_id != '__MARKET__'`` 的 key：市场级行走 regime，不进因子面
+    （D1-A 裁决，勿开倒车）。返回 ``{indicator_key: {source_type, source_name,
+    display_name}}``；目录行缺失的 key（裸数据行）source_type 为 None。
+    """
+    global _external_info_cache
+    ttl = _materialized_cache_ttl()
+    if ttl > 0:
+        cached = _external_info_cache
+        if cached is not None and (time.monotonic() - cached[0]) < ttl:
+            return cached[1]
+
+    info: dict[str, dict] = {}
+    try:
+        df = catalog.query(
+            "SELECT DISTINCT e.indicator_key AS k, "
+            "c.source_type AS st, c.source_name AS sn, c.display_name AS dn "
+            "FROM silver_external_indicators e "
+            "LEFT JOIN silver_external_indicator_catalog c "
+            "ON e.indicator_key = c.indicator_key "
+            "WHERE e.asset_id != '__MARKET__'"
+        )
+        if not df.is_empty():
+            for r in df.to_dicts():
+                info[r["k"]] = {
+                    "source_type": r["st"],
+                    "source_name": r["sn"],
+                    "display_name": r["dn"],
+                }
+    except Exception as exc:
+        logger.debug("silver_external_indicators unavailable: %s", exc)
+
+    if ttl > 0:
+        _external_info_cache = (time.monotonic(), info)
+    return info
+
+
+def _factor_catalog_state(catalog) -> tuple[dict, set, list[dict], dict]:
+    """单一事实源：因子目录状态（注册表 + 已物化 + 自定义 + 外部指标）。
+
+    /available 与 /definitions 共用此函数，消除名单漂移。
+    Returns (builtin_by_name, materialized_names, custom_rows, external_info)。
+    external_info 已剔除与内置/自定义同名的 key（冲突时注册表面优先，
+    外部指标 key 遵循 [a-z_0-9]+ 与内置因子的潜在撞名不做外部标注）。
     """
     from cquant.factorlab.factors import BUILTIN_FACTORS
 
@@ -357,13 +403,20 @@ def _factor_catalog_state(catalog) -> tuple[dict, set, list[dict]]:
     except Exception as exc:
         logger.debug("meta_custom_factors unavailable: %s", exc)
 
-    return builtin_by_name, materialized, custom_rows
+    # 个股级外部指标（S2-T2）：identity factor 桥的可见性面
+    external_info = {
+        k: v
+        for k, v in _get_external_factor_info(catalog).items()
+        if k not in builtin_by_name and k not in {r["name"] for r in custom_rows}
+    }
+
+    return builtin_by_name, materialized, custom_rows, external_info
 
 
 @router.get("/definitions")
 async def factor_definitions(catalog: CatalogDep) -> dict:
-    """列出所有可用因子定义（内置 + 自定义，与 /available 同源）。"""
-    builtin_by_name, _, custom_rows = _factor_catalog_state(catalog)
+    """列出所有可用因子定义（内置 + 自定义 + 外部指标，与 /available 同源）。"""
+    builtin_by_name, _, custom_rows, external_info = _factor_catalog_state(catalog)
 
     items = [
         {"name": f.name, "description": f.description, "tags": f.tags, "source": "builtin"}
@@ -377,6 +430,15 @@ async def factor_definitions(catalog: CatalogDep) -> dict:
             "source": "custom",
             "factor_id": row["factor_id"],
             "expression": row["expression"],
+        })
+    # 外部指标（S2-T2）：IC 评估等消费 /definitions 的选因子面需要能看到它们
+    for key, meta in sorted(external_info.items()):
+        items.append({
+            "name": key,
+            "description": meta.get("display_name") or f"外部指标（identity）: {key}",
+            "tags": ["external"],
+            "source": "external",
+            "source_type": meta.get("source_type"),
         })
 
     return {"items": items, "total": len(items)}
@@ -1251,9 +1313,11 @@ _factors_cache: dict | None = None
 
 
 def _invalidate_factors_cache() -> None:
-    """自定义因子 CRUD 后清空静态描述缓存与已物化集合缓存，使下次请求重新装配。"""
-    global _factors_cache, _materialized_cache
+    """自定义因子 CRUD / 外部指标数据写操作后清空静态描述、已物化集合与
+    外部指标可见性缓存，使下次请求重新装配。"""
+    global _factors_cache, _materialized_cache, _external_info_cache
     _factors_cache = None
+    _external_info_cache = None
     with _materialized_cache_lock:
         _materialized_cache = None
 
@@ -1288,15 +1352,16 @@ async def list_available_factors(catalog: CatalogDep) -> dict:
     """返回可用因子 = 已物化 ∪ 可注册（内置注册表）∪ 自定义（C3 一致性）。
 
     - ``factors`` / ``items``: 可运行因子（cQuant 命名），带 ``status``
-      （materialized=已有值 / ready=注册表可跑）和 ``is_custom`` 标注。
+      （materialized=已有值 / ready=注册表可跑 / external=外部指标 identity
+      factor）和 ``is_custom`` / ``is_external`` 标注。
     - ``reference_factors``: Alpha360 描述层参考名单（仅描述用，status=reference，
       不进默认选择列表）。
 
     保持既有 ``factors`` + ``categories`` 响应 shape 兼容（前端按 name 渲染）。
     """
-    builtin_by_name, materialized, custom_rows = _factor_catalog_state(catalog)
+    builtin_by_name, materialized, custom_rows, external_info = _factor_catalog_state(catalog)
     custom_by_name = {r["name"]: r for r in custom_rows}
-    runnable = set(builtin_by_name) | materialized | set(custom_by_name)
+    runnable = set(builtin_by_name) | materialized | set(custom_by_name) | set(external_info)
 
     desc_map = _load_description_map()
 
@@ -1315,22 +1380,37 @@ async def list_available_factors(catalog: CatalogDep) -> dict:
     for name in sorted(runnable):
         factor = builtin_by_name.get(name)
         custom_row = custom_by_name.get(name)
+        external_meta = external_info.get(name)
         if custom_row is not None:
             category = "自定义因子"
             fallback = custom_row.get("description") or f"自定义: {custom_row['expression'][:40]}"
+        elif external_meta is not None:
+            # S2-T2：外部指标独立分组 + 「外部」徽标（用户痛点：分不清数据来源）
+            category = "外部指标"
+            fallback = external_meta.get("display_name") or f"外部指标（identity）: {name}"
         else:
             category = (desc_map.get(name, {}) or {}).get("category") or (
                 factor.tags[0] if factor is not None and factor.tags else "未分类"
             )
             fallback = factor.description if factor is not None else ""
+        if external_meta is not None:
+            status = "external"
+        else:
+            status = "materialized" if name in materialized else "ready"
         item = {
             "name": name,
             "label_en": name,
             "category": category,
-            "status": "materialized" if name in materialized else "ready",
+            "status": status,
             "is_custom": custom_row is not None,
             **_desc_fields(name, fallback),
         }
+        if external_meta is not None:
+            item["is_external"] = True
+            item["source_type"] = external_meta.get("source_type")
+            item["source_name"] = external_meta.get("source_name")
+            # external 因子也想知道是否已物化（前端双徽标：外部 + 已物化）
+            item["materialized"] = name in materialized
         items.append(item)
         category_map.setdefault(category, []).append(name)
 

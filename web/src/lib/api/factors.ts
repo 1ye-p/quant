@@ -22,8 +22,15 @@ export interface AvailableFactor {
   formula: string
   economic_meaning: string
   use_case: string
-  status?: 'materialized' | 'ready' | 'reference'
+  /** S2-T2: 'external' = 个股级外部指标 identity factor（来自
+   *  silver_external_indicators，「外部」徽标数据源）。 */
+  status?: 'materialized' | 'ready' | 'reference' | 'external'
   is_custom?: boolean
+  is_external?: boolean
+  /** external 因子专用：是否已物化进 gold_factor_values（双徽标：外部+已物化） */
+  materialized?: boolean
+  source_type?: 'csv' | 'custom_http' | 'builtin' | null
+  source_name?: string | null
 }
 
 export interface FactorCategory {

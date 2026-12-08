@@ -238,6 +238,25 @@ export function ExternalIndicatorsImportPage({ embedded = false, onImported }: P
               {report.warnings.map((w, i) => <div key={i}>{w}</div>)}
             </div>
           )}
+
+          {/* S2-T2: post-import usage guide — market vs per-stock next steps */}
+          <div className="border-t border-gray-100 pt-3 space-y-2">
+            <p className="text-sm font-medium text-gray-700">
+              {assetCol
+                ? t('page.datasets.ext_ind.guide.stock_title')
+                : t('page.datasets.ext_ind.guide.market_title')}
+            </p>
+            <p className="text-xs text-gray-500">
+              {assetCol
+                ? t('page.datasets.ext_ind.guide.stock_desc', { key: indicatorKey.trim() })
+                : t('page.datasets.ext_ind.guide.market_desc', { key: indicatorKey.trim() })}
+            </p>
+            <pre className="text-[10px] bg-gray-50 border rounded p-2 overflow-x-auto leading-relaxed">
+              {assetCol
+                ? t('page.datasets.ext_ind.guide.stock_example', { key: indicatorKey.trim() })
+                : t('page.datasets.ext_ind.guide.market_example', { key: indicatorKey.trim() })}
+            </pre>
+          </div>
         </div>
       )}
     </div>

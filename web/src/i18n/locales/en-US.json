@@ -486,7 +486,8 @@
         "selected_group": "Selected factors",
         "status_materialized": "Materialized",
         "status_custom": "Custom",
-        "no_matches": "No matching factors"
+        "no_matches": "No matching factors",
+        "status_external": "External"
       },
       "factor_help_panel": {
         "close": "Close",
@@ -3084,6 +3085,14 @@
           "inserted": "Inserted",
           "deduped": "Deduped/updated",
           "skipped": "Skipped"
+        },
+        "guide": {
+          "market_title": "Imported: market-level indicator",
+          "market_desc": "\"{{key}}\" imported as market-level (__MARKET__). Reference it by indicator_key in the strategy DSL regime (PIT-gated by available_date):",
+          "market_example": "regime:\n  mode: switch\n  indicators:\n    sent: {{key}}\n  states:\n    - risk_on:\n        enter_when: \"pct_change(sent, 1) >= 0.02\"\n        position_scale: 1.0",
+          "stock_title": "Imported: per-stock indicator",
+          "stock_desc": "\"{{key}}\" imported as per-stock. Materialize it in Factor Research, then use it as sort_factor, a scoring factor or an ML feature:",
+          "stock_example": "# StaticTopN strategy\nsort_factor: {{key}}\n\n# Materialize: Factor Research → factor selection → check {{key}} → materialize"
         }
       },
       "extInd": {
@@ -3093,7 +3102,8 @@
           "catalog": "Indicators",
           "import": "CSV Import",
           "builtin": "Built-in Catalog",
-          "custom": "Custom Sources"
+          "custom": "Custom Sources",
+          "data": "Data Overview"
         },
         "catalog": {
           "total": "{{count}} indicator(s)",
@@ -3256,6 +3266,68 @@
             "save_failed": "Save failed",
             "duplicate": "Indicator key already exists (409): pick another key or edit the existing row",
             "load_failed": "Failed to load config"
+          },
+          "created_banner": "Created {{key}} — the catalog row is saved, but there is no data yet.",
+          "created_hint": "Fetch data now, or open Data Overview for run history and management.",
+          "fetch_now": "Fetch Data Now",
+          "manage_data": "Data Overview & Run History",
+          "dismiss_banner": "Got it"
+        },
+        "data": {
+          "total": "{{count}} indicator(s) with actual data rows",
+          "empty": "No external indicator data yet — import via Quick Start or enable a built-in indicator",
+          "level": "Level",
+          "level_market": "Market",
+          "level_per_stock": "Per-stock",
+          "level_market_hint": "__MARKET__ rows only: consumed by strategy DSL regime timing, never enters the factor plane",
+          "level_per_stock_hint": "Contains per-stock rows: auto-registered as an identity factor once materialized (sort_factor / composites / ML features)",
+          "assets": "Stocks",
+          "rows": "Rows",
+          "coverage": "Coverage",
+          "latest": "Latest",
+          "refresh": "Refresh",
+          "runs": "Run History",
+          "preview": "Preview",
+          "preview_title": "Data preview: {{key}} (latest 30 rows)",
+          "preview_hint": "available_date later than trade_date means disclosure lag (PIT); backtests gate visibility by available_date",
+          "delete_title": "Delete data: {{key}}",
+          "delete_message": "This removes ALL data rows of this indicator.",
+          "delete_hint": "The catalog row (config) is preserved; per-stock keys leave the factor plane immediately. Materialized factor values are NOT rolled back automatically.",
+          "delete_confirm": "Delete data rows",
+          "runs_title": "Refresh runs: {{key}}",
+          "runs_empty": "No refresh runs yet",
+          "toast": {
+            "deleted": "Deleted {{count}} data rows of {{key}}",
+            "delete_failed": "Failed to delete data",
+            "refreshed": "Refresh completed ({{ok}} indicator(s) ok)",
+            "refresh_partial": "Partial success: {{ok}} ok / {{failed}} failed",
+            "refresh_failed": "Refresh failed"
+          },
+          "refetch": "Refresh List"
+        },
+        "quickstart": {
+          "title": "Quick Start: bring in an external indicator",
+          "subtitle": "Three steps: pick a source type → configure & preview → use it in strategies",
+          "csv_title": "CSV Upload",
+          "csv_desc": "CSV exported from Compass/Wind/etc.: map date, value and an optional stock-code column. Omit the stock column for a market-level indicator.",
+          "csv_cta": "Upload CSV",
+          "http_title": "HTTP API Source",
+          "http_desc": "Configure a URL template, auth headers and JSON extraction rules; test the connection before saving. Supports scheduled refresh.",
+          "http_cta": "Configure API Source",
+          "builtin_title": "Built-in Library",
+          "builtin_desc": "Margin balance, north-bound flow, SHIBOR and 9 more built-in indicators — one click to enable with automatic backfill.",
+          "builtin_cta": "Browse Built-ins",
+          "guide_toggle": "How to use in strategies?",
+          "dismiss": "Dismiss quick start",
+          "reopen": "Show quick start",
+          "guide": {
+            "title": "External Indicator Usage Guide",
+            "market_title": "Market-level → timing (regime)",
+            "market_desc": "Market-level indicators (no stock column mapped) are referenced in the strategy DSL regime, PIT-gated by available_date:",
+            "market_example": "regime:\n  mode: switch\n  indicators:\n    sent: my_market_indicator   # your indicator_key\n  states:\n    - risk_on:\n        enter_when: \"pct_change(sent, 1) >= 0.02\"\n        position_scale: 1.0\n    - risk_off:\n        enter_when: \"pct_change(sent, 1) <= -0.02\"\n        position_scale: 0.3",
+            "stock_title": "Per-stock → selection factor",
+            "stock_desc": "Per-stock indicators (stock column mapped) become the factor \"{{key}}\" once materialized — usable for sorting, scoring and composites:",
+            "stock_example": "# Use indicator_key directly as sort_factor\nsort_factor: my_stock_indicator\n\n# Or materialize in Factor Research to inspect IC / quintile returns"
           }
         }
       }

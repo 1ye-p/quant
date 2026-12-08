@@ -452,4 +452,8 @@ class TestFactorsAvailableVisibility:
             "/factors/available 应含物化后的外部指标（名单一致性 3-2 防线）"
         )
         item = next(f for f in result["factors"] if f["name"] == "compass_active_cap")
-        assert item["status"] in ("materialized", "ready")
+        # S2-T2 起外部指标统一标注 status='external'（徽标语义），物化状态
+        # 另由 item['materialized'] 报告
+        assert item["status"] == "external"
+        assert item["is_external"] is True
+        assert item["materialized"] is True

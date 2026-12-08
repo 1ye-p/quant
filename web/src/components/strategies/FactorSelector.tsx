@@ -42,14 +42,14 @@ export function FactorSelector({ selected, onChange }: FactorSelectorProps) {
     (factor.label_zh ?? '').includes(normalizedSearch) ||
     (factor.label_en ?? '').toLowerCase().includes(normalizedSearch)
 
-  /** 组内排序：已选置顶 → 已物化优先 → 名称。 */
+  /** 组内排序：已选置顶 → 有数据优先（已物化/外部）→ 名称。 */
   const sortFactors = (factors: AvailableFactor[]) =>
     [...factors].sort((a, b) => {
       const aSel = selected.includes(a.name) ? 0 : 1
       const bSel = selected.includes(b.name) ? 0 : 1
       if (aSel !== bSel) return aSel - bSel
-      const aMat = a.status === 'materialized' ? 0 : 1
-      const bMat = b.status === 'materialized' ? 0 : 1
+      const aMat = a.status === 'materialized' || a.status === 'external' ? 0 : 1
+      const bMat = b.status === 'materialized' || b.status === 'external' ? 0 : 1
       if (aMat !== bMat) return aMat - bMat
       return a.name.localeCompare(b.name)
     })
@@ -137,6 +137,19 @@ export function FactorSelector({ selected, onChange }: FactorSelectorProps) {
             {factor.status === 'materialized' && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-100 text-green-700">
                 {t('component.strategies.factor_selector.status_materialized')}
+              </span>
+            )}
+            {(factor.status === 'external' && factor.materialized) && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-100 text-green-700">
+                {t('component.strategies.factor_selector.status_materialized')}
+              </span>
+            )}
+            {factor.is_external && (
+              <span
+                className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700"
+                title={factor.source_name ?? undefined}
+              >
+                {t('component.strategies.factor_selector.status_external')}
               </span>
             )}
             {factor.is_custom && (

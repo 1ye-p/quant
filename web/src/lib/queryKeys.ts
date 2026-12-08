@@ -8,6 +8,8 @@ export const queryKeys = {
     compare: (a: string, b: string) => ['datasets', 'compare', a, b] as const,
     extIndCatalog: ['datasets', 'ext-ind-catalog'] as const,
     extIndBuiltins: ['datasets', 'ext-ind-builtins'] as const,
+    extIndData: ['datasets', 'ext-ind-data'] as const,
+    extIndDataPreview: (key: string) => ['datasets', 'ext-ind-data', 'preview', key] as const,
     extIndRuns: (key: string, limit: number) => ['datasets', 'ext-ind-runs', key, limit] as const,
   },
   backtests: {

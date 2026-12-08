@@ -14,6 +14,9 @@ const {
   getExtIndCatalogMock,
   patchExtIndCatalogMock,
   deleteExtIndCatalogMock,
+  listExtIndDataMock,
+  getExtIndDataPreviewMock,
+  deleteExtIndDataMock,
 } = vi.hoisted(() => ({
   listExtIndBuiltinsMock: vi.fn(),
   enableExtIndBuiltinMock: vi.fn(),
@@ -24,6 +27,68 @@ const {
   getExtIndCatalogMock: vi.fn(),
   patchExtIndCatalogMock: vi.fn(),
   deleteExtIndCatalogMock: vi.fn(),
+  listExtIndDataMock: vi.fn().mockResolvedValue({
+    total: 2,
+    items: [
+      {
+        indicator_key: 'margin_balance',
+        level: 'per_stock' as const,
+        row_count: 60,
+        asset_count: 6,
+        per_stock_assets: 6,
+        first_date: '2026-09-01',
+        last_date: '2026-09-30',
+        latest_value: 123.45,
+        latest_trade_date: '2026-09-30',
+        source_type: 'csv' as const,
+        source_name: 'manual',
+        display_name: '两融余额',
+        enabled: true,
+      },
+      {
+        indicator_key: 'north_flow',
+        level: 'market' as const,
+        row_count: 30,
+        asset_count: 1,
+        per_stock_assets: 0,
+        first_date: '2026-09-01',
+        last_date: '2026-09-30',
+        latest_value: 88.8,
+        latest_trade_date: '2026-09-30',
+        source_type: 'custom_http' as const,
+        source_name: 'nbp',
+        display_name: '北向资金',
+        enabled: true,
+      },
+    ],
+  }),
+  getExtIndDataPreviewMock: vi.fn().mockResolvedValue({
+    indicator_key: 'north_flow',
+    total: 2,
+    items: [
+      {
+        source: 'nbp',
+        asset_id: '__MARKET__',
+        trade_date: '2026-09-30',
+        value: 88.8,
+        available_date: '2026-10-01',
+        updated_at: '2026-10-01T02:00:00+00:00',
+      },
+      {
+        source: 'nbp',
+        asset_id: '__MARKET__',
+        trade_date: '2026-09-29',
+        value: 77.7,
+        available_date: '2026-09-30',
+        updated_at: '2026-09-30T02:00:00+00:00',
+      },
+    ],
+  }),
+  deleteExtIndDataMock: vi.fn().mockResolvedValue({
+    deleted: 'north_flow',
+    rows_deleted: 30,
+    catalog_preserved: true,
+  }),
 }))
 
 // Spread the actual module so ApiError / extractExtIndStageError stay real;
@@ -87,6 +152,9 @@ vi.mock('@/lib/api', async importOriginal => {
     getExtIndCatalog: getExtIndCatalogMock,
     patchExtIndCatalog: patchExtIndCatalogMock,
     deleteExtIndCatalog: deleteExtIndCatalogMock,
+    listExtIndData: listExtIndDataMock,
+    getExtIndDataPreview: getExtIndDataPreviewMock,
+    deleteExtIndData: deleteExtIndDataMock,
   },
   }
 })
@@ -172,18 +240,44 @@ describe('ExternalIndicatorsPage', () => {
     vi.clearAllMocks()
   })
 
-  it('renders page title and catalog rows with stale badge', async () => {
+  it('renders page title, quick start banner and five tabs', async () => {
     renderWithProviders(<ExternalIndicatorsPage />)
     expect(screen.getByText('外部指标管理')).toBeInTheDocument()
-    expect(await screen.findByText('margin_balance')).toBeInTheDocument()
-    expect(screen.getByText('north_flow')).toBeInTheDocument()
-    // stale badge only on the stale row
-    expect(screen.getByText('过期')).toBeInTheDocument()
-    // four tabs
+    // quick-start wizard banner (S2-T2) with the three source-type cards
+    expect(screen.getByText('快速开始：接入一个外部指标')).toBeInTheDocument()
+    expect(screen.getByText('上传 CSV')).toBeInTheDocument()
+    expect(screen.getByText('配置 API 源')).toBeInTheDocument()
+    expect(screen.getByText('浏览内置指标')).toBeInTheDocument()
+    // five tabs
+    expect(screen.getByText('数据总览')).toBeInTheDocument()
     expect(screen.getByText('指标列表')).toBeInTheDocument()
     expect(screen.getByText('CSV 导入')).toBeInTheDocument()
     expect(screen.getByText('内置目录')).toBeInTheDocument()
     expect(screen.getByText('自定义源')).toBeInTheDocument()
+  })
+
+  it('data overview is the default tab with level badges and coverage', async () => {
+    renderWithProviders(<ExternalIndicatorsPage />)
+    expect(await screen.findByText('margin_balance')).toBeInTheDocument()
+    expect(screen.getByText('north_flow')).toBeInTheDocument()
+    // level badges: per-stock vs market
+    expect(screen.getByText('个股级')).toBeInTheDocument()
+    expect(screen.getByText('市场级')).toBeInTheDocument()
+    // coverage (both rows) + latest value columns
+    expect(screen.getAllByText('2026-09-01 ~ 2026-09-30').length).toBe(2)
+    expect(screen.getByText('123.45')).toBeInTheDocument()
+    // actions: refresh only on custom_http/builtin rows; preview/delete on all
+    expect(screen.getByText('刷新')).toBeInTheDocument()
+    expect(screen.getAllByText('预览').length).toBe(2)
+  })
+
+  it('catalog tab still lists rows with stale badge', async () => {
+    renderWithProviders(<ExternalIndicatorsPage />)
+    fireEvent.click(screen.getByText('指标列表'))
+    expect(await screen.findByText('margin_balance')).toBeInTheDocument()
+    expect(screen.getByText('north_flow')).toBeInTheDocument()
+    // stale badge only on the stale row
+    expect(screen.getByText('过期')).toBeInTheDocument()
   })
 
   it('builtin tab lists registry rows with candidate readiness and enable/refresh actions', async () => {
@@ -367,6 +461,7 @@ describe('ExternalIndicatorsPage', () => {
   it('delete dialog shows the resurrect notice only when purge is unchecked', async () => {
     deleteExtIndCatalogMock.mockResolvedValue({ deleted: 'margin_balance', purged_data: false })
     renderWithProviders(<ExternalIndicatorsPage />)
+    fireEvent.click(screen.getByText('指标列表'))
     fireEvent.click((await screen.findAllByText('删除'))[0])
 
     // purge unchecked → catalog row will be recreated by the startup migration
@@ -377,5 +472,47 @@ describe('ExternalIndicatorsPage', () => {
     fireEvent.click(screen.getByRole('checkbox'))
     expect(screen.queryByText(/下次服务启动迁移时自动重建/)).not.toBeInTheDocument()
     expect(screen.getByText('连数据一起删除')).toBeInTheDocument()
+  })
+
+  // ── Data-plane management (S2-T2) ──────────────────────────────────────────
+
+  it('data tab refresh posts an explicit keys array for that row', async () => {
+    refreshExtIndicatorsMock.mockResolvedValue({ ok: 1, error: 0, results: [] })
+    renderWithProviders(<ExternalIndicatorsPage />)
+    fireEvent.click(await screen.findByText('刷新'))
+
+    await waitFor(() =>
+      expect(refreshExtIndicatorsMock).toHaveBeenCalledWith({ keys: ['north_flow'] }),
+    )
+  })
+
+  it('data tab preview opens the PIT-aware tail rows dialog', async () => {
+    renderWithProviders(<ExternalIndicatorsPage />)
+    fireEvent.click((await screen.findAllByText('预览'))[1]) // north_flow row
+
+    await waitFor(() =>
+      expect(getExtIndDataPreviewMock).toHaveBeenCalledWith('north_flow', 30),
+    )
+    // tail rows with available_date column (PIT disclosure lag visible)
+    expect((await screen.findAllByText('__MARKET__')).length).toBe(2)
+    expect(screen.getByText('2026-10-01')).toBeInTheDocument()
+  })
+
+  it('data tab delete confirms then deletes data rows only (catalog preserved)', async () => {
+    renderWithProviders(<ExternalIndicatorsPage />)
+    fireEvent.click((await screen.findAllByText('删除'))[1]) // north_flow row
+
+    expect(await screen.findByText(/目录行（配置）保留/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('删除数据行'))
+
+    await waitFor(() => expect(deleteExtIndDataMock).toHaveBeenCalledWith('north_flow'))
+  })
+
+  it('quick-start http card routes to the custom tab with the create form open', async () => {
+    renderWithProviders(<ExternalIndicatorsPage />)
+    fireEvent.click(screen.getByText('配置 API 源'))
+
+    expect(await screen.findByText('新建自定义源（custom_http）')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('my_indicator')).toBeInTheDocument()
   })
 })

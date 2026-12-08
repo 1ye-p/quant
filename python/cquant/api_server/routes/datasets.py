@@ -1090,6 +1090,8 @@ async def delete_external_indicator_catalog_entry(
             status_code=404, detail=f"indicator_key 不存在：'{indicator_key}'"
         )
     delete_catalog_entry(catalog, indicator_key, purge_data=purge_data)
+    if purge_data:
+        _invalidate_factor_catalog_caches()
     return {
         "deleted": indicator_key,
         "purged_data": purge_data,
@@ -1375,6 +1377,8 @@ async def import_external_indicators(
     try:
         importer = ExternalIndicatorImporter(catalog)
         report = importer.import_csv(path, cfg)
+        # S2-T2：导入即入因子面（个股级 identity factor），可见性缓存即时失效
+        _invalidate_factor_catalog_caches()
         return report.as_dict()
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1496,6 +1500,7 @@ def enable_builtin_indicator(
         ),
     )
     backfill = _run_builtin_backfill(catalog, indicator_key)
+    _invalidate_factor_catalog_caches()
     entry = get_catalog_entry(catalog, indicator_key)
     return {**entry, "backfill": backfill}
 
@@ -1541,6 +1546,7 @@ def refresh_external_indicators(
     summary = run_external_indicator_refresh(
         catalog, keys=payload.keys, backfill=payload.backfill, trigger="manual"
     )
+    _invalidate_factor_catalog_caches()
     return summary.as_dict() if hasattr(summary, "as_dict") else summary
 
 
@@ -1586,3 +1592,154 @@ def list_external_indicator_runs(
             d[f] = str(d[f]) if d.get(f) is not None else None
         items.append(d)
     return {"items": items, "total": len(items)}
+
+
+# ── 数据总览（S2-T2 管理页）：silver_external_indicators 实际数据面 ──────────
+
+
+def _invalidate_factor_catalog_caches() -> None:
+    """数据面写操作（import/refresh/delete）后清 /factors/available 的
+    外部指标可见性缓存（TTL 兜底之外的路由级即时失效）。"""
+    try:
+        from cquant.api_server.routes.factors import _invalidate_factors_cache
+
+        _invalidate_factors_cache()
+    except Exception as exc:  # pragma: no cover - 跨路由 import 不应失败
+        logger.warning("invalidate factor catalog caches failed: %s", exc)
+
+
+@router.get("/external-indicators")
+def list_external_indicator_data(catalog: CatalogDep) -> dict:
+    """数据总览：按 indicator_key 聚合 ``silver_external_indicators`` 实际行。
+
+    与 ``/external-indicators/catalog``（目录行）互补：本端点反映**数据表里
+    真实存在**的 key——目录行可能无数据（刚创建未刷新），数据行也可能失去
+    目录（删目录留数据）。``level``: market=仅 ``__MARKET__`` 行（走 regime，
+    D1-A）/ per_stock=含个股行（identity factor 面，S2-T1 桥）。
+    """
+    try:
+        df = catalog.query(
+            """
+            WITH latest AS (
+                SELECT DISTINCT ON (indicator_key)
+                    indicator_key, value AS latest_value,
+                    trade_date AS latest_trade_date
+                FROM silver_external_indicators
+                ORDER BY indicator_key, trade_date DESC, updated_at DESC
+            )
+            SELECT
+                e.indicator_key,
+                count(*) AS row_count,
+                count(DISTINCT e.asset_id) AS asset_count,
+                count(DISTINCT e.asset_id) FILTER (
+                    WHERE e.asset_id != '__MARKET__') AS per_stock_assets,
+                min(e.trade_date) AS first_date,
+                max(e.trade_date) AS last_date,
+                l.latest_value,
+                l.latest_trade_date,
+                c.source_type, c.source_name, c.display_name, c.enabled
+            FROM silver_external_indicators e
+            JOIN latest l ON e.indicator_key = l.indicator_key
+            LEFT JOIN silver_external_indicator_catalog c
+                ON e.indicator_key = c.indicator_key
+            GROUP BY e.indicator_key, l.latest_value, l.latest_trade_date,
+                     c.source_type, c.source_name, c.display_name, c.enabled
+            ORDER BY e.indicator_key
+            """
+        )
+    except Exception as exc:
+        logger.debug("list_external_indicator_data failed: %s", exc)
+        return {"items": [], "total": 0}
+
+    items: list[dict] = []
+    if not df.is_empty():
+        for r in df.to_dicts():
+            per_stock = int(r["per_stock_assets"] or 0)
+            items.append({
+                "indicator_key": r["indicator_key"],
+                "level": "per_stock" if per_stock > 0 else "market",
+                "row_count": int(r["row_count"]),
+                "asset_count": int(r["asset_count"]),
+                "per_stock_assets": per_stock,
+                "first_date": str(r["first_date"]) if r["first_date"] is not None else None,
+                "last_date": str(r["last_date"]) if r["last_date"] is not None else None,
+                "latest_value": float(r["latest_value"])
+                if r["latest_value"] is not None else None,
+                "latest_trade_date": str(r["latest_trade_date"])
+                if r["latest_trade_date"] is not None else None,
+                "source_type": r["source_type"],
+                "source_name": r["source_name"],
+                "display_name": r["display_name"],
+                "enabled": bool(r["enabled"]) if r["enabled"] is not None else None,
+            })
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/external-indicators/{indicator_key}/preview")
+def preview_external_indicator_data(
+    catalog: CatalogDep, indicator_key: str, limit: int = Query(30, ge=1, le=200)
+) -> dict:
+    """数据预览：该 key 最新 ``limit`` 行（trade_date 倒序，含 available_date
+    与修订时间 updated_at——PIT 口径一目了然）。"""
+    _validate_indicator_key(indicator_key)
+    df = catalog.query(
+        "SELECT source, asset_id, trade_date, value, available_date, updated_at "
+        "FROM silver_external_indicators WHERE indicator_key = ? "
+        "ORDER BY trade_date DESC, asset_id LIMIT ?",
+        [indicator_key, limit],
+    )
+    if df.is_empty():
+        raise HTTPException(
+            status_code=404,
+            detail=f"indicator_key 无数据行：'{indicator_key}'",
+        )
+    items: list[dict] = []
+    for r in df.to_dicts():
+        items.append({
+            "source": r["source"],
+            "asset_id": r["asset_id"],
+            "trade_date": str(r["trade_date"]),
+            "value": float(r["value"]) if r["value"] is not None else None,
+            "available_date": str(r["available_date"])
+            if r["available_date"] is not None else None,
+            "updated_at": r["updated_at"].isoformat()
+            if r["updated_at"] is not None else None,
+        })
+    return {"indicator_key": indicator_key, "items": items, "total": len(items)}
+
+
+@router.delete("/external-indicators/{indicator_key}")
+def delete_external_indicator_data(catalog: CatalogDep, indicator_key: str) -> dict:
+    """删除该 key 的**数据行**（目录行保留——目录/配置管理走
+    ``DELETE /external-indicators/catalog/{key}``）。
+
+    个股级 key 删除后自动退出因子面（/factors/available 的外部徽标即时失效）。
+    """
+    _validate_indicator_key(indicator_key)
+    cnt = catalog.query(
+        "SELECT count(*) AS cnt FROM silver_external_indicators "
+        "WHERE indicator_key = ?",
+        [indicator_key],
+    )
+    rows = int(cnt.item(0, "cnt")) if not cnt.is_empty() else 0
+    if rows == 0:
+        raise HTTPException(
+            status_code=404,
+            detail=f"indicator_key 无数据行：'{indicator_key}'",
+        )
+    catalog.execute(
+        "DELETE FROM silver_external_indicators WHERE indicator_key = ?",
+        [indicator_key],
+    )
+    _invalidate_factor_catalog_caches()
+    return {
+        "deleted": indicator_key,
+        "rows_deleted": rows,
+        "catalog_preserved": True,
+        "detail": (
+            "数据行已删除；目录行保留（如需一并删除目录配置请走"
+            " DELETE /external-indicators/catalog/{key}?purge_data=true）。"
+            "注意：已物化的 gold_factor_values 不会回滚，重新物化前策略仍可能"
+            "引用旧值。"
+        ),
+    }

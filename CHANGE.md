@@ -5,6 +5,19 @@
 
 ---
 
+## [2026-12-10] R3：全面 Rust 迁移评估——裁决「维持混合」，建议 R3-P Python 内收尾（类型: research）
+
+- **执行**：backtest-engineer（worktree，只读分析零生产代码改动）+ Team Lead 验收（结构/变更面/数字可复现性核查）
+- **交付**：`docs/research/2026-12-10-r3-migration-assessment.md`（256 行，全实测：命令+环境+规模全标注，两档规模 5000×500/500×250）
+- **关键实测**：①双引擎 headline——Python 162.68s vs Rust 2.35s（69.3×）确认 R2 成果；②**Rust kernel 已仅占全链 1-2%**；③真瓶颈是持久化——`iter_rows→executemany` 逐行 upsert（~3-4ms/行）占全链 **67.8%（MF 5000×500）~94%（500×250）**，同进程 Arrow 批量对照 0.025s（**~400×，纯 Python 内可得**）；④ctx 逐日 filter 72 次扫描 1.124s vs 等价单遍 group_by 0.190s（**5.9×——API 调用形状问题，非语言问题**）
+- **裁决**：维持混合现状，不开迁移，不做「为迁而迁」的选择性迁移——P0-P3 形状修复全部 Python 内即可把 MF 5000×500 全链 17.6s→~2.6s（-85%）；迁移成本下限（63 决策点+位级闸门+双轨）无一组件收益可覆盖；ML/DSL/自定义回调结构性钉死 Python
+- **替代交付**：R3-P 卡骨架（P0 持久化 Arrow 批量写→P1 ctx 单遍化→P2 MF 信号形状→P3 Breakout precompute spike→P4 rust det 基线）+ 5 条量化重评触发条件（频率上探/规模>5×10⁹ bar/P 落地后仍>60s/参数扫描吞吐/不可向量化策略形态）
+- **Lead 附加裁决**：①P0 独立立项优先（68-94% wall 花在逐行写上接近体验缺陷，生产 WF 多 fold 正在按分钟支付本应毫秒级的写盘），P4 随 P0 同卡；②**分钟级是否进路线图为独立产品决策点**（T1-A 已回灌全市场 1min 数据；引擎当前日频形状，分钟级需要的是引擎重构而非性能卡）——提请用户裁决，勿以性能卡形式被动触发；③oracle 路径 price_matrix 10.5s 不对等（ML decline 场景成本）记入 backlog，低于 P0/P1
+- **诚实声明**：持久化实测用临时空表 catalog（生产库存量下成本可能略高，方向不变）；Breakout 5000 档为 0 成交压力场景按上界口径引用；i7-9750H 单机（占比结构跨机稳健，绝对值平移）
+- **关联**：`docs/plans/2026-12-10-r3-migration-assessment.md` · 前置 R2（engine_loop.rs）
+
+---
+
 ## [2026-12-10] S2-T3：回测审计段供数——外部指标覆盖显示（类型: feat）
 
 - **执行**：backtest-engineer（worktree）+ Team Lead 独立复测（新测试 15/15 + 邻域 16 文件 exit=0 + tsc 0 err + web 3/3）

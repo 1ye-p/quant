@@ -5,6 +5,38 @@
 
 ---
 
+## [2026-12-07] S2-T2：外部指标可见性 + custom_http 体验 + IC 评估适配（类型: feat）【2026-12-10 补记】
+
+> 补记说明：本条及以下两条（S2-T1/T1-A）合并时遗漏 CHANGE.md 登记，2026-12-10 评估中发现补录；证据以任务卡 + git 提交为准。
+
+- **执行**：factor-engineer（主）+ platform-engineer（worktree；用户反馈驱动：「市场级已通但我没找到」+「通用化接入」）
+- **变更**：①`/factors/available` 外部指标标注 `status='external'` → 前端 FactorSelector「外部」徽标；②custom_http 创建表单（URL 模板+方法+认证头 key-value 编辑器+提取规则预览）+ 三步 QuickStart 向导；③外部指标管理页 DataTab（列表/手动 refresh/预览/删除，`GET /external-indicators` + `DELETE /{key}`）；④IC 评估适配——外部指标 identity factor 走统一评估管道（**mean_ic=1.0 验证**，identity 直传语义）；⑤导入成功后使用引导（市场级→regime / 个股级→sort_factor 示例）
+- **验证**：27/27 gates 绿（`5842045`）；i18n zh-CN/en-US 双语同步
+- **关联**：`docs/plans/2026-12-07-s2-t2-visibility-eval.md` · 前置 S2-T1（`a5356ae`）
+
+---
+
+## [2026-12-07] S2-T1：个股级外部指标 identity factor 桥（类型: feat）
+
+- **执行**：factor-engineer（worktree）
+- **变更**：外部指标从 `silver_external_indicators` 直达特征面——①`factorlab/dag.py` materialize 挂 `_load_external_indicators`（**PIT 截断按 available_date ≤ end_date**，非 trade_date）；②catalog 扫描 DISTINCT indicator_name 自动注册 identity factor；③`ExternalIndicatorFactor` 仿 ValuationFactor（单列即因子，消费 ctx.extra['external']）；④物化并入 `gold_factor_values`（策略/打分/ML 唯一特征面）；⑤fingerprint 纳入外部指标内容摘要（UPSERT 改值→缓存失效）；⑥`__MARKET__` 行不进特征面（市场级走 regime，设计裁决 D1-A）
+- **验证**：24/24 gates 绿（`a5356ae`）——含 PIT 未来行截断、TopN 持仓与值排序一致、缓存失效、零信号消除
+- **效果**：`sort_factor='compass_active_cap'` 从零信号变为可用（用户原始诉求「指南针活跃市值」闭环）
+- **关联**：`docs/plans/2026-12-07-s2-t1-identity-factor-bridge.md` · 侦察报告 `docs/research/2026-12-07-s2-indicator-landscape.md`
+
+---
+
+## [2026-12-07] T1-A：iFinD HTTP 连接器 + Parquet 湖地基 + 全市场 1 分钟回灌（类型: feat）
+
+- **执行**：data-engineer（worktree；依据 T1 调研 `docs/research/2026-12-04-t1-ths-l2-research.md`）
+- **变更**：①`datahub/connectors/ifind_http_connector.py`——refresh_token→access_token（7 天缓存自动刷新，-1305 日限保护）、令牌桶限流 600 req/min（-4400）、配额前后对账 1.5 亿条/周（-4302）、-4103 锁号指数退避+每日硬帽、凭证走 `CQUANT_IFIND_REFRESH_TOKEN`（无凭证 mock 模式 `CQUANT_IFIND_MOCK=1`）；②`lake_writer.py` Parquet hive 分区（lake/silver/prices/freq=1m/year=YYYY/month=MM，tmp+rename 原子写）；③DuckDB 视图 `silver_prices_1min` 统一查询；④1 分钟回灌管道——CLI minute-ingest + API 端点 + 调度 job
+- **验证**：164 tests（`ec2ed79`，mock 全覆盖真实 API 路径）；G5 全错误显式
+- **里程碑**：cQuant 分钟级数据能力地基；DB 评估路线 B（Parquet 湖）第一块砖
+- **遗留**：T1-B L2 快照/逐笔回灌待用户 iFinD 凭证（付费 L2 权限待确认）
+- **关联**：`docs/plans/2026-12-07-t1a-ifind-connector.md`
+
+---
+
 ## [2026-12-06] B1：测试债清偿——全量单测 0 红收口（类型: fix/test）
 
 - **执行**：backtest-engineer（worktree agent-a421063a0dc272f74；任务卡 `docs/plans/2026-12-05-b1-test-debt.md` 6 项逐项处置）

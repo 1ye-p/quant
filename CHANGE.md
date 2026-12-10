@@ -5,6 +5,17 @@
 
 ---
 
+## [2026-12-10] S2-T3：回测审计段供数——外部指标覆盖显示（类型: feat）
+
+- **执行**：backtest-engineer（worktree）+ Team Lead 独立复测（新测试 15/15 + 邻域 16 文件 exit=0 + tsc 0 err + web 3/3）
+- **变更**（9 文件 +908/-8）：①`run.py` 三路径供数（单段/WF/run_engine）——`_collect_external_indicator_references` 纯函数：regime 段 `indicators` 值为声明式外部引用；截面名（sort_factor/factor_weights/DSL score/combo 子策略，剥 `custom:` 前缀）与 `silver_external_indicators` DISTINCT indicator_key 注册表**求交后才计入**（内置因子同名不误报；打分模式跳过 sort_factor；DSL 策略跳过不被消费的 spec.sort_factor 默认值）；`_stamp_external_indicator_audit` 落 `tags.external_indicators={key:{source,source_type,rule,imported_at,coverage_from/to,level,n_assets?}}`（source 走 arg_max(updated_at) 语义）②**WF 父 run 行 tags 从恒 NULL 变为落盘**（本卡唯一既有消费方可见变更；list/detail 均防御式解析，前端 tags 本就可空）③detail 端点 `external_indicators` 结构化回传（tags 原样保留；损坏 JSON → 字段缺席不 500，G5）④`DecisionSummaryCard` `external_na` 占位符 → 真数据（`{key}：T+1 对齐，来源 X，导入于 Y`，rule A→T+0/B→T+1/null→unknown；覆盖范围+n_assets/市场级进 tooltip）+ i18n 7 键双语 + `ExternalIndicatorRefSchema` 类型
+- **G3 冒烟**：真实装配 spec→BacktestRunner.run→DSL 策略→引擎→落盘→API detail 全链（run d8ddd257 completed，双 key 落 tags，API 回传一致）
+- **G5 三态**：ghost regime key→全字段 null；catalog 表 DROP→rule/source_type null 数据面保留；数据表 DROP→回测照常 completed+warning，不误报截面引用
+- **风险点/移交**：①`test_dead_config_honesty`（7）+`test_backtest_artifacts_smoke`（2）在 worktree clean 基线即 401 失败（auth 预存环境问题，stash 双向验证，建议 CI 或 `CQUANT_AUTH_MODE=dev` 复核）②ruff latest 对 main 报 1708 项 / mypy 1.14 报 686 项（版本漂移非本卡引入，environment.yml 无上界——建议后续卡钉版本）③run_engine 非 DSL 自定义策略对象内部的排序因子不感知（其装配面私有，语义边界已在报告声明）
+- **关联**：`docs/plans/2026-12-10-s2-t3-audit-segment.md` · 侦察报告 §5 S2-T3 · 前置 S2-T2（`5842045`）
+
+---
+
 ## [2026-12-07] S2-T2：外部指标可见性 + custom_http 体验 + IC 评估适配（类型: feat）【2026-12-10 补记】
 
 > 补记说明：本条及以下两条（S2-T1/T1-A）合并时遗漏 CHANGE.md 登记，2026-12-10 评估中发现补录；证据以任务卡 + git 提交为准。

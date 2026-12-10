@@ -27,7 +27,7 @@
 | **Scout**（斥候） | `Explore` | 只读 | 代码侦察、依赖标记、问题定位素材 | 侦察报告（discovery 信息素） |
 | **Architect**（架构师） | `team-architect` | 只读 | 架构蓝图、**文件分配矩阵**、接线完整性盘点、ADR | 蓝图、文件矩阵、契约盘点清单 |
 | **Planner**（规划师） | `planner` | 只读 | 把需求拆成**零决策任务卡** | 任务卡（含验收标准/owned_files/依赖/测试要求） |
-| **Worker × 6**（领域工程师） | `general-purpose` + 角色提示词 | **隔离 worktree** | 按任务卡实现 + 自测 | 代码 + 测试 + 变更报告 |
+| **Worker × 7**（领域工程师） | `general-purpose` + 角色提示词 | **隔离 worktree** | 按任务卡实现 + 自测 | 代码 + 测试 + 变更报告 |
 | **QA**（质检） | `team-qa` | 只读 + 测试运行 | 全量测试/lint/typecheck、**生产装配路径冒烟** | 测试报告、失败清单 |
 | **Reviewer**（审查员） | `team-reviewer` | 只读 | 代码审查、契约一致性核查、分级判决 | 审查报告（Critical/Warning/Info） |
 
@@ -41,6 +41,7 @@
 | **backtest-engineer** | backtest_vector / backtest_event / execution | 回测正确性、双引擎 parity、撮合/费用 |
 | **platform-engineer** | api_server / core / registry / mcp_server / cli | API、会话、任务调度、MCP 工具 |
 | **web-engineer** | web/ | React UI、可视化、交互 |
+| **ui-designer** | web/（设计层：ui/ 原语、设计令牌 index.css+tailwind、信息架构、可视化规范） | 设计系统演进、页面设计/重设计、图表规范、设计审查；工作方式以官方 skills 为核心（frontend-design / ui-ux-pro-max / impeccable），与 web-engineer 边界=「管长什么样 vs 管功能实现」 |
 
 > 领域是**默认归属**而非铁幕：任务卡拥有最终裁决权，跨域任务由 Lead 指定主责 worker。
 

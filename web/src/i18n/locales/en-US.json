@@ -2579,8 +2579,16 @@
             "strategy": "Strategy",
             "run": "Run",
             "created": "Created",
-            "external_source": "External indicator source",
-            "external_na": "N/A"
+            "external_source": "External indicator source"
+          },
+          "external": {
+            "item": "{{key}}: {{rule}}, source {{source}}, imported {{imported}}",
+            "rule_a": "T+0 alignment",
+            "rule_b": "T+1 alignment",
+            "unknown": "unknown",
+            "coverage": "coverage {{from}} → {{to}}",
+            "assets": "{{n}} assets",
+            "market_level": "market-level"
           }
         }
       },

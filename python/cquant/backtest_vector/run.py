@@ -520,6 +520,90 @@ def _detect_drawdown_periods(
     return periods
 
 
+def _iso_or_none(v: object) -> str | None:
+    """Coerce a date/datetime column value to an ISO string (JSON-safe)."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        return v
+    isoformat = getattr(v, "isoformat", None)
+    if callable(isoformat):
+        return str(isoformat())
+    return str(v)
+
+
+def _collect_external_indicator_references(
+    spec: BacktestRunSpec, strategy: Strategy | None = None
+) -> tuple[list[str], list[str]]:
+    """S2-T3: 收集本次 run 的 spec 实际引用的外部指标 key（纯函数）。
+
+    Returns ``(regime_keys, cross_sectional_names)``:
+
+    - regime_keys：DSL regime 段 ``indicators`` 的值（alias → indicator_key
+      的右值）。regime 求值只读 ``silver_external_indicators``
+      （MarketSeriesContext），因此这些 key 是声明式外部引用，无需注册表
+      匹配。
+    - cross_sectional_names：截面排序/加权候选名 —— ``sort_factor``、
+      ``factor_weights`` 键、DSL ``score[].factor``（剥 ``custom:`` 前缀，
+      物化名对齐 S2-T1 裸名桥）、combo 子策略 ``sort_factor``。这些名字
+      是否真是外部指标，需与 ``silver_external_indicators`` 注册表求交后
+      由调用方定论（内置因子同名不误报）。
+
+    ``spec.scoring_run_id`` 置位时跳过 ``sort_factor``（打分模式下排序面
+    是 gold_cross_section_scores 的 score 列，不是因子名）。重复名去重
+    保序。``strategy``（run_engine 自定义策略路径）为 DSL 策略对象时从
+    其 ``spec`` 属性提取同一信息。
+    """
+    regime_keys: list[str] = []
+    cross: list[str] = []
+
+    def _add_regime(mapping: object) -> None:
+        # RegimeDef.indicators 本身是 dict[str, str]（alias → indicator_key），
+        # dict 与 pydantic 对象两种持有形态都按 dict 处理。
+        if isinstance(mapping, dict):
+            regime_keys.extend(str(v) for v in mapping.values() if v)
+
+    def _add_score_factor(name: str) -> None:
+        if name:
+            cross.append(
+                name[len("custom:"):] if name.startswith("custom:") else name
+            )
+
+    # 1) spec 面（run/_run_single/_run_walk_forward 路径）：dsl_spec 是
+    #    StrategyDSL 的 dict 形态。
+    dsl_dict = spec.dsl_spec or {}
+    if isinstance(dsl_dict, dict):
+        regime = dsl_dict.get("regime") or {}
+        _add_regime(regime.get("indicators") if isinstance(regime, dict) else None)
+        for item in dsl_dict.get("score") or []:
+            if isinstance(item, dict):
+                _add_score_factor(str(item.get("factor") or ""))
+
+    # 2) 策略对象面（run_engine 路径）：DSLStrategy.spec 是 pydantic 对象。
+    dsl_obj = getattr(strategy, "spec", None)
+    if dsl_obj is not None:
+        regime_obj = getattr(dsl_obj, "regime", None)
+        _add_regime(getattr(regime_obj, "indicators", None))
+        for score_item in getattr(dsl_obj, "score", None) or []:
+            _add_score_factor(str(getattr(score_item, "factor", "") or ""))
+
+    # 3) 截面候选：sort_factor（打分模式除外）/ factor_weights / combo 子策略。
+    #    DSL 策略（dsl_spec 或策略对象任一形态）的排序面是 score 段（上面
+    #    已收），spec.sort_factor 等排序字段在 DSL 装配分支不被消费 ——
+    #    不计引用，避免默认值 ret_20d 与外部 key 撞名时误报。
+    if not (dsl_dict or dsl_obj is not None):
+        if not spec.scoring_run_id and spec.sort_factor:
+            _add_score_factor(spec.sort_factor)
+        cross.extend(str(k) for k in (spec.factor_weights or {}))
+        for sub in spec.sub_strategy_configs or []:
+            if isinstance(sub, dict) and sub.get("sort_factor"):
+                _add_score_factor(str(sub["sort_factor"]))
+
+    dedup_regime = list(dict.fromkeys(k for k in regime_keys if k))
+    dedup_cross = list(dict.fromkeys(n for n in cross if n))
+    return dedup_regime, dedup_cross
+
+
 class BacktestRunner:
     """Run backtests with data from DuckDB and persist results.
 
@@ -627,6 +711,8 @@ class BacktestRunner:
                 raise ValueError(f"No price data for {spec.start_date} to {spec.end_date}")
             # S1-T2: 基准缺数据显式留痕（tags.benchmark_data=missing + warning）
             self._stamp_benchmark_presence(spec, prices)
+            # S2-T3: 外部指标审计供数（tags.external_indicators）
+            self._stamp_external_indicator_audit(spec)
 
             cost_model = self._detect_cost_model(prices)
 
@@ -703,6 +789,8 @@ class BacktestRunner:
             raise ValueError(f"No price data for {spec.start_date} to {spec.end_date}")
         # S1-T2: WF 路径同样显式留痕基准缺数据
         self._stamp_benchmark_presence(spec, prices)
+        # S2-T3: WF 主路径同样供数（tags 经 _persist_walk_forward_result 落盘）
+        self._stamp_external_indicator_audit(spec)
 
         features = self._load_features(spec)
         strategy = self._build_strategy(spec)
@@ -998,13 +1086,17 @@ class BacktestRunner:
         self._catalog.execute(
             "INSERT INTO gold_backtest_runs "
             "(run_id, engine, strategy_id, dataset_version, started_at, completed_at, status, "
-            " is_walk_forward, n_folds, aggregated_metrics_json, strategy_type, failed_folds_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?)",
+            " is_walk_forward, n_folds, aggregated_metrics_json, strategy_type, "
+            " failed_folds_json, tags) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?)",
             [
                 run_id, "walk_forward", spec.strategy_id, spec.dataset_version,
                 now, now, True, len(fold_results), json.dumps(aggregated),
                 spec.strategy_type or "",
                 json.dumps(failed_folds) if failed_folds else None,
+                # S2-T3: WF 父 run 行同样落 tags（外部指标审计等留痕此前
+                # 只在单段 _persist_run 通道生效，WF 行恒 NULL）
+                json.dumps(spec.tags),
             ],
         )
 
@@ -1115,6 +1207,8 @@ class BacktestRunner:
         if prices.is_empty():
             raise ValueError(f"No price data for {start_date} to {end_date}")
         self._stamp_benchmark_presence(persist_spec, prices)
+        # S2-T3: 自定义策略路径同样审计（DSL 策略对象从 strategy.spec 提取引用）
+        self._stamp_external_indicator_audit(persist_spec, strategy=strategy)
 
         cost_model = self._detect_cost_model(prices)
 
@@ -1422,6 +1516,156 @@ class BacktestRunner:
                 bench_id, bench_first, bench_last, first_trade, last_trade,
                 bench_first.isoformat(),
             )
+
+    # ── S2-T3: 外部指标审计供数 ─────────────────────────────────────────────
+
+    def _stamp_external_indicator_audit(
+        self, spec: BacktestRunSpec, strategy: Strategy | None = None
+    ) -> None:
+        """S2-T3/G5: 把 spec 实际引用的外部指标元数据留痕到 tags。
+
+        仿 S1-T2 ``tags.benchmark_data`` 留痕模式，写入
+        ``tags.external_indicators = {key: {source, rule, imported_at,
+        coverage_from, coverage_to, level, n_assets?, source_type?}}``。
+
+        固定语义（测试锚定）：
+        - **无引用 → 整个 key 不写**（旧 run 与无外部引用 run 同貌，前端
+          锚点位退化显示 —，不显示空壳）。
+        - regime 段 ``indicators`` 的值是声明式外部引用
+          （MarketSeriesContext 只读 silver_external_indicators），无论
+          注册表可读与否都计入。
+        - 截面引用（sort_factor / factor_weights / DSL score / combo 子策略
+          sort_factor）需与 ``silver_external_indicators`` 的
+          DISTINCT indicator_key 注册表求交后才算外部引用。
+        - 有引用但元数据查不到（表缺失 / key 无行 / catalog 行缺失）→
+          对应字段为 null（诚实 unknown），不吞错、不造数据；查询异常
+          记 warning 后降级，绝不让审计失败拖垮回测。
+        """
+        regime_keys, cross_names = _collect_external_indicator_references(
+            spec, strategy
+        )
+        if not regime_keys and not cross_names:
+            return
+
+        registry = self._external_indicator_registry_keys()
+        cross_refs = [n for n in cross_names if registry is not None and n in registry]
+        keys = sorted(set(regime_keys) | set(cross_refs))
+        if not keys:
+            return
+
+        spec.tags["external_indicators"] = self._external_indicator_metadata(keys)
+
+    def _external_indicator_registry_keys(self) -> frozenset[str] | None:
+        """外部指标注册表（DISTINCT indicator_key）。
+
+        Returns ``None`` when the table is missing/unreadable — 审计降级为
+        「截面引用不可判」（G5：留痕由调用方负责，这里只报原因）。
+        """
+        try:
+            df = self._catalog.query(
+                "SELECT DISTINCT indicator_key FROM silver_external_indicators"
+            )
+            return frozenset(df["indicator_key"].to_list())
+        except Exception as exc:
+            logger.warning(
+                "external-indicator audit: registry unreadable, cross-sectional "
+                "reference detection degraded: %s",
+                exc,
+            )
+            return None
+
+    def _external_indicator_metadata(self, keys: list[str]) -> dict[str, dict]:
+        """每个引用 key 的审计元数据（全部 JSON 安全标量）。
+
+        数据面 ``silver_external_indicators``：source（最近一次写入的
+        来源，arg_max 语义与 load_external_series 一致）、覆盖起止、
+        imported_at（MAX(updated_at)）、个股级 distinct asset 数。
+        目录面 ``silver_external_indicator_catalog``：对齐规则
+        available_date_rule（A=当日可见 / B=次交易日可见）+ source_type。
+        任一面缺失 → 对应字段 null，不吞错。
+        """
+        meta: dict[str, dict] = {
+            k: {
+                "source": None,
+                "source_type": None,
+                "rule": None,
+                "imported_at": None,
+                "coverage_from": None,
+                "coverage_to": None,
+                "level": None,
+            }
+            for k in keys
+        }
+        placeholders = ", ".join("?" for _ in keys)
+
+        try:
+            df = self._catalog.query(
+                "SELECT indicator_key, "
+                "min(trade_date) AS coverage_from, "
+                "max(trade_date) AS coverage_to, "
+                "max(updated_at) AS imported_at, "
+                "arg_max(source, updated_at) AS source, "
+                "count(DISTINCT CASE WHEN asset_id <> '__MARKET__' "
+                "  THEN asset_id END) AS n_assets, "
+                "count(DISTINCT CASE WHEN asset_id = '__MARKET__' "
+                "  THEN asset_id END) AS n_market "
+                f"FROM silver_external_indicators WHERE indicator_key IN ({placeholders}) "
+                "GROUP BY indicator_key",
+                keys,
+            )
+            for row in df.to_dicts():
+                entry = meta.get(row["indicator_key"])
+                if entry is None:
+                    continue
+                n_assets = row.get("n_assets") or 0
+                n_market = row.get("n_market") or 0
+                entry.update({
+                    "source": row.get("source"),
+                    "imported_at": _iso_or_none(row.get("imported_at")),
+                    "coverage_from": _iso_or_none(row.get("coverage_from")),
+                    "coverage_to": _iso_or_none(row.get("coverage_to")),
+                    # 个股级行存在 → stock（即使同时混有 __MARKET__ 行）；
+                    # 仅市场级行 → market；一面都查不到时保持 null。
+                    "level": "stock" if n_assets else ("market" if n_market else None),
+                })
+                if n_assets:
+                    entry["n_assets"] = int(n_assets)
+        except Exception as exc:
+            logger.warning(
+                "external-indicator audit: data-plane metadata unavailable "
+                "(table missing / columns missing): %s",
+                exc,
+            )
+
+        try:
+            cat = self._catalog.query(
+                "SELECT indicator_key, available_date_rule, source_type, "
+                "source_name, last_refresh_at "
+                f"FROM silver_external_indicator_catalog WHERE indicator_key IN ({placeholders})",
+                keys,
+            )
+            for row in cat.to_dicts():
+                entry = meta.get(row["indicator_key"])
+                if entry is None:
+                    continue
+                entry["rule"] = row.get("available_date_rule")
+                entry["source_type"] = row.get("source_type")
+                # imported_at 优先数据面 MAX(updated_at)；数据面缺行时退到
+                # catalog.last_refresh_at（仍比 null 诚实）。
+                if entry["imported_at"] is None:
+                    entry["imported_at"] = _iso_or_none(
+                        row.get("last_refresh_at")
+                    )
+                if entry["source"] is None:
+                    entry["source"] = row.get("source_name")
+        except Exception as exc:
+            logger.warning(
+                "external-indicator audit: catalog-plane metadata unavailable "
+                "(alignment rule will show unknown): %s",
+                exc,
+            )
+
+        return meta
 
     def _custom_pool_assets(self, spec: BacktestRunSpec) -> list[str] | None:
         """S0-T4: 自定义池（临时/保存）解析出的资产集合；非自定义池返回 None。

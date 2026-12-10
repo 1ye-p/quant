@@ -40,6 +40,32 @@ export const BacktestMetricsSchema = z.object({
 
 export type BacktestMetrics = z.infer<typeof BacktestMetricsSchema>
 
+// ── ExternalIndicatorRef (S2-T3 audit segment) ─────────────────────────────
+
+/**
+ * One externally-referenced indicator of a backtest run, surfaced from
+ * tags.external_indicators by the run detail endpoint. Null fields mean
+ * "referenced but metadata unknown" (missing table/columns) — never fake data.
+ */
+export const ExternalIndicatorRefSchema = z.object({
+  key: z.string(),
+  /** Data-plane source (e.g. 'compass'); null → unknown */
+  source: z.string().nullable().optional(),
+  /** Catalog source_type: 'csv' | 'custom_http' | 'builtin'; null → unknown */
+  source_type: z.string().nullable().optional(),
+  /** Alignment rule: 'A' = same-day visible (T+0), 'B' = next trading day (T+1) */
+  rule: z.string().nullable().optional(),
+  imported_at: z.string().nullable().optional(),
+  coverage_from: z.string().nullable().optional(),
+  coverage_to: z.string().nullable().optional(),
+  /** 'market' (__MARKET__ rows) | 'stock' (per-asset rows) | null → unknown */
+  level: z.string().nullable().optional(),
+  /** Distinct asset count, per-stock indicators only */
+  n_assets: z.number().nullable().optional(),
+})
+
+export type ExternalIndicatorRef = z.infer<typeof ExternalIndicatorRefSchema>
+
 // ── Backtest ───────────────────────────────────────────────────────────────
 
 export const BacktestSchema = z.object({
@@ -54,6 +80,8 @@ export const BacktestSchema = z.object({
   is_running_job: z.boolean().optional(),
   /** Raw run tags (JSON string from DuckDB; parsed defensively by consumers). */
   tags: z.string().nullable().optional(),
+  /** S2-T3: structured external-indicator audit refs (absent = none referenced) */
+  external_indicators: z.array(ExternalIndicatorRefSchema).optional(),
   metrics: BacktestMetricsSchema.optional(),
 })
 

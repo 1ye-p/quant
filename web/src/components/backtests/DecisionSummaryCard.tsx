@@ -7,7 +7,7 @@
  */
 
 import { useTranslation } from 'react-i18next'
-import type { Backtest } from '@/lib/types'
+import type { Backtest, ExternalIndicatorRef } from '@/lib/types'
 import {
   buildCredibilityPoints,
   buildNextSteps,
@@ -23,6 +23,13 @@ const KIND_STYLES: Record<string, string> = {
 
 const KIND_ICONS: Record<string, string> = { good: '✓', bad: '✗', neutral: '·' }
 
+/** S2-T3: alignment rule code → T+0/T+1 label key. */
+function ruleLabelKey(rule: string | null | undefined): string {
+  if (rule === 'A') return 'page.backtest.validation.decision.external.rule_a'
+  if (rule === 'B') return 'page.backtest.validation.decision.external.rule_b'
+  return 'page.backtest.validation.decision.external.unknown'
+}
+
 export function DecisionSummaryCard({ detail }: { detail: Backtest | undefined }) {
   const { t } = useTranslation()
   const runId = detail?.run_id
@@ -31,6 +38,29 @@ export function DecisionSummaryCard({ detail }: { detail: Backtest | undefined }
   const points = buildCredibilityPoints(suite)
   const nextSteps = buildNextSteps(suite)
   const m = detail?.metrics
+  const extRefs = detail?.external_indicators ?? []
+
+  const extTooltip = (r: ExternalIndicatorRef): string => {
+    const parts: string[] = []
+    if (r.coverage_from && r.coverage_to) {
+      parts.push(
+        t('page.backtest.validation.decision.external.coverage', {
+          from: r.coverage_from,
+          to: r.coverage_to,
+        }),
+      )
+    } else {
+      parts.push(t('page.backtest.validation.decision.external.unknown'))
+    }
+    if (typeof r.n_assets === 'number' && r.n_assets > 0) {
+      parts.push(
+        t('page.backtest.validation.decision.external.assets', { n: r.n_assets }),
+      )
+    } else if (r.level === 'market') {
+      parts.push(t('page.backtest.validation.decision.external.market_level'))
+    }
+    return parts.join(' · ')
+  }
 
   return (
     <div className="card p-4 space-y-3">
@@ -111,10 +141,26 @@ export function DecisionSummaryCard({ detail }: { detail: Backtest | undefined }
             {detail?.started_at ? String(detail.started_at).slice(0, 19).replace('T', ' ') : '—'}
           </span>
         </span>
+        {/* S2-T3: 外部指标审计锚点 — 无引用显示 —；有引用逐个渲染真数据
+            （{key}：T+1 对齐，来源 X，导入于 Y，覆盖范围进 tooltip）；
+            元数据缺失的字段诚实显示 unknown（tags 留痕于 run 落盘侧） */}
         <span>
           {t('page.backtest.validation.decision.anchors.external_source')}:{' '}
-          {t('page.backtest.validation.decision.anchors.external_na')}
+          {extRefs.length === 0 && '—'}
         </span>
+        {extRefs.map((r) => (
+          <span key={r.key} className="font-mono" title={extTooltip(r)}>
+            {t('page.backtest.validation.decision.external.item', {
+              key: r.key,
+              rule: t(ruleLabelKey(r.rule)),
+              source: r.source ?? t('page.backtest.validation.decision.external.unknown'),
+              imported:
+                r.imported_at && r.imported_at.length >= 10
+                  ? r.imported_at.slice(0, 10)
+                  : t('page.backtest.validation.decision.external.unknown'),
+            })}
+          </span>
+        ))}
       </div>
     </div>
   )

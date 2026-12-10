@@ -1536,6 +1536,25 @@ async def get_backtest(run_id: str, catalog: CatalogDep) -> dict:
     else:
         result["metrics"] = {}
 
+    # S2-T3: tags.external_indicators → 结构化 external_indicators 字段
+    # 回传（tags 原样保留）。旧 run / 无引用 / tags 损坏 → 字段缺席，
+    # 前端锚点位退化显示 —，绝不让审计解析错误 500 detail 端点（G5）。
+    tags_obj: dict | None = None
+    raw_tags = result.get("tags")
+    if isinstance(raw_tags, dict):
+        tags_obj = raw_tags
+    elif isinstance(raw_tags, str) and raw_tags.strip():
+        try:
+            parsed_tags = json.loads(raw_tags)
+            tags_obj = parsed_tags if isinstance(parsed_tags, dict) else None
+        except json.JSONDecodeError:
+            logger.warning("Run %s has malformed tags JSON, skipping", run_id)
+    if tags_obj and isinstance(tags_obj.get("external_indicators"), dict):
+        result["external_indicators"] = [
+            {"key": key, **(meta if isinstance(meta, dict) else {})}
+            for key, meta in sorted(tags_obj["external_indicators"].items())
+        ]
+
     return result
 
 

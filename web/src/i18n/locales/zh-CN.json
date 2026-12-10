@@ -2579,8 +2579,16 @@
             "strategy": "策略",
             "run": "Run",
             "created": "创建时间",
-            "external_source": "外部指标来源",
-            "external_na": "N/A"
+            "external_source": "外部指标来源"
+          },
+          "external": {
+            "item": "{{key}}：{{rule}}，来源 {{source}}，导入于 {{imported}}",
+            "rule_a": "T+0 对齐",
+            "rule_b": "T+1 对齐",
+            "unknown": "unknown",
+            "coverage": "覆盖 {{from}} → {{to}}",
+            "assets": "{{n}} 只个股",
+            "market_level": "市场级"
           }
         }
       },

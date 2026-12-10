@@ -12,6 +12,7 @@ export {
   BacktestCompareRunSchema,
   WalkForwardFoldSchema,
   RoundTripSchema,
+  ExternalIndicatorRefSchema,
 } from './backtest'
 
 export type {
@@ -26,6 +27,7 @@ export type {
   BacktestCompareRun,
   WalkForwardFold,
   RoundTrip,
+  ExternalIndicatorRef,
 } from './backtest'
 
 // ── Strategy ───────────────────────────────────────────────────────────────

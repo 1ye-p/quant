@@ -256,15 +256,23 @@ def run_production_capture(
     behaviour (default keeps the original value bit-for-bit).
     """
     captured: dict = {"trad_frames": [], "none_days": []}
-    orig = VectorBacktestEngine._build_tradability_today
+    # R3-P1: capture point moved from _build_tradability_today to
+    # _generate_day_signals — the engine no longer calls the per-day
+    # tradability helper on the rebalance loop (single-pass DayCtxCache),
+    # so wrapping it recorded nothing. The ctx-construction unit is where
+    # the per-rebalance-day tradability frame is resolved on BOTH paths
+    # (python oracle and engine_rust precompute) today; fixture content
+    # semantics (per-day frames in rebalance-call order) are unchanged.
+    orig = VectorBacktestEngine._generate_day_signals
 
-    def _wrap(prices_df, td):
-        out = orig(prices_df, td)
+    def _wrap(self, spec, prices, td, ctx_dates, day_ctx=None):
+        ctx, signals = orig(self, spec, prices, td, ctx_dates, day_ctx=day_ctx)
+        out = ctx.tradability
         if out is None:
             captured["none_days"].append(str(td))
         else:
             captured["trad_frames"].append(out)
-        return out
+        return ctx, signals
 
     with tempfile.TemporaryDirectory(prefix="perf_equiv_") as tmp:
         cwd = os.getcwd()
@@ -278,7 +286,7 @@ def run_production_capture(
             _insert(conn, factors, "gold_factor_values", FACTOR_COLS)
 
             days = sorted(prices["trade_date"].unique().to_list())
-            VectorBacktestEngine._build_tradability_today = staticmethod(_wrap)
+            VectorBacktestEngine._generate_day_signals = _wrap
             try:
                 runner = BacktestRunner(cat)
                 run_id = runner.run(BacktestRunSpec(
@@ -296,7 +304,7 @@ def run_production_capture(
                     tags={"perf_equiv": True},
                 ))
             finally:
-                VectorBacktestEngine._build_tradability_today = staticmethod(orig)
+                VectorBacktestEngine._generate_day_signals = orig
 
             fills = cat.query(
                 "SELECT trade_date, asset_id, side, qty, price, notional, "
@@ -314,8 +322,12 @@ def run_production_capture(
             # Boundary: is_suspended column missing → short-circuit None.
             # Production SQL always emits the column, so exercise the engine
             # directly on a column-dropped frame (any trade date).
+            # (R3-P1: direct call — the wrap above now sits on
+            # _generate_day_signals, and _run_impl's cache path returns None
+            # for the whole run anyway when the column is absent.)
             no_col = prices.drop("is_suspended")
-            missing_col_result = orig(no_col, days[len(days) // 2])
+            missing_col_result = VectorBacktestEngine._build_tradability_today(
+                no_col, days[len(days) // 2])
             captured["missing_is_suspended_is_none"] = missing_col_result is None
         finally:
             if cat is not None:

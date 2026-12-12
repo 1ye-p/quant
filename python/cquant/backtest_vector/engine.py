@@ -19,6 +19,7 @@ import bisect
 import logging
 import threading
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -65,6 +66,89 @@ MIN_REMAINING_WEIGHT = 0.01
 # ``_build_tradability_today``'s fast path — replaces the per-day
 # ``filter(trade_date < td).group_by`` scan (O(D×N) → O(N)).
 ENGINE_PREV_CLOSE_COL = "_engine_prev_close"
+
+
+def _tradability_flag_expressions(limit_pct_map: dict[str, float]) -> list[pl.Expr]:
+    """S15/S16 frozen-zone tradability flag expressions (single source).
+
+    The exact expressions behind ``is_limit_up`` / ``is_limit_down`` —
+    shared verbatim by ``_build_tradability_today`` (per-day path, the
+    bit-frozen reference gated by the perf_equiv fixtures) and
+    ``_precompute_day_ctx`` (R3-P1 single-pass path), so the two can never
+    drift. All operations are row-local (elementwise arithmetic /
+    comparisons on close/high/low, the precomputed prev_close and a
+    per-asset limit pct), which is what makes whole-frame evaluation
+    bit-identical to per-day evaluation.
+
+    Semantics (S16, replicated as-is — do not "fix"):
+    - board via the same ``get_limit_pct`` detect path (every
+      exchange-prefixed id → MAIN ±10%, no ST branch);
+    - ``-0.005`` absolute band arithmetic;
+    - ``close == high`` / ``close == low`` joint conditions;
+    - is_finite guards: Polars total ordering (NaN > 0, NaN >= x) must not
+      flip flags the old scalar loop's float(nan) comparisons left False;
+    - null prev_close (asset has no row before td) / any null input →
+      flag False (``fill_null(False)``).
+    """
+    close = pl.col("close").cast(pl.Float64)
+    high = pl.col("high").cast(pl.Float64)
+    low = pl.col("low").cast(pl.Float64)
+    pct = pl.col("asset_id").replace_strict(limit_pct_map, return_dtype=pl.Float64)
+    prev = pl.col(ENGINE_PREV_CLOSE_COL)
+    return [
+        (
+            close.is_finite()
+            & prev.is_finite()
+            & high.is_finite()
+            & (close > 0)
+            & (prev > 0)
+            & (pct != 0.0)
+            & (close >= prev * (1 + pct - 0.005))
+            & (close == high)
+        )
+        .fill_null(False)
+        .alias("is_limit_up"),
+        (
+            close.is_finite()
+            & prev.is_finite()
+            & low.is_finite()
+            & (close > 0)
+            & (prev > 0)
+            & (pct != 0.0)
+            & (close <= prev * (1 - pct + 0.005))
+            & (close == low)
+        )
+        .fill_null(False)
+        .alias("is_limit_down"),
+    ]
+
+
+class DayCtxCache:
+    """R3-P1 single-pass per-day context precompute.
+
+    Built once per run by ``VectorBacktestEngine._precompute_day_ctx`` and
+    consumed per rebalance day by ``_generate_day_signals`` — replaces the
+    per-rebalance-day ``filter(trade_date == td)`` full-frame rescans
+    (tradability + suspended-today list) with O(1) dict lookups.
+
+    Bit-level contract (gated by test_day_ctx_precompute_equivalence):
+    for every requested date *d*,
+    ``tradability_by_date.get(d)`` is ``.equals()``-identical to
+    ``_build_tradability_today(prices, d)`` (both ``None`` when *d* has no
+    rows), and ``suspended_by_date.get(d, [])`` is set-equal to the per-day
+    ``filter + unique()`` list (the downstream ``is_in`` filter is
+    order-free).
+    """
+
+    __slots__ = ("tradability_by_date", "suspended_by_date")
+
+    def __init__(
+        self,
+        tradability_by_date: dict[date, pl.DataFrame],
+        suspended_by_date: dict[date, list[str]],
+    ) -> None:
+        self.tradability_by_date = tradability_by_date
+        self.suspended_by_date = suspended_by_date
 
 
 @dataclass
@@ -553,6 +637,7 @@ class VectorBacktestEngine:
         prices: pl.DataFrame,
         td: date,
         ctx_dates: pl.Series,
+        day_ctx: DayCtxCache | None = None,
     ) -> tuple[StrategyContext, pl.DataFrame]:
         """Build the rebalance-day StrategyContext and generate signals.
 
@@ -564,11 +649,22 @@ class VectorBacktestEngine:
         substitutes 1:1 for the former inline block (gated by the
         perf_equiv fixtures + R0-G3 suite).
 
+        R3-P1: when the caller supplies *day_ctx* (the engine's
+        single-pass precompute over the rebalance calendar), the
+        tradability frame and suspended-today list come from O(1) dict
+        lookups instead of per-day full-frame filters. Standalone callers
+        without a cache keep the on-the-fly path; both are bit-identical
+        (gated by test_day_ctx_precompute_equivalence). The day fed to
+        strategies/engine is unchanged bit-for-bit.
+
         Returns ``(ctx, signals)``; the cooldown filter (S39) stays in
         the caller — it depends on engine state, not on the context.
         """
         # Build tradability flags for today
-        trad_today = self._build_tradability_today(prices, td)
+        if day_ctx is not None:
+            trad_today = day_ctx.tradability_by_date.get(td)
+        else:
+            trad_today = self._build_tradability_today(prices, td)
 
         # Pre-filter suspended stocks from context prices.
         # P3: row-range slice over the pre-sorted trade_date column —
@@ -579,7 +675,15 @@ class VectorBacktestEngine:
         # test_ctx_incremental_equivalence).
         ctx_end = ctx_dates.search_sorted(td, side="right")
         prices_for_ctx = prices.slice(0, ctx_end).drop(ENGINE_PREV_CLOSE_COL)
-        if "is_suspended" in prices.columns:
+        if day_ctx is not None:
+            # _precompute_day_ctx returns non-None iff is_suspended is a
+            # column, so this guards exactly the former condition.
+            suspended_today = day_ctx.suspended_by_date.get(td)
+            if suspended_today:
+                prices_for_ctx = prices_for_ctx.filter(
+                    ~pl.col("asset_id").is_in(suspended_today)
+                )
+        elif "is_suspended" in prices.columns:
             suspended_today = prices.filter(
                 (pl.col("trade_date") == td) & pl.col("is_suspended")
             )["asset_id"].unique().to_list()
@@ -718,6 +822,28 @@ class VectorBacktestEngine:
         # filter per rebalance day. side="right" keeps <= semantics.
         ctx_dates = prices.get_column("trade_date")
 
+        # R3-P1: the rebalance calendar is a pure function of the trade-date
+        # sequence — hoisted once so the day-ctx cache below can be scoped
+        # to exactly the days the loop will request. The loop reads the same
+        # list (is_rebalance = rebalance_flags[i]), so a cache miss is
+        # structurally impossible.
+        rebalance_flags = [
+            self._is_rebalance_date(
+                td, trade_dates[i - 1] if i > 0 else None, spec.rebalance_frequency
+            )
+            for i, td in enumerate(trade_dates)
+        ]
+        # R3-P1: single-pass tradability + suspended-today precompute over
+        # the rebalance days (replaces the per-day full-frame rescans in
+        # _generate_day_signals; bit-identical — see DayCtxCache).
+        day_ctx = (
+            self._precompute_day_ctx(
+                prices, [td for td, rb in zip(trade_dates, rebalance_flags) if rb]
+            )
+            if "is_suspended" in prices.columns
+            else None
+        )
+
         # P5 staged progress: data is loaded, entering the signal/fill loop.
         _emit_stage(spec, "signals")
 
@@ -725,15 +851,16 @@ class VectorBacktestEngine:
             # P5 cooperative-cancel checkpoint (day-loop granularity; None
             # event is a pass-through with zero behavioural difference).
             _check_cancel(spec)
-            prev_date = trade_dates[i - 1] if i > 0 else None
-            is_rebalance = self._is_rebalance_date(td, prev_date, spec.rebalance_frequency)
+            is_rebalance = rebalance_flags[i]
 
             weights_dict: dict[str, float] = {}
 
             if is_rebalance:
                 rebalance_dates.append(td)
 
-                _ctx, signals = self._generate_day_signals(spec, prices, td, ctx_dates)
+                _ctx, signals = self._generate_day_signals(
+                    spec, prices, td, ctx_dates, day_ctx=day_ctx
+                )
                 # B2 read-after-clear capture: snapshot the strategy's optional
                 # last_score_detail / missing_factors IMMEDIATELY after the
                 # call, then null the attribute so a reused strategy instance
@@ -1617,50 +1744,88 @@ class VectorBacktestEngine:
             for aid in today_prices["asset_id"].unique().to_list()
         }
 
-        close = pl.col("close").cast(pl.Float64)
-        high = pl.col("high").cast(pl.Float64)
-        low = pl.col("low").cast(pl.Float64)
-        pct = pl.col("asset_id").replace_strict(limit_pct_map, return_dtype=pl.Float64)
-        prev = pl.col(ENGINE_PREV_CLOSE_COL)
-
+        # R3-P1: flag expressions lifted verbatim into
+        # _tradability_flag_expressions (shared with the single-pass
+        # precompute so the two paths cannot drift). NaN semantics comment
+        # preserved there; this call site is behaviour-identical.
         return (
             today_prices
             .select(["trade_date", "asset_id", "is_suspended", "close", "high", "low", ENGINE_PREV_CLOSE_COL])
-            .with_columns(
-                # prev null (asset has no row before td) → flag False,
-                # matching the loop's `continue` on empty prev.
-                # is_finite guards preserve the scalar-path NaN semantics:
-                # Polars uses total ordering (NaN > 0 / NaN >= x / NaN == NaN
-                # are all true), but float(nan) comparisons in the old
-                # per-asset loop were always False — any NaN participating
-                # column must force the flag to False.
-                (
-                    close.is_finite()
-                    & prev.is_finite()
-                    & high.is_finite()
-                    & (close > 0)
-                    & (prev > 0)
-                    & (pct != 0.0)
-                    & (close >= prev * (1 + pct - 0.005))
-                    & (close == high)
-                )
-                .fill_null(False)
-                .alias("is_limit_up"),
-                (
-                    close.is_finite()
-                    & prev.is_finite()
-                    & low.is_finite()
-                    & (close > 0)
-                    & (prev > 0)
-                    & (pct != 0.0)
-                    & (close <= prev * (1 - pct + 0.005))
-                    & (close == low)
-                )
-                .fill_null(False)
-                .alias("is_limit_down"),
-            )
+            .with_columns(*_tradability_flag_expressions(limit_pct_map))
             .select(["trade_date", "asset_id", "is_suspended", "is_limit_up", "is_limit_down"])
         )
+
+    @staticmethod
+    def _precompute_day_ctx(
+        prices: pl.DataFrame,
+        dates: Iterable[date],
+    ) -> DayCtxCache | None:
+        """Build the per-day ctx cache in one pass (R3-P1).
+
+        Computes every requested day's tradability frame and suspended-today
+        asset list with a single day-scoped pass over *prices*, replacing the
+        per-rebalance-day ``filter(trade_date == td)`` full-frame rescans in
+        ``_generate_day_signals``'s day loop (O(rebalance days × total rows)
+        → O(total rows)). Scoping the pass to *dates* (the rebalance
+        calendar) rather than every trade date keeps the expression +
+        partition volume proportional to the rebalance-day count.
+
+        Equivalence with the per-day path rests on two properties, both
+        gated bit-for-bit by test_day_ctx_precompute_equivalence:
+        the flag expressions are row-local (identical per row whether the
+        frame holds one day or all of them — see
+        ``_tradability_flag_expressions``), and ``partition_by`` /
+        ``filter`` both preserve the source frame's row order within a
+        date, so each day's slice matches ``filter(trade_date == d)``
+        row-for-row. ``get_limit_pct`` is deterministic per asset_id, so a
+        map built over all requested days' assets yields the same per-row
+        pct as the per-day map.
+
+        Callers must pass every date they will later look up; days absent
+        from *dates* (or from the frame) read back as ``None``/``[]``,
+        matching the per-day path's empty-day short-circuit. Returns
+        ``None`` when ``is_suspended`` is absent — the same short-circuit
+        as ``_build_tradability_today`` (no tradability, no suspended
+        pre-filter).
+        """
+        if "is_suspended" not in prices.columns:
+            return None
+        if ENGINE_PREV_CLOSE_COL not in prices.columns:
+            prices = VectorBacktestEngine._with_prev_close(prices)
+
+        date_list = list(dates)
+        if not date_list:
+            return DayCtxCache({}, {})
+        day_rows = prices.filter(pl.col("trade_date").is_in(date_list))
+        if day_rows.is_empty():
+            # No requested date has rows: every lookup reads back None/[]
+            # (the per-day path's empty-day short-circuit). Guarded because
+            # replace_strict with an empty map on an empty string column
+            # loses the return dtype and poisons the pct comparisons.
+            return DayCtxCache({}, {})
+
+        limit_pct_map = {
+            aid: get_limit_pct(aid, False)
+            for aid in day_rows["asset_id"].unique().to_list()
+        }
+        trad_full = (
+            day_rows
+            .select(["trade_date", "asset_id", "is_suspended", "close", "high", "low", ENGINE_PREV_CLOSE_COL])
+            .with_columns(*_tradability_flag_expressions(limit_pct_map))
+            .select(["trade_date", "asset_id", "is_suspended", "is_limit_up", "is_limit_down"])
+        )
+        parts = trad_full.partition_by("trade_date", maintain_order=True, as_dict=True)
+        # polars as_dict keys are 1-tuples of the group value — normalise
+        # to the scalar date so lookups use the caller's td directly.
+        tradability_by_date = {k[0]: v for k, v in parts.items()}
+
+        suspended_by_date: dict[date, list[str]] = {}
+        susp_rows = day_rows.filter(pl.col("is_suspended"))
+        if not susp_rows.is_empty():
+            grouped = susp_rows.group_by("trade_date").agg(pl.col("asset_id").unique())
+            for d, aids in grouped.iter_rows():
+                suspended_by_date[d] = aids
+        return DayCtxCache(tradability_by_date, suspended_by_date)
 
     @staticmethod
     def _execute_forced_exit(

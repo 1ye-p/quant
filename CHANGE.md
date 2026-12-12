@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-12] R3-P1：ctx 构建单遍化（逐日 filter → 全帧一次 group_by）——冻结区位级等价重构（类型: perf）【merge 由 Lead 排序置顶】
+
+- **执行**：backtest-engineer（worktree agent-aa8836b941ae00120）· 依据 R3 报告 §2.5/§6.2 P1（5.9× 对照）
+- **变更**（4 文件 +~470/-~60）：①`engine.py`——S15/S16 涨跌停旗标表达式**原字提取**为 `_tradability_flag_expressions()`（`_build_tradability_today` 逐日路径与单遍路径共享同一表达式源，结构性防漂移）；新增 `DayCtxCache` + `_precompute_day_ctx(prices, dates)`：调仓日收窄的单遍全帧表达式 + `partition_by(trade_date)` + 一次 suspended `group_by` + 全局 limit_pct_map（替代每调仓日 72 次 `filter(trade_date==td)` 全帧重扫 + 每日 5000 次 `get_limit_pct` Python 调用）；`_generate_day_signals` 增可选 `day_ctx` 参数（O(1) dict 查表；standalone 调用保持逐日回退路径）；`_run_impl` 调仓日历前置 hoist（纯函数前置，循环读同一 list——cache miss 结构性不可能）②`engine_rust.py`——rust 路径 rebalance_days 处同建 cache 传入③**闸门基建修复**：perf_equiv 夹具采集点 `_build_tradability_today`→`_generate_day_signals`（引擎不再逐日调用前者，原采集点静默记录空集使闸门失效——「实现正确接线不全」病灶的闸门侧镜像；夹具内容语义不变，committed parquet 未动）④新增 `test_day_ctx_precompute_equivalence.py` 14 项位级闸门
+- **位级闸门（唯一验收标准，全绿）**：①tradability 逐日 `.equals()`——对照实验 5000×680 帧 73/73 调仓日全等（含 ctx slice 逐日全等）+ 单测乱序帧/引擎排序帧/NaN 四边界（close/prev/high/low）/新上市/首日/prev 列缺失 fallback/dates 子集契约/空日期守卫（顺带修掉 polars 空 map `replace_strict` 丢 return_dtype 的类型陷阱）②S15/S16——`test_tradability_vectorized` 冻结 fixtures 逐位复现 + `test_perf_equivalence_baseline` 生产装配（DSL python/rust-fill 双路径）三工件（tradability/fills/nav）与 committed parquet `check_exact=True` 全等 + `test_tradability_env_independence`/`test_tradability_filter`③`test_ctx_incremental_equivalence` 通过（现自动走 cache 路径）④双引擎 parity 23+6 xfail + rust parity 63（engine 27/fill 19+）⑤**G3 双引擎 digest**：真实 BacktestRunner.run python/rust 双路径 × 改造前后，gold_signals/fills/positions/portfolio_snapshots 四表 sha256 全等（run 级随机列排除口径较 P0 增补 `signal_set_version`（=run_id 字面量）与 `snapshot_id`（内嵌 run_id））⑥engine.run 级 cache vs no-cache（monkeypatch 禁用）NAV/fills/positions/ctx 快照逐位一致
+- **性能（同机同种子）**：5000×680 逐日 1.224s → 生产单遍 0.133s（**9.2×**；报告口径「现状 1.1s」本机复现 1.175-1.234s 吻合；报告的单遍 0.190s 为全 680 日形状，本实现调仓日收窄后更优）；det bench 5000×500 signal_ctx 段 **1.306s→0.230s（-82%，≤0.3s 达标**，含 StaticTopN 策略侧 features filter；kernel/persist 噪声内）
+- **基线重录（预期内移动留痕）**：`backtest_rust_det.json` anchor `r3p0_arrow_batch_persist`→`r3p1_ctx_single_pass`——signal_ctx 5000×500 **1.7196→0.1776（-90%）**、500×250 0.2666→0.0499；kernel/persist 分段与 row_counts 逐项不变（同确定性负载）；门禁 3 连跑 PASS（run wall ±9% 内）；signal_ctx 段现低于 0.3s 门禁下限转为只记录（改进的自然结果）
+- **测试**：全量 unit（含新增 14）+ parity 0 红；ruff/mypy（Q1 钉版）双绿；rust 子模块零改动；未触碰生产 catalog
+- **诚实声明**：①对照实验的「现状」侧在 HEAD 代码上实测（1.224s），非报告原值 1.124s（机器噪声内，同数量级）②报告 5.9× 的单遍侧为全 680 日 group_by 形状，本机复测该形状 0.596s（2.1×）——生产实现采用调仓日收窄形状达 9.2×，两者均位级等价，差异全部来自工作量收窄而非语义③`_generate_day_signals` 喂策略/引擎的逐日帧内容逐位不变（ctx slice/ Drop 语义原样）
+- **Lead 独立复测**：14 项位级闸门 + 冻结 fixtures（tradability_vectorized/perf_equivalence_baseline）+ ruff/mypy 双门禁复跑全绿；采集点迁移 diff 亲审（hook 换 `_generate_day_signals` 取 `ctx.tradability` 同语义工件，正确）
+- **关联**：`docs/plans/2026-12-12-r3p1-ctx-single-pass.md` · 前置 R3-P0（`608cb4f`）· 后续 R3-P2（MF 信号形状，未立卡）
+
+---
+
 ## [2026-12-12] L2-T1：资金流数据集接入——fundflow 湖 dataset + 监视池 + dataVol 口径探针（类型: feature）
 
 - **执行**：data-engineer（worktree agent-ae15429d81cc8c150；mock 先行，真实数据与口径结论凭证后补验收）

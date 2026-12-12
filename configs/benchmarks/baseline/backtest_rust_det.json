@@ -1,31 +1,32 @@
 {
-  "description": "rust 引擎路径 canonical det 基线（R3-P4 首录：真实装配分段 load/signal_ctx/rust_kernel/persist；persist 段含 R3-P0 Arrow 批量写）。注意：500x250 档在共享笔记本上抖动可达 ±30%（run wall 段），CI 门禁建议 --dims 5000x500；刷新方式：全量跑后覆盖本文件并提交。",
+  "description": "rust 引擎路径 canonical det 基线。R3-P1 重录（2026-12-12）：ctx 构建单遍化（DayCtxCache）致 signal_ctx 段预期内大幅下降——5000x500 signal_ctx 1.7196→0.1776（-90%，R3 报告 §2.5 形状修复）、500x250 0.2666→0.0499；其余分段（rust_kernel/persist）噪声内、row_counts 与旧基线逐项相同（同一确定性负载）。注意：500x250 档在共享笔记本上抖动可达 ±30%（run wall 段），CI 门禁建议 --dims 5000x500；刷新方式：全量跑后覆盖本文件并提交。",
   "top_n": 50,
   "seed": 42,
   "results": [
     {
       "universe_size": 500,
       "n_days": 250,
-      "wall_s": 4.0182,
+      "run_id": "4319409c-d1e5-45ae-acc5-b65719165734",
+      "wall_s": 2.9544,
       "dispatch": "rust",
       "stages_s": {
-        "load_prices": 0.2304,
-        "signal_ctx": 0.2666,
-        "rust_kernel": 0.0388,
-        "persist_total": 0.7313
+        "load_prices": 0.1795,
+        "signal_ctx": 0.0499,
+        "rust_kernel": 0.0333,
+        "persist_total": 0.539
       },
       "persist_breakdown_s": {
         "_persist_drawdown_periods": 0.0004,
-        "_persist_fills": 0.0865,
-        "_persist_portfolio_snapshots": 0.2406,
-        "_persist_positions": 0.208,
+        "_persist_fills": 0.0722,
+        "_persist_portfolio_snapshots": 0.1373,
+        "_persist_positions": 0.1758,
         "_persist_regime_scale_history": 0.0,
-        "_persist_risk_policy_states": 0.001,
-        "_persist_risk_snapshots": 0.0038,
-        "_persist_rolling_risk_metrics": 0.0737,
-        "_persist_run": 0.0933,
-        "_persist_signal_details": 0.0001,
-        "_persist_signals": 0.0241
+        "_persist_risk_policy_states": 0.0012,
+        "_persist_risk_snapshots": 0.0035,
+        "_persist_rolling_risk_metrics": 0.0587,
+        "_persist_run": 0.069,
+        "_persist_signal_details": 0.0,
+        "_persist_signals": 0.021
       },
       "row_counts": {
         "gold_signals": 1800,
@@ -38,26 +39,27 @@
     {
       "universe_size": 5000,
       "n_days": 500,
-      "wall_s": 10.3097,
+      "run_id": "a7009e23-36e7-4e06-a78c-e5489e75eb72",
+      "wall_s": 6.8245,
       "dispatch": "rust",
       "stages_s": {
-        "load_prices": 3.865,
-        "signal_ctx": 1.7196,
-        "rust_kernel": 0.3256,
-        "persist_total": 1.4957
+        "load_prices": 3.0232,
+        "signal_ctx": 0.1776,
+        "rust_kernel": 0.2752,
+        "persist_total": 1.123
       },
       "persist_breakdown_s": {
-        "_persist_drawdown_periods": 0.0005,
-        "_persist_fills": 0.1572,
-        "_persist_portfolio_snapshots": 0.4445,
-        "_persist_positions": 0.3825,
+        "_persist_drawdown_periods": 0.0004,
+        "_persist_fills": 0.1197,
+        "_persist_portfolio_snapshots": 0.2785,
+        "_persist_positions": 0.3212,
         "_persist_regime_scale_history": 0.0,
-        "_persist_risk_policy_states": 0.001,
-        "_persist_risk_snapshots": 0.0039,
-        "_persist_rolling_risk_metrics": 0.2799,
-        "_persist_run": 0.1921,
+        "_persist_risk_policy_states": 0.0007,
+        "_persist_risk_snapshots": 0.0013,
+        "_persist_rolling_risk_metrics": 0.2306,
+        "_persist_run": 0.1436,
         "_persist_signal_details": 0.0001,
-        "_persist_signals": 0.0339
+        "_persist_signals": 0.0269
       },
       "row_counts": {
         "gold_signals": 3600,
@@ -68,5 +70,5 @@
       }
     }
   ],
-  "baseline_anchor": "2026-12-12_r3p0_arrow_batch_persist"
+  "baseline_anchor": "2026-12-12_r3p1_ctx_single_pass（前锚点 2026-12-12_r3p0_arrow_batch_persist：signal_ctx 5000x500 1.7196→0.1776、500x250 0.2666→0.0499，R3-P1 ctx 单遍化预期内移动；kernel/persist/row_counts 不变）"
 }

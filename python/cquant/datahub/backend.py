@@ -25,7 +25,7 @@ class CatalogBackend(Protocol):
         self,
         table: str,
         columns: list[str],
-        rows: "list[tuple] | pl.DataFrame",
+        rows: list[tuple] | pl.DataFrame,
         conflict_columns: list[str],
     ) -> None:
         """Insert or update rows on conflict.

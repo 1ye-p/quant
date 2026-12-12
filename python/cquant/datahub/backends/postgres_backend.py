@@ -76,7 +76,7 @@ class PostgresBackend:
         self,
         table: str,
         columns: list[str],
-        rows: "list[tuple] | pl.DataFrame",
+        rows: list[tuple] | pl.DataFrame,
         conflict_columns: list[str],
     ) -> None:
         # R3-P0: polars frames are normalized to the legacy tuple path —

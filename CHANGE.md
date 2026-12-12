@@ -5,6 +5,18 @@
 
 ---
 
+## [2026-12-12] R3-P0：持久化 Arrow 批量写 + rust det 基线（类型: perf）
+
+- **执行**：backtest-engineer（worktree agent-a678be889621f8b48）+ Team Lead 验收
+- **变更**（8 文件 +~700：`duckdb_backend.py`/`backend.py`/`catalog.py`/`postgres_backend.py`/`run.py`/`bench_common.py` + 新增 `benchmark_backtest_rust.py`/`test_upsert_batch_equivalence.py`）：①`Catalog.upsert` 双路——`rows` 兼收 tuple list（executemany 原路径不动）与 polars DataFrame（**Arrow register + 单条 `INSERT OR REPLACE ... SELECT`**）；批内重复冲突键先按 conflict_columns dedup keep="last"（实测 DuckDB 单语句 OR REPLACE 对批内重复 PK 保留首见行 ≠ executemany 的 last-wins，dedup 后两路完全一致）；postgres 后端 DataFrame→tuples 归一（保持其 ON CONFLICT 语义）②`_persist_signals`/`_persist_fills`/`_persist_positions`（gold_positions 部分）改向量化帧直写；**S1-T8 遗产保持**（`_GOLD_FILLS_COLUMNS` 清单派生 + `_ensure_fills_schema` 迁移 + B2 失败盖戳路径全不动，失败入口仍是 `Catalog.upsert`，既有 monkeypatch 测试零改动通过）；快照级小表（portfolio/risk 系列/run 行/signal_details）按卡不动③P4：`scripts/benchmark_backtest_rust.py`——**真实 BacktestRunner.run 装配**（非代理）分段计时（load/signal_ctx/rust_kernel/逐 `_persist_*`），dispatch≠rust 即 fail（G5 防静默回退）；canonical 基线 `configs/benchmarks/baseline/backtest_rust_det.json`（anchor 2026-12-12_r3p0_arrow_batch_persist）；`bench_common` 第三类 kind + `min_gate_value` 下限（亚秒分段抖动主导只记录不拦截，既有门禁默认 0 行为不变）；perf-gate.yml（CI 门禁 5000x500 稳定档 + paths 扩 run.py/catalog/backends）+ bench-nightly.yml（全维度）接入
+- **等价闸门（本卡核心，非「差不多」）**：①单测 12/12——批量 vs 逐行 oracle 逐行逐值一致（含 NULL/0/NaN/unicode/2e9 qty 边界）、列序锁定、空帧 no-op、单行、同键重放不翻倍、批内重复 last-wins、冲突键覆盖、`raw_close None/0→NULL`、positions None 权重→NULL 而 signals None→0、失败路径 monkeypatch 拦截②G3 双路径 digest——真实装配（DSL 含 fills+风控）python/rust 双引擎 × 改造前后各跑一次：**gold_signals/gold_fills/gold_positions 三表 sha256 逐行一致（两引擎 × 两版本共 4 组全等）**；fill_id/run_id/created_at 为 run 级随机列按口径排除（distinct 计数校验）③同进程 A/B——单次 run 结果经生产批量写 vs 逐行 tuple oracle（run.py@HEAD 逐字复刻）双库落盘，三表 row-for-row `equals()` 全等（两引擎）
+- **性能（同机同种子，rust 路径 StaticTopN top50 周频）**：5000×500 持久化段 **59.10s→1.216s（-98.0%）**——fills 33.06→0.126s（262×）、signals 13.89→0.030s（463×）、positions 11.43→0.357s（32×，余为不动的小表聚合）；全链 wall **69.81→9.90s（-86%）**；引擎各段无回归（kernel 0.285→0.274s/ctx 1.62→1.41s 噪声内）。500×250：持久化 27.92→0.55s，全链 28.49→1.09s。剩余 1.2s 为快照级小表（卡内显式不动）
+- **测试**：新增 12 + 邻域 44/44（fills_persistence/fills_schema_migration/gold_positions/risk_data_layer/signal_details_endpoint）+ 全量 unit 0 红；既有 perf-gate（backtest_det 基线）PASS；rust det 门禁 3 连跑 PASS（5000×500 段 ±16% 内）
+- **诚实声明**：①跨版本 digest 对比发现 snapshot 级表（portfolio/risk_snapshots/metrics）存在**先于本卡的 run-to-run 浮点漂移**（同代码两次运行即不同——DSL 评分/NAV 累加的浮点和顺序效应，与写通道无关；A/B 同结果对照即为此设计）；②`gold_bt_signal_details` 存在**先于本卡的 python↔rust 跨引擎差异**（同值集在不同资产上的置换，疑似 detail 捕获时点不同——建议独立卡调查）；③CI 与录制机型差异的 wall 失真沿用 perf-gate.yml 既有重录规程；500x250 档 wall 抖动 ±30% 故 CI 只门禁 5000×500
+- **关联**：`docs/plans/2026-12-11-r3p0-persist-batch.md` · 依据 `docs/research/2026-12-10-r3-migration-assessment.md` §6.2 P0+P4 · 后续 R3-P1（ctx 单遍化）
+
+---
+
 ## [2026-12-10] R3：全面 Rust 迁移评估——裁决「维持混合」，建议 R3-P Python 内收尾（类型: research）
 
 - **执行**：backtest-engineer（worktree，只读分析零生产代码改动）+ Team Lead 验收（结构/变更面/数字可复现性核查）

@@ -2053,32 +2053,41 @@ class BacktestRunner:
         return result.run_id
 
     def _persist_signals(self, result, run_id: str, spec: BacktestRunSpec) -> None:
-        """Write trading signals to gold_signals."""
+        """Write trading signals to gold_signals.
+
+        R3-P0: Arrow batch upsert（DataFrame 直写）。帧构造与旧逐行 tuple
+        路径逐值等价：``float(row.get("target_weight", 0) or 0)`` ≡
+        ``fill_null(0)``（NaN 两路都原样通过；0/None → 0），``str(trade_date)``
+        ≡ Date→Utf8 ISO cast。写出行集/列序由 _GOLD 列清单与 upsert 批量
+        路径保证与旧路径一致（等价闸门见 test_upsert_batch_equivalence）。
+        """
         positions = result.positions
         if positions.is_empty():
             return
 
-        rows = []
-        for row in positions.iter_rows(named=True):
-            rows.append((
-                run_id,
-                result.strategy_id,
-                str(row["trade_date"]),
-                row["asset_id"],
-                float(row.get("target_weight", 0) or 0),
-                "long",
-                1.0,
-                float(row.get("target_weight", 0) or 0),
-            ))
+        if "target_weight" in positions.columns:
+            weight = pl.col("target_weight").cast(pl.Float64).fill_null(0.0)
+        else:
+            weight = pl.lit(0.0, dtype=pl.Float64)
+        frame = positions.select(
+            pl.lit(run_id, dtype=pl.Utf8).alias("signal_set_version"),
+            pl.lit(result.strategy_id, dtype=pl.Utf8).alias("strategy_id"),
+            pl.col("trade_date").cast(pl.Utf8),
+            pl.col("asset_id").cast(pl.Utf8),
+            weight.alias("signal"),
+            pl.lit("long", dtype=pl.Utf8).alias("direction"),
+            pl.lit(1.0, dtype=pl.Float64).alias("confidence"),
+            weight.alias("target_weight"),
+        )
         try:
             self._catalog.upsert(
                 "gold_signals",
                 ["signal_set_version", "strategy_id", "trade_date", "asset_id",
                  "signal", "direction", "confidence", "target_weight"],
-                rows,
+                frame,
                 ["signal_set_version", "strategy_id", "trade_date", "asset_id"],
             )
-            logger.info("Persisted %d signals to gold_signals", len(rows))
+            logger.info("Persisted %d signals to gold_signals", frame.height)
         except Exception as exc:
             logger.warning("Failed to persist signals: %s", exc)
 
@@ -2098,32 +2107,52 @@ class BacktestRunner:
             # S1-T8: 写前自迁移——存量库缺列（如 raw_close）时先补齐，
             # 否则下方 INSERT 直接 Binder Error（生产 run da85dfb8 教训）。
             _ensure_fills_schema(self._catalog)
-            rows = []
-            for row in fills.iter_rows(named=True):
-                rows.append((
-                    str(_uuid.uuid4()),
-                    run_id,
-                    str(row["trade_date"]),
-                    row["asset_id"],
-                    row["side"],
-                    int(row["qty"]),
-                    float(row["price"]),
-                    float(row["notional"]),
-                    float(row.get("commission", 0) or 0),
-                    float(row.get("stamp_duty", 0) or 0),
-                    float(row.get("slippage", 0) or 0),
-                    float(row.get("total_cost", 0) or 0),
-                    float(row.get("raw_close") or 0) or None,
-                ))
+            # R3-P0: Arrow batch upsert（DataFrame 直写）。帧构造与旧逐行
+            # tuple 路径逐值等价：``or 0`` ≡ fill_null(0)（NaN 原样通过）、
+            # ``float(x or 0) or None``（raw_close None/0 → NULL，非零保留）
+            # ≡ when(fill_null(0) != 0)、``int(qty)`` ≡ Int64 cast。
+            # fill_id 保持逐行 uuid4（值本身按 run 随机，等价闸门在
+            # test_upsert_batch_equivalence 以排除 fill_id 的对照覆盖）。
+            # 旧 row.get(...) 对缺失的可选列容错（commission 族缺失 → 0、
+            # raw_close 缺失 → NULL）；归一化补全空列后下方表达式给出同值。
+            for _opt in ("commission", "stamp_duty", "slippage", "total_cost",
+                         "raw_close"):
+                if _opt not in fills.columns:
+                    fills = fills.with_columns(
+                        pl.lit(None, dtype=pl.Float64).alias(_opt)
+                    )
+            fill_ids = pl.Series(
+                "fill_id",
+                [str(_uuid.uuid4()) for _ in range(fills.height)],
+                dtype=pl.Utf8,
+            )
+            frame = fills.select(
+                pl.lit(run_id, dtype=pl.Utf8).alias("run_id"),
+                pl.col("trade_date").cast(pl.Utf8),
+                pl.col("asset_id").cast(pl.Utf8),
+                pl.col("side").cast(pl.Utf8),
+                pl.col("qty").cast(pl.Int64),
+                pl.col("price").cast(pl.Float64),
+                pl.col("notional").cast(pl.Float64),
+                pl.col("commission").cast(pl.Float64).fill_null(0.0),
+                pl.col("stamp_duty").cast(pl.Float64).fill_null(0.0),
+                pl.col("slippage").cast(pl.Float64).fill_null(0.0),
+                pl.col("total_cost").cast(pl.Float64).fill_null(0.0),
+                pl.when(
+                    pl.col("raw_close").cast(pl.Float64).fill_null(0.0) != 0.0
+                ).then(pl.col("raw_close").cast(pl.Float64))
+                .otherwise(pl.lit(None, dtype=pl.Float64))
+                .alias("raw_close"),
+            ).with_columns(fill_ids)
             self._catalog.upsert(
                 "gold_fills",
                 # S1-T8: 列集派生自 _GOLD_FILLS_COLUMNS（与迁移清单单一事实源，
                 # 杜绝 INSERT 加列而清单漏改的二次漂移）。
                 [col for col, _ in _GOLD_FILLS_COLUMNS],
-                rows,
+                frame,
                 ["fill_id"],
             )
-            logger.info("Persisted %d fills to gold_fills", len(rows))
+            logger.info("Persisted %d fills to gold_fills", frame.height)
             # B2: explicit success stamp — absent no longer has to be read as
             # "probably fine"; tags now carry the full true/false tri-state.
             self._stamp_run_tags(run_id, {"fills_persisted": True})
@@ -2454,24 +2483,29 @@ class BacktestRunner:
         # [trade_date, asset_id, target_weight].
         if not result.positions.is_empty():
             try:
-                pos_rows = [
-                    (
-                        run_id,
-                        str(row["trade_date"]),
-                        row["asset_id"],
-                        float(row["target_weight"])
-                        if row.get("target_weight") is not None else None,
-                    )
-                    for row in result.positions.iter_rows(named=True)
-                ]
+                # R3-P0: Arrow batch upsert（DataFrame 直写）。与旧逐行 tuple
+                # 路径逐值等价：``float(w) if w is not None else None`` ≡
+                # Float64 cast（NULL 原样保留为 NULL——注意与 _persist_signals
+                # 的 fill_null(0) 语义不同，此处 None 权重写 NULL）；
+                # ``str(trade_date)`` ≡ Date→Utf8 ISO cast。
+                if "target_weight" in result.positions.columns:
+                    weight = pl.col("target_weight").cast(pl.Float64)
+                else:
+                    weight = pl.lit(None, dtype=pl.Float64)
+                pos_frame = result.positions.select(
+                    pl.lit(run_id, dtype=pl.Utf8).alias("run_id"),
+                    pl.col("trade_date").cast(pl.Utf8),
+                    pl.col("asset_id").cast(pl.Utf8),
+                    weight.alias("weight"),
+                )
                 self._catalog.upsert(
                     "gold_positions",
                     ["run_id", "trade_date", "asset_id", "weight"],
-                    pos_rows,
+                    pos_frame,
                     ["run_id", "trade_date", "asset_id"],
                 )
                 logger.info(
-                    "Persisted %d positions to gold_positions", len(pos_rows)
+                    "Persisted %d positions to gold_positions", pos_frame.height
                 )
             except Exception as exc:
                 logger.error(

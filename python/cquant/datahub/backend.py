@@ -25,10 +25,16 @@ class CatalogBackend(Protocol):
         self,
         table: str,
         columns: list[str],
-        rows: list[tuple],
+        rows: "list[tuple] | pl.DataFrame",
         conflict_columns: list[str],
     ) -> None:
-        """Insert or update rows on conflict."""
+        """Insert or update rows on conflict.
+
+        ``rows`` may be a per-row tuple list (legacy path) or a
+        ``polars.DataFrame`` whose columns match ``columns`` (R3-P0 batch
+        path — Arrow register + single INSERT OR REPLACE ... SELECT).
+        Written rows are identical across both paths.
+        """
         ...
 
     def close(self) -> None:

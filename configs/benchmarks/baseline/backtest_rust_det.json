@@ -1,0 +1,72 @@
+{
+  "description": "rust 引擎路径 canonical det 基线（R3-P4 首录：真实装配分段 load/signal_ctx/rust_kernel/persist；persist 段含 R3-P0 Arrow 批量写）。注意：500x250 档在共享笔记本上抖动可达 ±30%（run wall 段），CI 门禁建议 --dims 5000x500；刷新方式：全量跑后覆盖本文件并提交。",
+  "top_n": 50,
+  "seed": 42,
+  "results": [
+    {
+      "universe_size": 500,
+      "n_days": 250,
+      "wall_s": 4.0182,
+      "dispatch": "rust",
+      "stages_s": {
+        "load_prices": 0.2304,
+        "signal_ctx": 0.2666,
+        "rust_kernel": 0.0388,
+        "persist_total": 0.7313
+      },
+      "persist_breakdown_s": {
+        "_persist_drawdown_periods": 0.0004,
+        "_persist_fills": 0.0865,
+        "_persist_portfolio_snapshots": 0.2406,
+        "_persist_positions": 0.208,
+        "_persist_regime_scale_history": 0.0,
+        "_persist_risk_policy_states": 0.001,
+        "_persist_risk_snapshots": 0.0038,
+        "_persist_rolling_risk_metrics": 0.0737,
+        "_persist_run": 0.0933,
+        "_persist_signal_details": 0.0001,
+        "_persist_signals": 0.0241
+      },
+      "row_counts": {
+        "gold_signals": 1800,
+        "gold_fills": 3198,
+        "gold_positions": 1800,
+        "gold_portfolio_snapshots": 36,
+        "gold_risk_snapshots": 36
+      }
+    },
+    {
+      "universe_size": 5000,
+      "n_days": 500,
+      "wall_s": 10.3097,
+      "dispatch": "rust",
+      "stages_s": {
+        "load_prices": 3.865,
+        "signal_ctx": 1.7196,
+        "rust_kernel": 0.3256,
+        "persist_total": 1.4957
+      },
+      "persist_breakdown_s": {
+        "_persist_drawdown_periods": 0.0005,
+        "_persist_fills": 0.1572,
+        "_persist_portfolio_snapshots": 0.4445,
+        "_persist_positions": 0.3825,
+        "_persist_regime_scale_history": 0.0,
+        "_persist_risk_policy_states": 0.001,
+        "_persist_risk_snapshots": 0.0039,
+        "_persist_rolling_risk_metrics": 0.2799,
+        "_persist_run": 0.1921,
+        "_persist_signal_details": 0.0001,
+        "_persist_signals": 0.0339
+      },
+      "row_counts": {
+        "gold_signals": 3600,
+        "gold_fills": 7070,
+        "gold_positions": 3600,
+        "gold_portfolio_snapshots": 72,
+        "gold_risk_snapshots": 72
+      }
+    }
+  ],
+  "baseline_anchor": "2026-12-12_r3p0_arrow_batch_persist"
+}

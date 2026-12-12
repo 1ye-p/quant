@@ -44,6 +44,12 @@ jobs:
             --universe 5000 --days 500 --top-n 250 \
             --out artifacts/benchmarks/nightly_fill.json
 
+      # R3-P4：rust 路径 det 基准（全维度 500x250 + 5000x500，走门禁）
+      - name: Rust engine det benchmark (full)
+        shell: bash -el {0}
+        run: |
+          python scripts/benchmark_backtest_rust.py --tag nightly_rust_det
+
       - name: Upload benchmark reports
         if: always()
         uses: actions/upload-artifact@v4

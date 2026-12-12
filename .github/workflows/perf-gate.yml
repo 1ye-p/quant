@@ -15,8 +15,13 @@ on:
     branches: ["main", "dev"]
     paths:
       - "python/cquant/backtest_vector/engine.py"
+      - "python/cquant/backtest_vector/engine_rust.py"
       - "python/cquant/backtest_vector/fill_simulator.py"
+      - "python/cquant/backtest_vector/run.py"
+      - "python/cquant/datahub/catalog.py"
+      - "python/cquant/datahub/backends/**"
       - "scripts/benchmark_backtest.py"
+      - "scripts/benchmark_backtest_rust.py"
       - "scripts/benchmark_fill_simulator.py"
       - "scripts/bench_common.py"
       - "configs/benchmarks/baseline/**"
@@ -24,8 +29,13 @@ on:
   pull_request:
     paths:
       - "python/cquant/backtest_vector/engine.py"
+      - "python/cquant/backtest_vector/engine_rust.py"
       - "python/cquant/backtest_vector/fill_simulator.py"
+      - "python/cquant/backtest_vector/run.py"
+      - "python/cquant/datahub/catalog.py"
+      - "python/cquant/datahub/backends/**"
       - "scripts/benchmark_backtest.py"
+      - "scripts/benchmark_backtest_rust.py"
       - "scripts/benchmark_fill_simulator.py"
       - "scripts/bench_common.py"
       - "configs/benchmarks/baseline/**"
@@ -71,6 +81,20 @@ jobs:
             --universe 5000 --days 500 --top-n 250 \
             --threshold "${CQUANT_BENCH_THRESHOLD}" \
             --out artifacts/benchmarks/ci_gate_fill.json
+
+      # R3-P4：rust 路径 det 基线门禁（真实装配分段：load/signal_ctx/
+      # kernel/persist；dispatch 非 rust 直接 fail——防 python 静默回退）。
+      # 只门禁 5000x500：500x250 档 wall ~3-4s，共享 runner 抖动即 ±30%
+      # 误报（nightly 全维度记录，亚秒分段有 0.3s 门禁下限保护）。
+      - name: Rust engine det benchmark (wall gate)
+        shell: bash -el {0}
+        env:
+          CQUANT_BENCH_THRESHOLD: ${{ vars.CQUANT_BENCH_THRESHOLD || '30' }}
+        run: |
+          python scripts/benchmark_backtest_rust.py \
+            --dims 5000x500 \
+            --threshold "${CQUANT_BENCH_THRESHOLD}" \
+            --tag ci_gate_rust
 
       - name: Upload benchmark reports
         if: always()

@@ -76,9 +76,14 @@ class PostgresBackend:
         self,
         table: str,
         columns: list[str],
-        rows: list[tuple],
+        rows: "list[tuple] | pl.DataFrame",
         conflict_columns: list[str],
     ) -> None:
+        # R3-P0: polars frames are normalized to the legacy tuple path —
+        # executemany applies rows sequentially, so last-wins duplicate-key
+        # semantics match the DuckDB batch path.
+        if isinstance(rows, pl.DataFrame):
+            rows = list(rows.select(columns).iter_rows())
         cols = ", ".join(columns)
         placeholders = ", ".join(["%s"] * len(columns))
         conflict = ", ".join(conflict_columns)

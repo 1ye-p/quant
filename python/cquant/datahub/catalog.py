@@ -326,10 +326,17 @@ class Catalog:
         self,
         table: str,
         columns: list[str],
-        rows: list[tuple],
+        rows: "list[tuple] | pl.DataFrame",
         conflict_columns: list[str],
     ) -> None:
-        """Insert or update rows on conflict."""
+        """Insert or update rows on conflict.
+
+        ``rows`` is either the legacy per-row tuple list or a
+        ``polars.DataFrame`` whose columns match ``columns`` (R3-P0 batch
+        path — Arrow register + single ``INSERT OR REPLACE ... SELECT``;
+        written rows identical to the tuple path, last-wins on duplicate
+        conflict keys). Bulk writes (1k+ rows) should pass the DataFrame.
+        """
         try:
             self._backend.upsert(table, columns, rows, conflict_columns)
         except CatalogError:

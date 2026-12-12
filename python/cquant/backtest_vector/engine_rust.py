@@ -340,6 +340,15 @@ def try_rust_engine(
         )
     rebalance_days = [td for td, rb in zip(trade_dates, is_rebalance) if rb]
 
+    # R3-P1: single-pass tradability + suspended-today precompute over the
+    # rebalance calendar (bit-identical to the per-day filters it replaces —
+    # see engine.DayCtxCache); consumed by _generate_day_signals below.
+    day_ctx = (
+        engine._precompute_day_ctx(prices, rebalance_days)
+        if "is_suspended" in prices.columns
+        else None
+    )
+
     # --- signal precompute (per rebalance day, state-free) ---
     _emit_stage(spec, "signals")
     sig_assets: list[str] = []
@@ -351,7 +360,9 @@ def try_rust_engine(
     need_directions = '"equal_weight"' in sizing_mode_json
 
     for td in rebalance_days:
-        _ctx, signals = engine._generate_day_signals(spec, prices, td, ctx_dates)
+        _ctx, signals = engine._generate_day_signals(
+            spec, prices, td, ctx_dates, day_ctx=day_ctx
+        )
         # B2 read-after-clear capture (verbatim oracle block)
         detail = getattr(spec.strategy, "last_score_detail", None)
         if hasattr(spec.strategy, "last_score_detail"):

@@ -21,8 +21,8 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime, timezone
-from typing import Callable, Iterable
+from collections.abc import Callable, Iterable
+from datetime import UTC, date, datetime
 
 import polars as pl
 
@@ -50,11 +50,11 @@ class AKShareConnector(DataConnector):
 
     def fetch(self, spec: DataSpec) -> Iterable[RawBatch]:
         try:
-            import akshare as ak  # type: ignore[import-untyped]
+            import akshare as ak
         except ImportError as exc:
             raise IngestError("akshare is not installed. Run: pip install akshare") from exc
 
-        fetched_at = datetime.now(tz=timezone.utc).isoformat()
+        fetched_at = datetime.now(tz=UTC).isoformat()
         start_str = spec.start_date.strftime("%Y%m%d")
         end_str = spec.end_date.strftime("%Y%m%d")
 
@@ -141,7 +141,7 @@ def fetch_index_daily(index_code: str, start: date, end: date) -> pl.DataFrame:
     silent zero).
     """
     try:
-        import akshare as ak  # type: ignore[import-untyped]
+        import akshare as ak
     except ImportError as exc:
         raise IngestError(
             "akshare is not installed. Run: pip install akshare"
@@ -152,11 +152,11 @@ def fetch_index_daily(index_code: str, start: date, end: date) -> pl.DataFrame:
         f"ak.stock_zh_index_daily(symbol={symbol!r})",
         lambda: ak.stock_zh_index_daily(symbol=symbol),
     )
-    if df is None or df.empty:
+    if df is None or df.empty:  # type: ignore[attr-defined]
         raise IngestError(
             f"指数 {index_code} 行情返回空（sina symbol={symbol}）——拒绝写入空数据"
         )
-    out = pl.from_pandas(df)
+    out = pl.from_pandas(df)  # type: ignore[call-overload]
     if out["date"].dtype == pl.Utf8:
         out = out.with_columns(pl.col("date").str.to_date())
     out = (
@@ -196,7 +196,7 @@ def fetch_index_constituents(index_code: str) -> pl.DataFrame:
     (6→SSE, 0/3→SZSE, else→BSE) via :func:`normalize_asset_id`.
     """
     try:
-        import akshare as ak  # type: ignore[import-untyped]
+        import akshare as ak
     except ImportError as exc:
         raise IngestError(
             "akshare is not installed. Run: pip install akshare"
@@ -209,12 +209,12 @@ def fetch_index_constituents(index_code: str) -> pl.DataFrame:
             f"ak.index_stock_cons_csindex(symbol={index_code!r})",
             lambda: ak.index_stock_cons_csindex(symbol=index_code),
         )
-        if df is None or df.empty:
+        if df is None or df.empty:  # type: ignore[attr-defined]
             raise IngestError(
                 f"指数 {index_code} 成分股返回空（csindex）——拒绝写入空数据"
             )
         rows = []
-        for rec in pl.from_pandas(df).iter_rows(named=True):
+        for rec in pl.from_pandas(df).iter_rows(named=True):  # type: ignore[call-overload]
             code = str(rec.get("成分券代码", "")).strip().zfill(6)
             exchange = _EXCHANGE_NAME_PREFIX.get(
                 str(rec.get("交易所", "")).strip(), ""
@@ -238,12 +238,12 @@ def fetch_index_constituents(index_code: str) -> pl.DataFrame:
         f"ak.index_stock_cons(symbol={index_code!r})",
         lambda: ak.index_stock_cons(symbol=index_code),
     )
-    if df is None or df.empty:
+    if df is None or df.empty:  # type: ignore[attr-defined]
         raise IngestError(
             f"指数 {index_code} 成分股返回空（sina index_stock_cons）——拒绝写入空数据"
         )
     rows = []
-    for rec in pl.from_pandas(df).iter_rows(named=True):
+    for rec in pl.from_pandas(df).iter_rows(named=True):  # type: ignore[call-overload]
         code = str(rec.get("品种代码", "")).strip().zfill(6)
         rows.append(
             {

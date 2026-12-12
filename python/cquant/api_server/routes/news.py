@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Query
 
 from cquant.api_server.deps import CatalogDep
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/news", tags=["news"])
 
@@ -41,7 +45,7 @@ async def list_news_events(
         params.append(sentiment_min)
     if asset_id:
         # DuckDB array contains
-        conditions.append(f"list_contains(asset_ids_mentioned, ?)")
+        conditions.append("list_contains(asset_ids_mentioned, ?)")
         params.append(asset_id)
 
     params.append(limit)

@@ -34,8 +34,8 @@ import logging
 import os
 import re
 import socket
+from collections.abc import Sequence
 from datetime import date
-from typing import Sequence
 from urllib.parse import urljoin, urlsplit
 
 import httpx

@@ -276,7 +276,9 @@ def _tables_to_frames(resp: dict[str, Any]) -> pl.DataFrame:
     return out.with_columns(pl.col("ts").str.to_datetime(time_unit="us"))
 
 
-def _canonical_schema() -> dict[str, pl.DataType]:
+def _canonical_schema() -> dict[str, Any]:
+    # (Q1: polars schema 混用 dtype 类（pl.Utf8）与实例（pl.Datetime("us")）——
+    # 两者在 DataFrame 构造时均合法，联合类型以 Any 表达。)
     return {
         "asset_id": pl.Utf8,
         "ts": pl.Datetime("us"),

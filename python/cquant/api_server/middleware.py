@@ -38,14 +38,15 @@ logger = logging.getLogger("cquant.api")
 try:
     from prometheus_client import Counter as _Counter
 
-    http_requests_total = _Counter(
+    # Q1: 显式联合注解 —— 降级分支赋 _NoopCounter 时 mypy 不再报 assignment
+    http_requests_total: _Counter | _NoopCounter = _Counter(
         "http_requests_total",
         "Total HTTP requests handled by the API server.",
         ["method", "path", "status"],
     )
 except Exception:  # pragma: no cover — prometheus_client is normally present
     class _NoopCounter:
-        def labels(self, *args: Any, **kwargs: Any) -> "_NoopCounter":
+        def labels(self, *args: Any, **kwargs: Any) -> _NoopCounter:
             return self
 
         def inc(self, amount: float = 1.0) -> None:  # noqa: ARG002
@@ -123,7 +124,7 @@ class StructuredLoggingMiddleware(BaseHTTPMiddleware):
     and re-raised so FastAPI's exception handlers run normally.
     """
 
-    async def dispatch(self, request: Request, call_next):  # type: ignore[override]
+    async def dispatch(self, request: Request, call_next):
         start = time.perf_counter()
         status_code = 500
         response: Response | None = None

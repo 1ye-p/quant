@@ -15,14 +15,14 @@ a hook for that injection rather than hard-coding a static list.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
-from typing import Callable
 
-from cquant.core.enums import AssetClass, AssetStatus, LimitStatus, TradabilityReason, Exchange
+from cquant.core.enums import AssetStatus, LimitStatus, TradabilityReason
 from cquant.core.types import Asset
 from cquant.market_calendar.registry import register_rules
-from cquant.market_calendar.rules.base import TradingRules, TradabilityResult
+from cquant.market_calendar.rules.base import TradabilityResult, TradingRules
 
 _INFINITY = Decimal("Inf")
 _NEG_INFINITY = Decimal("-Inf")

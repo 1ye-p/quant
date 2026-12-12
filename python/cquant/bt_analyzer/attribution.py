@@ -11,8 +11,6 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-import numpy as np
-
 logger = logging.getLogger(__name__)
 
 
@@ -126,7 +124,7 @@ class BrinsonAttribution:
         selection_effect = 0.0
         interaction_effect = 0.0
 
-        for sector, data in sector_data.items():
+        for _sector, data in sector_data.items():
             wp = data["port_weight"]
             wb = data["bench_weight"]
             rp = data["port_return"]

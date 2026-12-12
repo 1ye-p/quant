@@ -9,7 +9,6 @@ import polars as pl
 
 from cquant.factorlab.factor import Factor, FactorContext
 
-
 # 受限命名空间中可用的安全函数
 # NOTE: `sum` and `range` are intentionally excluded — `sum(range(N))` is an O(N)
 # DoS vector. Use Polars aggregation functions (e.g. pl.col('x').sum()) instead.

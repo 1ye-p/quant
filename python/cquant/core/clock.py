@@ -7,7 +7,7 @@ can be swapped without modifying strategy code.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 
 class Clock(ABC):
@@ -26,10 +26,10 @@ class WallClock(Clock):
     """Real-time clock backed by the system clock."""
 
     def now(self) -> datetime:
-        return datetime.now(tz=timezone.utc)
+        return datetime.now(tz=UTC)
 
     def today(self) -> date:
-        return datetime.now(tz=timezone.utc).date()
+        return datetime.now(tz=UTC).date()
 
 
 class SimulationClock(Clock):

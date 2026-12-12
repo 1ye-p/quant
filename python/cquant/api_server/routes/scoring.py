@@ -6,10 +6,10 @@ import json
 import logging
 import uuid
 from datetime import datetime
+from typing import Literal, cast
 
 from fastapi import APIRouter, BackgroundTasks
-from pydantic import BaseModel
-from typing import Literal
+from pydantic import BaseModel, field_validator
 
 from cquant.api_server.deps import CatalogDep, run_job_async
 
@@ -75,6 +75,19 @@ class ScoringConfigBody(BaseModel):
     fill_null: Literal["median", "mean", "zero", "risk_penalty"] = "median"
     penalty_per_missing: float = 0.5
 
+    @field_validator("winsorize")
+    @classmethod
+    def _winsorize_exact_pair(cls, v: list[float]) -> list[float]:
+        """Q1（mypy arg-type 定性时发现的验证缺口）：ScoringConfig.winsorize
+        为 tuple[float, float]，截尾对 (lo, hi)；长度 != 2 的入参此前会在
+        评分器解包时抛出晦涩 ValueError（500），现在请求期 422 显式拒绝。
+        """
+        if len(v) != 2:
+            raise ValueError(
+                f"winsorize must contain exactly 2 values (lo, hi), got {len(v)}"
+            )
+        return v
+
 
 def _get_catalog():
     """Lazy import to avoid circular deps."""
@@ -85,10 +98,13 @@ def _get_catalog():
 def _run_scoring_task(run_id: str, body: ScoringConfigBody, catalog):
     """Background task to run scoring."""
     try:
-        from cquant.factorlab.cross_section_scorer import (
-            CrossSectionScorer, ScoringConfig, FactorWeight,
-        )
         import polars as pl
+
+        from cquant.factorlab.cross_section_scorer import (
+            CrossSectionScorer,
+            FactorWeight,
+            ScoringConfig,
+        )
 
         catalog.execute(
             "UPDATE meta_scoring_runs SET status = 'running' WHERE run_id = ?", [run_id]
@@ -106,7 +122,8 @@ def _run_scoring_task(run_id: str, body: ScoringConfigBody, catalog):
             name=body.name,
             factors=factors,
             neutralize=body.neutralize,
-            winsorize=tuple(body.winsorize),
+            # (Q1: field_validator 已保证长度恰为 2 —— cast 收窄 tuple[float,...] → tuple[float,float]，零运行时。)
+            winsorize=cast(tuple[float, float], tuple(body.winsorize)),
             fill_null=body.fill_null,
             penalty_per_missing=body.penalty_per_missing,
         )
@@ -213,7 +230,6 @@ async def get_scoring_result(
     )
     score_bins: list[dict] = []
     if not dist_df.is_empty():
-        import polars as pl
         scores = dist_df["score"].drop_nulls()
         if len(scores) > 0:
             try:

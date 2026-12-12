@@ -97,7 +97,7 @@ class _DividendEventFactor(Factor):
             if td_i is None or aid is None:
                 values.append(None)
                 continue
-            sub = events_by_asset.get(aid)
+            sub = events_by_asset.get(aid)  # type: ignore[assignment]
             if sub is None or sub.is_empty():
                 values.append(None)
                 continue

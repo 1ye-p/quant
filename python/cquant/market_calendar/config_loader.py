@@ -19,7 +19,7 @@ def load_market_config(market: str) -> dict:
     path = _CONFIG_DIR / f"{market.lower()}.yml"
     if not path.exists():
         raise FileNotFoundError(f"Market config not found: {path}")
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     _cache[market] = config
     return config

@@ -59,6 +59,7 @@ class QlibEvaluator:
 
         def _native_impl() -> dict:
             import math
+
             import numpy as np
 
             r = returns.to_numpy()

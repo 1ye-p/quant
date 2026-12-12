@@ -1,6 +1,7 @@
 """Recursive-descent parser for Factor DSL expressions."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
@@ -78,39 +79,53 @@ def tokenize(expression: str) -> list[Token]:
             continue
 
         if ch == '+':
-            tokens.append(Token(TokenType.PLUS, '+', i)); i += 1
+            tokens.append(Token(TokenType.PLUS, '+', i))
+            i += 1
         elif ch == '-':
-            tokens.append(Token(TokenType.MINUS, '-', i)); i += 1
+            tokens.append(Token(TokenType.MINUS, '-', i))
+            i += 1
         elif ch == '*':
-            tokens.append(Token(TokenType.STAR, '*', i)); i += 1
+            tokens.append(Token(TokenType.STAR, '*', i))
+            i += 1
         elif ch == '/':
-            tokens.append(Token(TokenType.SLASH, '/', i)); i += 1
+            tokens.append(Token(TokenType.SLASH, '/', i))
+            i += 1
         elif ch == '^':
-            tokens.append(Token(TokenType.CARET, '^', i)); i += 1
+            tokens.append(Token(TokenType.CARET, '^', i))
+            i += 1
         elif ch == '(':
-            tokens.append(Token(TokenType.LPAREN, '(', i)); i += 1
+            tokens.append(Token(TokenType.LPAREN, '(', i))
+            i += 1
         elif ch == ')':
-            tokens.append(Token(TokenType.RPAREN, ')', i)); i += 1
+            tokens.append(Token(TokenType.RPAREN, ')', i))
+            i += 1
         elif ch == ',':
-            tokens.append(Token(TokenType.COMMA, ',', i)); i += 1
+            tokens.append(Token(TokenType.COMMA, ',', i))
+            i += 1
         elif ch == '>':
             if i + 1 < n and expression[i + 1] == '=':
-                tokens.append(Token(TokenType.GTE, '>=', i)); i += 2
+                tokens.append(Token(TokenType.GTE, '>=', i))
+                i += 2
             else:
-                tokens.append(Token(TokenType.GT, '>', i)); i += 1
+                tokens.append(Token(TokenType.GT, '>', i))
+                i += 1
         elif ch == '<':
             if i + 1 < n and expression[i + 1] == '=':
-                tokens.append(Token(TokenType.LTE, '<=', i)); i += 2
+                tokens.append(Token(TokenType.LTE, '<=', i))
+                i += 2
             else:
-                tokens.append(Token(TokenType.LT, '<', i)); i += 1
+                tokens.append(Token(TokenType.LT, '<', i))
+                i += 1
         elif ch == '=':
             if i + 1 < n and expression[i + 1] == '=':
-                tokens.append(Token(TokenType.EQ, '==', i)); i += 2
+                tokens.append(Token(TokenType.EQ, '==', i))
+                i += 2
             else:
                 raise SyntaxError(f"Unexpected '=' at position {i}. Did you mean '=='?")
         elif ch == '!':
             if i + 1 < n and expression[i + 1] == '=':
-                tokens.append(Token(TokenType.NEQ, '!=', i)); i += 2
+                tokens.append(Token(TokenType.NEQ, '!=', i))
+                i += 2
             else:
                 raise SyntaxError(f"Unexpected '!' at position {i}")
         elif ch.isdigit() or (ch == '.' and i + 1 < n and expression[i + 1].isdigit()):

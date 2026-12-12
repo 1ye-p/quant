@@ -55,7 +55,7 @@ class KnowledgeBaseService:
         embedder: EmbeddingProvider | None = None,
         chunk_size: int = 512,
         chunk_overlap: int = 64,
-    ) -> "KnowledgeBaseService":
+    ) -> KnowledgeBaseService:
         """Build a KnowledgeBaseService with sensible defaults."""
         raw_catalog = Catalog(db_path=db_path)
         raw_catalog.initialize()

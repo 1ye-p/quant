@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -74,13 +74,13 @@ class AnalysisReport:
     multiple_testing_result: dict[str, Any]
     stability_metrics: dict[str, float]
     summary: str                                       # Human-readable, consumable by ai_advisor
-    brinson_attribution: "BrinsonResult | None" = None
+    brinson_attribution: BrinsonResult | None = None
     # TCA fields
-    tca_summary: "TCASummary | None" = None
-    tca_by_asset: "list[TCADetail] | None" = None
-    tca_by_date: "list[TCADetail] | None" = None
+    tca_summary: TCASummary | None = None
+    tca_by_asset: list[TCADetail] | None = None
+    tca_by_date: list[TCADetail] | None = None
     # Enhanced attribution fields
     brinson_daily: list[dict[str, Any]] | None = None
     benchmark_return: float | None = None
     active_return: float | None = None
-    created_at: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))

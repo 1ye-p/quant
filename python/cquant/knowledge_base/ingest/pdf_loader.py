@@ -7,7 +7,7 @@ Scanned-image PDFs go to the quarantine/ directory with a note.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from cquant.core.errors import IngestError
@@ -58,7 +58,7 @@ class PDFLoader(DocumentLoader):
             source_type=self.source_type,
             language=request.language,
             content_hash=content_hash,
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
         )
         return LoadedDocument(doc_id=doc_id, source_type=self.source_type,
                               raw_path=raw_path, text=text, meta=meta)

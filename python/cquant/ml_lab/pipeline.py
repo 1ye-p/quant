@@ -52,7 +52,7 @@ def _create_trainer(model_type: str, model_params: dict | None = None):
 
 
 def run_ml_prediction_pipeline(
-    catalog: "Catalog",
+    catalog: Catalog,
     features: pl.DataFrame,
     target_col: str = "ret_5d",
     model_id_prefix: str = "ml",

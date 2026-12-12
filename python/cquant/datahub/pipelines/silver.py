@@ -11,11 +11,9 @@ Silver normalization rules:
 from __future__ import annotations
 
 import logging
-from datetime import date
 
 import polars as pl
 
-from cquant.core.enums import Exchange
 from cquant.datahub.connectors.base import RawBatch
 
 logger = logging.getLogger(__name__)

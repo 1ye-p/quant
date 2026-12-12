@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import logging
 import xml.etree.ElementTree as ET
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from cquant.core.errors import IngestError
 from cquant.newsflow.connectors.base import (
-    NewsConnector, NewsSpec, RawNewsEnvelope,
-    matches_spec, parse_vendor_datetime, utc_now,
+    NewsConnector,
+    NewsSpec,
+    RawNewsEnvelope,
+    matches_spec,
+    parse_vendor_datetime,
+    utc_now,
 )
 
 logger = logging.getLogger(__name__)

@@ -1,6 +1,8 @@
 """从 silver_prices_1d 中提取资产列表并填充 silver_assets 表。"""
 from __future__ import annotations
+
 import logging
+
 from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)

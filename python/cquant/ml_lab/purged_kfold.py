@@ -40,7 +40,7 @@ class PurgedKFold:
         self.date_column = date_column
 
     def split(
-        self, dataset: "pl.DataFrame",
+        self, dataset: pl.DataFrame,
     ) -> list[tuple[pl.DataFrame, pl.DataFrame]]:
         """Return purged (train_df, valid_df) splits."""
         frame = dataset

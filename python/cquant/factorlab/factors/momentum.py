@@ -71,7 +71,7 @@ class Return240d(_ReturnNd):
         super().__init__(240)
 
 
-class Momentum12_1(Factor):
+class Momentum12_1(Factor):  # noqa: N801  # 学术因子命名（12-1 momentum），对外 API 面，不改名
     """12-month momentum excluding the most recent month (classic Jegadeesh-Titman)."""
 
     @property

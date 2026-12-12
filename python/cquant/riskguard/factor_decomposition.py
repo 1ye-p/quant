@@ -38,7 +38,7 @@ STYLE_FACTORS = ["market_cap", "value", "momentum", "volatility", "turnover", "q
 
 
 def compute_factor_exposures(
-    catalog: "Catalog",
+    catalog: Catalog,
     asset_ids: list[str],
     as_of_date: str | None = None,
 ) -> tuple[pl.DataFrame, list[str]]:
@@ -301,8 +301,8 @@ def compute_risk_decomposition(
     else:
         for f in STYLE_FACTORS:
             style_contribs[f] = 0.0
-        for i in industries:
-            industry_contribs[i] = 0.0
+        for i in industries:  # type: ignore[assignment]
+            industry_contribs[i] = 0.0  # type: ignore[index]
 
     return {
         "total_risk": total_risk,
@@ -315,7 +315,7 @@ def compute_risk_decomposition(
 
 
 def run_factor_decomposition(
-    catalog: "Catalog",
+    catalog: Catalog,
     weights: dict[str, float],
     as_of_date: str | None = None,
 ) -> dict[str, Any]:

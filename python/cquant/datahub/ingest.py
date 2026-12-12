@@ -14,8 +14,8 @@ import polars as pl
 
 from cquant.core.enums import Frequency, Market
 from cquant.core.errors import IngestError
-from cquant.datahub.catalog import Catalog
 from cquant.datahub.bronze_writer import BronzeWriter
+from cquant.datahub.catalog import Catalog
 from cquant.datahub.connectors.base import DataConnector, DataSpec, RawBatch
 from cquant.datahub.pipelines.silver import SilverNormalizer
 from cquant.datahub.quality_scorer import DataQualityScorer
@@ -137,7 +137,9 @@ class MarketIngestionOrchestrator:
 
         row_count = len(frame)
         asset_count = frame["asset_id"].n_unique()
-        ingestion_id = self._write_prices(frame)
+        # (Q1/F841: ingestion_id 未被消费，但 _write_prices 有写库副作用 ——
+        # 保留调用、去掉赋值，零行为。)
+        self._write_prices(frame)
 
         # Quality gate
         try:
@@ -383,6 +385,6 @@ class MarketIngestionOrchestrator:
             end_date=spec.end_date.isoformat(),
             asset_count=frame["asset_id"].n_unique(),
             row_count=len(frame),
-            storage_uri=f"duckdb:silver_prices_1d",
+            storage_uri="duckdb:silver_prices_1d",
             source=source,
         )

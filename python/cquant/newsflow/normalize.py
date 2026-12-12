@@ -5,8 +5,9 @@ from __future__ import annotations
 import html
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import polars as pl
 
@@ -14,20 +15,20 @@ from cquant.newsflow.connectors.base import RawNewsEnvelope, ensure_utc
 from cquant.newsflow.sentiment import score_sentiment
 
 NEWS_EVENT_SCHEMA: dict[str, pl.DataType] = {
-    "event_id": pl.Utf8,
-    "source": pl.Utf8,
-    "vendor_id": pl.Utf8,
-    "headline": pl.Utf8,
-    "body": pl.Utf8,
+    "event_id": pl.Utf8,  # type: ignore[dict-item]
+    "source": pl.Utf8,  # type: ignore[dict-item]
+    "vendor_id": pl.Utf8,  # type: ignore[dict-item]
+    "headline": pl.Utf8,  # type: ignore[dict-item]
+    "body": pl.Utf8,  # type: ignore[dict-item]
     "published_at": pl.Datetime(time_unit="us", time_zone="UTC"),
     "available_at": pl.Datetime(time_unit="us", time_zone="UTC"),
     "ingested_at": pl.Datetime(time_unit="us", time_zone="UTC"),
     "asset_ids_mentioned": pl.List(pl.Utf8),
-    "event_type": pl.Utf8,
-    "sentiment_score": pl.Float64,
-    "language": pl.Utf8,
-    "region": pl.Utf8,
-    "dedupe_key": pl.Utf8,
+    "event_type": pl.Utf8,  # type: ignore[dict-item]
+    "sentiment_score": pl.Float64,  # type: ignore[dict-item]
+    "language": pl.Utf8,  # type: ignore[dict-item]
+    "region": pl.Utf8,  # type: ignore[dict-item]
+    "dedupe_key": pl.Utf8,  # type: ignore[dict-item]
 }
 
 # Per-source propagation latency estimates (published_at + latency <= available_at)
@@ -65,7 +66,7 @@ class NewsNormalizer:
         headline = _clean(_first_str(p, "headline", "title", "notice_title", "art_title"))
         body = _clean(_first_str(p, "body", "content", "summary", "digest", "description", "brief"))
         published_at = ensure_utc(env.published_at)
-        ingested_at = ensure_utc(env.received_at) or datetime.now(tz=timezone.utc)
+        ingested_at = ensure_utc(env.received_at) or datetime.now(tz=UTC)
         latency = self._latency.get(env.source, timedelta())
         available_at = _available(published_at, ingested_at, latency)
         dedupe_key = build_dedupe_key(env.source, env.vendor_id)

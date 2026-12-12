@@ -27,19 +27,37 @@ Usage::
 """
 
 from cquant.ai_advisor.agents import (
-    AgentRole, AgentTurn,
-    DebateAgent, ExecutionAgent, ReportWriterAgent, ResearchAgent, RiskAgent,
+    AgentRole,
+    AgentTurn,
+    DebateAgent,
+    ExecutionAgent,
+    ReportWriterAgent,
+    ResearchAgent,
+    RiskAgent,
 )
 from cquant.ai_advisor.context import RAGContext
 from cquant.ai_advisor.orchestrator import AdvisorOrchestrator, AdvisorSession
 from cquant.ai_advisor.policies import SafetyPolicy
 from cquant.ai_advisor.providers import (
-    ClaudeProvider, FallbackProvider, LLMProvider, Message, ModelResponse, OpenAIProvider,
+    ClaudeProvider,
+    FallbackProvider,
+    LLMProvider,
+    Message,
+    ModelResponse,
+    OpenAIProvider,
 )
 from cquant.ai_advisor.tools import (
-    AdvisorTool, AnalysisReportTool, BacktestResultTool, BacktestRunTool,
-    EntityRelationTool, KnowledgeSearchTool, ReportSummaryTool,
-    RiskSnapshotTool, SimilarDocumentsTool, ToolContext, ToolResult,
+    AdvisorTool,
+    AnalysisReportTool,
+    BacktestResultTool,
+    BacktestRunTool,
+    EntityRelationTool,
+    KnowledgeSearchTool,
+    ReportSummaryTool,
+    RiskSnapshotTool,
+    SimilarDocumentsTool,
+    ToolContext,
+    ToolResult,
 )
 
 __all__ = [

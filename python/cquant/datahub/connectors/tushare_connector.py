@@ -5,12 +5,12 @@ Requires: tushare>=1.4 and a valid TUSHARE_TOKEN environment variable.
 """
 
 from __future__ import annotations
-import time as _time
 
 import logging
 import os
-from datetime import datetime, timezone
-from typing import Iterable
+import time as _time
+from collections.abc import Iterable
+from datetime import UTC, datetime
 
 import polars as pl
 
@@ -51,7 +51,7 @@ class TushareConnector(DataConnector):
     def _get_pro(self) -> object:
         if self._pro is None:
             try:
-                import tushare as ts  # type: ignore[import-untyped]
+                import tushare as ts
             except ImportError as exc:
                 raise IngestError("tushare is not installed. Run: pip install tushare") from exc
             if not self._token:
@@ -63,9 +63,8 @@ class TushareConnector(DataConnector):
         return self._pro
 
     def fetch(self, spec: DataSpec) -> Iterable[RawBatch]:
-        import time as _time
         pro = self._get_pro()
-        fetched_at = datetime.now(tz=timezone.utc).isoformat()
+        fetched_at = datetime.now(tz=UTC).isoformat()
         start_str = spec.start_date.strftime("%Y%m%d")
         end_str = spec.end_date.strftime("%Y%m%d")
 
@@ -76,7 +75,7 @@ class TushareConnector(DataConnector):
             # Tushare uses "000001.SZ" format; datahub uses "SZSE:000001"
             ts_code = _to_tushare_code(symbol)
             try:
-                df_pd = pro.daily(  # type: ignore[union-attr]
+                df_pd = pro.daily(  # type: ignore[attr-defined]
                     ts_code=ts_code,
                     start_date=start_str,
                     end_date=end_str,
@@ -101,13 +100,13 @@ class TushareConnector(DataConnector):
     def fetch_adj_factor(self, ts_code: str, start_date: str, end_date: str) -> pl.DataFrame:
         """Fetch adjustment factors (复权因子) for a single symbol."""
         pro = self._get_pro()
-        df_pd = pro.adj_factor(ts_code=ts_code, start_date=start_date, end_date=end_date)  # type: ignore[union-attr]
+        df_pd = pro.adj_factor(ts_code=ts_code, start_date=start_date, end_date=end_date)  # type: ignore[attr-defined]
         return pl.from_pandas(df_pd)
 
     def fetch_trade_calendar(self, exchange: str = "SSE", start_date: str = "20200101", end_date: str = "20271231") -> pl.DataFrame:
         """Fetch trading calendar (交易日历) from Tushare."""
         pro = self._get_pro()
-        df_pd = pro.trade_cal(exchange=exchange, start_date=start_date, end_date=end_date)  # type: ignore[union-attr]
+        df_pd = pro.trade_cal(exchange=exchange, start_date=start_date, end_date=end_date)  # type: ignore[attr-defined]
         return pl.from_pandas(df_pd)
 
     def fetch_valuation_daily(self, ts_code: str, start: str, end: str) -> pl.DataFrame:
@@ -115,7 +114,7 @@ class TushareConnector(DataConnector):
         天然 PIT：trade_date 即数据可用日。
         """
         pro = self._get_pro()
-        df_pd = pro.daily_basic(  # type: ignore[union-attr]
+        df_pd = pro.daily_basic(  # type: ignore[attr-defined]
             ts_code=ts_code, start_date=start, end_date=end,
             fields="ts_code,trade_date,pe_ttm,pb,ps_ttm,total_mv,turnover_rate,dv_ttm",
         )
@@ -147,7 +146,7 @@ class TushareConnector(DataConnector):
             ``pay_date`` / ``cash_amount`` / ``ratio`` / ``source``）。
         """
         pro = self._get_pro()
-        df_pd = pro.dividend(  # type: ignore[union-attr]
+        df_pd = pro.dividend(  # type: ignore[attr-defined]
             ts_code=ts_code,
             fields="ts_code,div_proc,ex_date,record_date,ann_date,cash_div,stk_div",
         )
@@ -194,7 +193,7 @@ class TushareConnector(DataConnector):
     def fetch_fundamentals(self, ts_code: str, period: str) -> list[dict]:
         """从 pro.fina_indicator 取财报指标，f_ann_date 优先（决策 5-B）。"""
         pro = self._get_pro()
-        df_pd = pro.fina_indicator(  # type: ignore[union-attr]
+        df_pd = pro.fina_indicator(  # type: ignore[attr-defined]
             ts_code=ts_code, period=period,
             fields="ts_code,ann_date,f_ann_date,end_date,roe,roa,grossprofit_margin,"
                    "netprofit_margin,dt_profprofit_growth_rate,or_yoy,q_profit_yoy",

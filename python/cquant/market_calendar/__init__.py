@@ -8,7 +8,11 @@ from cquant.market_calendar.adjustments.factor import AdjustmentFactor
 from cquant.market_calendar.config_loader import load_market_config
 from cquant.market_calendar.delist_handler import DelistHandler
 from cquant.market_calendar.limit_detector import LimitStatus, detect_limit
-from cquant.market_calendar.registry import get_market_rules, list_registered_markets, register_rules
+from cquant.market_calendar.registry import (
+    get_market_rules,
+    list_registered_markets,
+    register_rules,
+)
 from cquant.market_calendar.rules.base import TradabilityResult, TradingRules
 from cquant.market_calendar.service import MarketCalendarService
 from cquant.market_calendar.status_tracker import StatusTracker

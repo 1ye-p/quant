@@ -15,7 +15,7 @@ import polars as pl
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.core.types import SignalFrame
 from cquant.indicator import registry
-from cquant.indicator.conditions import evaluate_condition, parse_condition
+from cquant.indicator.conditions import evaluate_condition
 
 logger = logging.getLogger(__name__)
 
@@ -117,9 +117,9 @@ def _compute_indicators(
     result = df.clone()
 
     for ref in indicator_refs:
-        name: str = ref["name"]  # type: ignore[assignment]
-        params: dict = ref["params"]  # type: ignore[assignment]
-        col_name: str = ref["col_name"]  # type: ignore[assignment]
+        name: str = ref["name"]
+        params: dict = ref["params"]
+        col_name: str = ref["col_name"]
 
         spec = registry.get_indicator(name)
         if spec is None:

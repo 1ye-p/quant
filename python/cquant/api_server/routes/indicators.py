@@ -106,8 +106,9 @@ class ConditionPreviewBody(BaseModel):
 @router.post("/evaluate-condition")
 async def evaluate_condition(body: ConditionEvalBody) -> dict:
     """Evaluate a condition DSL on provided data."""
-    from cquant.indicator.conditions import evaluate_condition as _eval
     import polars as pl
+
+    from cquant.indicator.conditions import evaluate_condition as _eval
 
     if not body.data:
         raise HTTPException(status_code=400, detail="data must not be empty")
@@ -119,7 +120,7 @@ async def evaluate_condition(body: ConditionEvalBody) -> dict:
     df = pl.DataFrame(body.data)
     try:
         result = _eval(df, body.condition_dsl)
-    except Exception as exc:
+    except Exception:
         logger.exception("Condition evaluation failed")
         raise HTTPException(status_code=400, detail="Condition evaluation failed. Check DSL syntax and column names.")
 
@@ -129,8 +130,9 @@ async def evaluate_condition(body: ConditionEvalBody) -> dict:
 @router.post("/condition-preview")
 async def condition_preview(body: ConditionPreviewBody) -> dict:
     """Preview condition signals on data (for chart overlay)."""
-    from cquant.indicator.conditions import signals_as_mask
     import polars as pl
+
+    from cquant.indicator.conditions import signals_as_mask
 
     if not body.data:
         raise HTTPException(status_code=400, detail="data must not be empty")
@@ -142,7 +144,7 @@ async def condition_preview(body: ConditionPreviewBody) -> dict:
     df = pl.DataFrame(body.data)
     try:
         mask = signals_as_mask(df, body.condition_dsl)
-    except Exception as exc:
+    except Exception:
         logger.exception("Condition preview failed")
         raise HTTPException(status_code=400, detail="Condition preview failed. Check DSL syntax and column names.")
 

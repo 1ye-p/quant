@@ -7,9 +7,9 @@ and fixture data injection.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterable
 
 import polars as pl
 
@@ -46,7 +46,7 @@ class CSVParquetConnector(DataConnector):
             raise IngestError("CSVParquetConnector requires spec.extra['file_path']")
 
         path = Path(file_path)
-        fetched_at = datetime.now(tz=timezone.utc).isoformat()
+        fetched_at = datetime.now(tz=UTC).isoformat()
 
         if path.is_dir():
             files = list(path.glob("*.parquet")) + list(path.glob("*.csv"))

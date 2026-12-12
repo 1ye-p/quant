@@ -230,7 +230,7 @@ def run_index_import(
         first_call = False
 
         cons = fetch_index_constituents(index_code)
-        rows: list[tuple] = []
+        rows: list[tuple] = []  # type: ignore[no-redef]
         seen: set[str] = set()
         dupes = 0
         for rec in cons.iter_rows(named=True):

@@ -4,19 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
 
 from cquant.ai_advisor.agents import (
-    AgentRole, AgentTurn,
-    DebateAgent, ExecutionAgent, ReportWriterAgent, ResearchAgent, RiskAgent,
+    AgentRole,
+    AgentTurn,
+    DebateAgent,
+    ExecutionAgent,
+    ReportWriterAgent,
+    ResearchAgent,
+    RiskAgent,
 )
-from cquant.ai_advisor.router import IntentRouter
 from cquant.ai_advisor.context import RAGContext
 from cquant.ai_advisor.policies import SafetyPolicy
 from cquant.ai_advisor.providers import LLMProvider
-from cquant.ai_advisor.providers.base import run_sync_response, ModelResponse
+from cquant.ai_advisor.providers.base import ModelResponse, run_sync_response
+from cquant.ai_advisor.router import IntentRouter
 from cquant.ai_advisor.tools import AdvisorTool, ToolContext
 from cquant.core.config import settings
 from cquant.datahub.catalog import Catalog

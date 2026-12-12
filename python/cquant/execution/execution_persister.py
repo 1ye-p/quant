@@ -7,7 +7,7 @@ live/paper trading execution results.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from cquant.datahub.catalog import Catalog
 from cquant.execution.broker import Order
@@ -81,7 +81,7 @@ class ExecutionPersister:
         import uuid as _uuid
 
         execution_id = str(_uuid.uuid4())
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
 
         self._catalog.execute(
             "INSERT INTO gold_live_executions "

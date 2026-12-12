@@ -35,14 +35,13 @@ Usage::
 
 # Import submodules to trigger indicator registration
 from cquant.indicator import (  # noqa: F401
-    ohlcv,
     moving_average,
-    trend,
+    ohlcv,
     oscillator,
+    trend,
     volatility,
     volume,
 )
-
 from cquant.indicator.base import IndicatorSpec, validate_ohlcv  # noqa: F401
 from cquant.indicator.registry import (  # noqa: F401
     compute,

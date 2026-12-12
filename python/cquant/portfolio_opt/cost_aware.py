@@ -8,9 +8,8 @@ from typing import Any
 import numpy as np
 from scipy.optimize import minimize
 
-from cquant.portfolio_opt.constraints import ConstraintConfig
-
 from cquant.portfolio_opt.base import OptimizationResult, PortfolioOptimizer
+from cquant.portfolio_opt.constraints import ConstraintConfig
 
 logger = logging.getLogger(__name__)
 

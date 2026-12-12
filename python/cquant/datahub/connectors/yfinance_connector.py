@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
-from typing import Iterable
+from collections.abc import Iterable
+from datetime import UTC, datetime
 
 import polars as pl
 
@@ -32,11 +32,11 @@ class YahooFinanceConnector(DataConnector):
 
     def fetch(self, spec: DataSpec) -> Iterable[RawBatch]:
         try:
-            import yfinance as yf  # type: ignore[import-untyped]
+            import yfinance as yf
         except ImportError as exc:
             raise IngestError("yfinance is not installed. Run: pip install yfinance") from exc
 
-        fetched_at = datetime.now(tz=timezone.utc).isoformat()
+        fetched_at = datetime.now(tz=UTC).isoformat()
 
         for symbol in spec.symbols:
             yf_ticker = _to_yf_ticker(symbol)

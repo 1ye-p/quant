@@ -191,7 +191,7 @@ def _precheck_north_acc_trillion(values: pl.Series) -> None:
     """
     if values.len() == 0:
         return
-    max_abs = float(values.abs().max())
+    max_abs = float(values.abs().max())  # type: ignore[arg-type]
     if max_abs > 1000.0:
         raise IndicatorFetchError(
             "north_acc_net_buy unit precheck failed: raw max |value|="

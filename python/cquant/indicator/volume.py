@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 
 from cquant.indicator.registry import register
-from cquant.indicator.utils import money_flow, typical_price
+from cquant.indicator.utils import typical_price
 
 CATEGORY = "volume"
 
@@ -31,7 +31,7 @@ def _obv(df: pl.DataFrame) -> pl.Series:
         df["close"] < df["close"].shift(1)
     ).then(-1).otherwise(0)
     signed_volume = direction * df["volume"]
-    return signed_volume.cum_sum().alias("obv")
+    return signed_volume.cum_sum().alias("obv")  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ def _mfi(df: pl.DataFrame, *, period: int = 14) -> pl.Series:
     neg_sum = neg_mf.rolling_sum(window_size=period)
 
     mfr = pos_sum / neg_sum
-    return (100.0 - 100.0 / (1.0 + mfr)).alias("mfi")
+    return (100.0 - 100.0 / (1.0 + mfr)).alias("mfi")  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ def _ad_line(df: pl.DataFrame) -> pl.Series:
         ((close - low) - (high - close)) / hl_range
     ).otherwise(0.0)
 
-    return (clv * df["volume"]).cum_sum().alias("ad_line")
+    return (clv * df["volume"]).cum_sum().alias("ad_line")  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +143,7 @@ def _cmf(df: pl.DataFrame, *, period: int = 20) -> pl.Series:
     ).otherwise(0.0)
 
     mf_volume = clv * df["volume"]
-    return (
+    return (  # type: ignore[return-value]
         mf_volume.rolling_sum(window_size=period)
         / df["volume"].rolling_sum(window_size=period)
     ).alias("cmf")

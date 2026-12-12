@@ -265,8 +265,7 @@ class VWAPEngine:
             return default_hours
 
         try:
-            # Extract symbol from asset_id
-            symbol = asset_id.split(":")[-1] if ":" in asset_id else asset_id
+            # (Q1/F841: symbol 提取未被消费 —— TODO 实现前的死代码，删除，零行为。)
 
             # TODO: Implement intraday volume profile when data is available
             # Current silver_prices_1d only has daily aggregates, not hourly

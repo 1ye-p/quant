@@ -17,11 +17,10 @@ Usage::
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -126,31 +125,31 @@ class CQuantSettings(BaseSettings):
     def data_source(self) -> DataSourceSettings:
         if not hasattr(self, "_data_source"):
             object.__setattr__(self, "_data_source", DataSourceSettings())
-        return self._data_source  # type: ignore[return-value]
+        return self._data_source  # type: ignore[attr-defined]
 
     @property
     def llm(self) -> LLMSettings:
         if not hasattr(self, "_llm"):
             object.__setattr__(self, "_llm", LLMSettings())
-        return self._llm  # type: ignore[return-value]
+        return self._llm  # type: ignore[attr-defined]
 
     @property
     def storage(self) -> StorageSettings:
         if not hasattr(self, "_storage"):
             object.__setattr__(self, "_storage", StorageSettings())
-        return self._storage  # type: ignore[return-value]
+        return self._storage  # type: ignore[attr-defined]
 
     @property
     def mlflow(self) -> MLflowSettings:
         if not hasattr(self, "_mlflow"):
             object.__setattr__(self, "_mlflow", MLflowSettings())
-        return self._mlflow  # type: ignore[return-value]
+        return self._mlflow  # type: ignore[attr-defined]
 
     @property
     def backtest(self) -> BacktestSettings:
         if not hasattr(self, "_backtest"):
             object.__setattr__(self, "_backtest", BacktestSettings())
-        return self._backtest  # type: ignore[return-value]
+        return self._backtest  # type: ignore[attr-defined]
 
     # ── Convenience accessors ──────────────────────────────────────────────────
 

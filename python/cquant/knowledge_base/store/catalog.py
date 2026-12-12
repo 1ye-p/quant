@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import polars as pl
 
 from cquant.datahub.catalog import Catalog
-from cquant.knowledge_base.schemas.document import DocumentMeta, IngestResult
+from cquant.knowledge_base.schemas.document import DocumentMeta
 
 
 class KBCatalog:
@@ -37,7 +37,7 @@ class KBCatalog:
     def register_document(self, meta: DocumentMeta) -> str:
         """Insert a new document row. Returns version_id."""
         version_id = str(uuid.uuid4())
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
 
         self._cat.execute(
             """
@@ -75,7 +75,7 @@ class KBCatalog:
         status: str,
         error_text: str = "",
     ) -> None:
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
         self._cat.execute(
             """
             INSERT INTO kb_ingest_runs
@@ -147,6 +147,6 @@ class KBCatalog:
             [
                 str(uuid.uuid4()), session_id, query_text, query_type,
                 _json.dumps(filters_json or {}), top_k, latency_ms,
-                result_count, datetime.now(tz=timezone.utc).isoformat(),
+                result_count, datetime.now(tz=UTC).isoformat(),
             ],
         )

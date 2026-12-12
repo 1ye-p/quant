@@ -12,9 +12,9 @@ Usage::
 
 from __future__ import annotations
 
-
 # Disable system proxy for data fetching
 import os
+
 os.environ.setdefault("NO_PROXY", "*")
 os.environ.setdefault("no_proxy", "*")
 os.environ.pop("HTTP_PROXY", None)
@@ -35,36 +35,36 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from cquant.api_server.middleware import (
+    StructuredLoggingMiddleware,
+    configure_structured_logging,
+)
 from cquant.api_server.routes import (
     advisor,
+    alerts,
     auth,
     backtests,
     datasets,
     demo,
     factors,
+    health,
     indicators,
+    jobs,
+    knowledge,
     live,
     market,
+    metrics,
     ml,
     news,
     optimize,
     pipeline,
+    plugins,
+    query,
     risk,
     scoring,
     share,
     strategies,
-    health,
-    knowledge,
-    plugins,
-    query,
     trading,
-    alerts,
-    jobs,
-    metrics,
-)
-from cquant.api_server.middleware import (
-    StructuredLoggingMiddleware,
-    configure_structured_logging,
 )
 
 logger = logging.getLogger(__name__)
@@ -236,6 +236,7 @@ def create_app(
 
     # ── Routers ────────────────────────────────────────────────────────────────
     from fastapi import Depends
+
     from cquant.api_server.deps import verify_api_key
 
     _auth = [Depends(verify_api_key)]

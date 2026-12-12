@@ -17,9 +17,10 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Annotated, Any, Callable
+from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -42,7 +43,6 @@ __all__ = [
 ]
 from cquant.datahub.catalog import Catalog
 from cquant.knowledge_base import KnowledgeBaseService
-
 
 # ---------------------------------------------------------------------------
 # Global job concurrency control
@@ -372,9 +372,11 @@ async def run_job_async(
     try:
         async with JOB_SEMAPHORE:
             job_queue_stats.acquire()
-            if handle is not None:
+            if handle is not None and job_id is not None:
                 # Deadline starts only now (queue wait doesn't burn budget);
                 # the watcher is started alongside so it never fires early.
+                # (Q1: 复合守卫与原 handle 判空等价 —— register_job 仅在 job_id
+                # 真值时创建 handle；补 job_id 判空供 mypy 收窄，零行为。)
                 activate_job(job_id)
                 watcher = _start_timeout_watcher(handle, catalog)
             try:
@@ -552,7 +554,7 @@ def _is_trading_endpoint(request: Request) -> bool:
 
 def verify_api_key(
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),  # noqa: B008  # FastAPI DI：Depends() 置于默认值是框架标准用法
 ) -> None:
     """Verify Bearer token against CQUANT_API_KEY env var.
 

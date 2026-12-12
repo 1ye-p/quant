@@ -209,7 +209,7 @@ async def list_positions(broker: str = "paper") -> dict[str, Any]:
     positions = broker_inst.get_positions()
 
     items = []
-    for asset_id, pos in positions.items():
+    for _asset_id, pos in positions.items():
         items.append({
             "asset_id": pos.asset_id,
             "qty": pos.qty,

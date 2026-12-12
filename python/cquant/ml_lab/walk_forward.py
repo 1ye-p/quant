@@ -38,7 +38,7 @@ class WalkForwardValidator:
         self.date_column = date_column
 
     def split(
-        self, dataset: "MLDataset | pl.DataFrame"
+        self, dataset: MLDataset | pl.DataFrame
     ) -> list[tuple[pl.DataFrame, pl.DataFrame]]:
         """Return time-ordered (train_df, valid_df) splits.
 

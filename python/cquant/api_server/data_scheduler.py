@@ -1,13 +1,12 @@
 """DataScheduler — 每日自动增量摄取行情数据。"""
 from __future__ import annotations
-from cquant.core.errors import IngestError
 
 import logging
 import os
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from cquant.core.errors import IngestError
 from cquant.scheduler.scheduler_lock import acquire_scheduler_lock, lock_path_from_env
 
 logger = logging.getLogger(__name__)
@@ -46,13 +45,13 @@ def get_scheduler_state() -> dict:
 def run_incremental_ingest(catalog) -> None:
     """执行增量摄取：从 silver_prices_1d 找最新日期，拉取到今日。"""
     _SCHEDULER_STATE["last_status"] = "running"
-    _SCHEDULER_STATE["last_run"] = datetime.now(tz=timezone.utc).isoformat()
+    _SCHEDULER_STATE["last_run"] = datetime.now(tz=UTC).isoformat()
     _SCHEDULER_STATE["connectors"] = {}
     _SCHEDULER_STATE["progress_total"] = 0
     try:
-        from cquant.datahub.ingest import MarketIngestionOrchestrator, IngestionSpec
-        from cquant.datahub.connectors.akshare_connector import AKShareConnector
         from datetime import date
+
+        from cquant.datahub.connectors.akshare_connector import AKShareConnector
 
         # 找上次摄取的最新日期
         try:
@@ -71,16 +70,18 @@ def run_incremental_ingest(catalog) -> None:
             return
 
         logger.info("DataScheduler: ingesting %s ~ %s", start_date, end_date)
-        from cquant.core.enums import Market, Frequency
         from concurrent.futures import ThreadPoolExecutor, as_completed
-        
-        # 构建可用连接器列表
-        connectors = []
+
+        from cquant.core.enums import Frequency, Market
+
+        # 构建可用连接器列表（Q1: 异构连接器元组，显式 Any 注解）
+        connectors: list[tuple[str, Any]] = []
         
         # 1. Tushare（如果配置了 token）
         try:
-            from cquant.datahub.connectors.tushare_connector import TushareConnector
             import os
+
+            from cquant.datahub.connectors.tushare_connector import TushareConnector
             if os.environ.get("TUSHARE_TOKEN"):
                 connectors.append(("tushare", TushareConnector()))
                 logger.info("DataScheduler: Tushare connector available")
@@ -135,7 +136,7 @@ def run_incremental_ingest(catalog) -> None:
             }
             try:
                 logger.info("DataScheduler: %s starting (%d symbols)", name, len(symbols))
-                from cquant.datahub.ingest import MarketIngestionOrchestrator, IngestionSpec
+                from cquant.datahub.ingest import IngestionSpec, MarketIngestionOrchestrator
                 orchestrator = MarketIngestionOrchestrator(catalog, [connector])
                 spec = IngestionSpec(
                     market=Market.CN, symbols=symbols,

@@ -23,8 +23,9 @@ from __future__ import annotations
 import itertools
 import logging
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from cquant.qlib_bridge.models import QLIB_MODELS, create_model
 
@@ -92,7 +93,7 @@ def _generate_random(
                 if isinstance(values[0], int):
                     trial[key] = rng.randint(values[0], values[1])
                 else:
-                    trial[key] = rng.uniform(values[0], values[1])
+                    trial[key] = rng.uniform(values[0], values[1])  # type: ignore[assignment]
             elif isinstance(values, list):
                 # Discrete choices
                 trial[key] = rng.choice(values)

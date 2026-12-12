@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 import polars as pl
 
@@ -33,7 +33,7 @@ class MLDataset:
         date_column: str = "trade_date",
         asset_id_column: str = "asset_id",
         drop_null_target: bool = True,
-    ) -> "MLDataset":
+    ) -> MLDataset:
         """Build an MLDataset from an in-memory FeatureSetVersion."""
         frame = feature_set.data
         _require_columns(frame, [asset_id_column, date_column])
@@ -78,7 +78,7 @@ class MLDataset:
         date_column: str = "trade_date",
         asset_id_column: str = "asset_id",
         drop_null_target: bool = True,
-    ) -> "MLDataset":
+    ) -> MLDataset:
         """Load a persisted feature matrix from gold_factor_values in DuckDB."""
         if not feature_names:
             raise ValueError("feature_names must not be empty when loading from catalog")

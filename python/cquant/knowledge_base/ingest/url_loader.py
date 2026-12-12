@@ -7,7 +7,7 @@ Records received_at as available_at (no latency assumption for manual imports).
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from cquant.core.errors import IngestError
 from cquant.knowledge_base.ingest.base import DocumentLoader
@@ -54,7 +54,7 @@ class URLLoader(DocumentLoader):
             canonical_url=final_url,
             language=request.language,
             content_hash=content_hash,
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
         )
         return LoadedDocument(doc_id=doc_id, source_type=self.source_type,
                               raw_path=raw_path, text=text, meta=meta)

@@ -252,7 +252,7 @@ class RegimeDef(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _mode_mutex(self) -> "RegimeDef":
+    def _mode_mutex(self) -> RegimeDef:
         if self.mode == "threshold":
             if not self.rules:
                 raise ValueError(
@@ -334,7 +334,7 @@ class StrategyDSL(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def _at_least_one_effective(self) -> "StrategyDSL":
+    def _at_least_one_effective(self) -> StrategyDSL:
         if all(item.weight == 0 for item in self.score):
             raise ValueError("score: 所有因子权重均为 0 — 合成得分恒为 0，请配置非零权重")
         return self
@@ -344,13 +344,13 @@ class StrategyDSL(BaseModel):
     @classmethod
     def from_dict(
         cls, data: dict[str, Any], context: ValidationContext | dict | None = None
-    ) -> "StrategyDSL":
+    ) -> StrategyDSL:
         return cls.model_validate(data, context=context)
 
     @classmethod
     def from_yaml(
         cls, text: str, context: ValidationContext | dict | None = None
-    ) -> "StrategyDSL":
+    ) -> StrategyDSL:
         try:
             data = yaml.safe_load(text)
         except yaml.YAMLError as exc:

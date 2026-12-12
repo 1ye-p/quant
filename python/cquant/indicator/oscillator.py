@@ -72,8 +72,8 @@ def _kdj(
     lowest = df["low"].rolling_min(window_size=k_period)
     rsv = (df["close"] - lowest) / (highest - lowest) * 100.0
 
-    k = rsv.ewm_mean(span=d_period, min_periods=d_period - 1)
-    d = k.ewm_mean(span=j_period, min_periods=j_period - 1)
+    k = rsv.ewm_mean(span=d_period, min_periods=d_period - 1)  # type: ignore[call-arg]
+    d = k.ewm_mean(span=j_period, min_periods=j_period - 1)  # type: ignore[call-arg]
     j = 3.0 * k - 2.0 * d
     return j.alias("kdj_j")
 
@@ -83,7 +83,7 @@ def _kdj_k(df: pl.DataFrame, *, k_period: int = 9, d_period: int = 3) -> pl.Seri
     highest = df["high"].rolling_max(window_size=k_period)
     lowest = df["low"].rolling_min(window_size=k_period)
     rsv = (df["close"] - lowest) / (highest - lowest) * 100.0
-    return rsv.ewm_mean(span=d_period, min_periods=d_period - 1).alias("kdj_k")
+    return rsv.ewm_mean(span=d_period, min_periods=d_period - 1).alias("kdj_k")  # type: ignore[call-arg]
 
 
 def _kdj_d(df: pl.DataFrame, *, k_period: int = 9, d_period: int = 3, j_period: int = 3) -> pl.Series:
@@ -91,8 +91,8 @@ def _kdj_d(df: pl.DataFrame, *, k_period: int = 9, d_period: int = 3, j_period: 
     highest = df["high"].rolling_max(window_size=k_period)
     lowest = df["low"].rolling_min(window_size=k_period)
     rsv = (df["close"] - lowest) / (highest - lowest) * 100.0
-    k = rsv.ewm_mean(span=d_period, min_periods=d_period - 1)
-    return k.ewm_mean(span=j_period, min_periods=j_period - 1).alias("kdj_d")
+    k = rsv.ewm_mean(span=d_period, min_periods=d_period - 1)  # type: ignore[call-arg]
+    return k.ewm_mean(span=j_period, min_periods=j_period - 1).alias("kdj_d")  # type: ignore[call-arg]
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +229,7 @@ def _ultimate_oscillator(
 
     total_weight = weight1 + weight2 + weight3
     uo = 100.0 * (weight1 * avg1 + weight2 * avg2 + weight3 * avg3) / total_weight
-    return uo.alias("ultimate_oscillator")
+    return uo.alias("ultimate_oscillator")  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------

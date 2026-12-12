@@ -16,7 +16,6 @@ by the future Rust event-driven engine.
 from __future__ import annotations
 
 import bisect
-import json
 import logging
 import threading
 import uuid
@@ -39,8 +38,8 @@ from cquant.backtest_vector.metrics import (
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.core.enums import EngineType, OrderSide, RiskDecisionType
 from cquant.core.jobs import JobCancelledError
-from cquant.core.types import OrderIntent, RiskDecision, RiskSnapshot
-from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
+from cquant.core.types import OrderIntent, RiskSnapshot
+from cquant.riskguard.policies.forced_exit import ForcedExitPolicy
 from cquant.riskguard.policies.stop_loss import TrailingStopLossPolicy
 from cquant.riskguard.policies.atr_stop_loss import ATRStopLossPolicy
 from cquant.riskguard.policies.base import RiskPolicy
@@ -48,6 +47,9 @@ from cquant.riskguard.policies.global_stop import GlobalStopPolicy
 
 if TYPE_CHECKING:
     from cquant.portfolio_opt.base import PortfolioOptimizer
+    # Q1: RiskContext 仅为注解名（_build_risk_context 体内已有同源懒加载导入
+    # `as _RC`；R0 冻结区零行为修复 —— TYPE_CHECKING 分支运行时不执行）。
+    from cquant.riskguard.models import RiskContext
     from cquant.riskguard.sizers.base import PositionSizer
 
 logger = logging.getLogger(__name__)
@@ -132,7 +134,7 @@ def _emit_stage(spec: BacktestSpec, stage: str) -> None:
     if cb is None:
         return
     try:
-        cb(stage)
+        cb(stage)  # type: ignore[operator]
     except Exception:  # pragma: no cover — progress must never break a run
         logger.debug("stage_cb(%s) failed", stage, exc_info=True)
 
@@ -801,7 +803,7 @@ class VectorBacktestEngine:
                 # (the .get(td, 1.0) default would otherwise read as
                 # "recovered" and silently drop blocked de-risk sells).
                 if spec.regime_sm is not None:
-                    rr = spec.regime_sm.evaluate(td)
+                    rr = spec.regime_sm.evaluate(td)  # type: ignore[attr-defined]
                     regime_desired[td] = rr.position_scale
                     for w in rr.warnings:
                         logger.warning("regime %s: %s", td, w)
@@ -1263,7 +1265,7 @@ class VectorBacktestEngine:
                 continue
 
             # Create order intent
-            from cquant.core.enums import OrderSide
+            # (Q1: 移除与模块级 line 40 同源的冗余局部导入，F811；同对象，零行为。)
             candidate = OrderIntent(
                 asset_id=asset_id,
                 side=OrderSide.BUY,

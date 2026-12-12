@@ -1,6 +1,6 @@
 """cquant.core.enums — Stable domain enumerations shared across all modules."""
 
-from enum import Enum, auto
+from enum import Enum
 
 
 class Market(str, Enum):

@@ -19,7 +19,7 @@ Usage::
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timezone
+from datetime import date, time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ class ValuationDailyUpdater:
     Designed for scheduler daily task registration.
     """
 
-    def __init__(self, catalog: "Catalog", connector: "TushareConnector") -> None:
+    def __init__(self, catalog: Catalog, connector: TushareConnector) -> None:
         self.catalog = catalog
         self.connector = connector
 
@@ -62,7 +62,7 @@ class ValuationDailyUpdater:
             try:
                 df = self.connector.fetch_valuation_daily(ts_code, trade_date, trade_date)
                 if len(df) > 0:
-                    self.catalog.upsert("silver_valuation_daily", df)
+                    self.catalog.upsert("silver_valuation_daily", df)  # type: ignore[arg-type,call-arg]
                     written += 1
             except Exception as exc:
                 logger.warning(
@@ -76,7 +76,7 @@ class ValuationDailyUpdater:
         return written
 
 
-def _load_asset_ids(catalog: "Catalog") -> list[str]:
+def _load_asset_ids(catalog: Catalog) -> list[str]:
     """Load all asset IDs from silver_assets."""
     try:
         df = catalog.query("SELECT DISTINCT asset_id FROM silver_assets LIMIT 5000")
@@ -87,9 +87,9 @@ def _load_asset_ids(catalog: "Catalog") -> list[str]:
 
 
 def register_valuation_daily_job(
-    scheduler: "StrategyScheduler",
-    catalog: "Catalog",
-    connector: "TushareConnector",
+    scheduler: StrategyScheduler,
+    catalog: Catalog,
+    connector: TushareConnector,
     run_hour: int = 18,
     run_minute: int = 10,
 ) -> None:

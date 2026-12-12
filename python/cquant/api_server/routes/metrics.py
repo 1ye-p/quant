@@ -50,7 +50,6 @@ try:
         Histogram,
         generate_latest,
     )
-    from prometheus_client import Counter as _Counter
 
     # Re-export the HTTP counter so callers can import everything from here.
     from cquant.api_server.middleware import http_requests_total  # noqa: F401
@@ -107,8 +106,8 @@ def _sync_queue_gauges() -> None:
         from cquant.api_server.deps import job_queue_stats
 
         snapshot: dict[str, Any] = job_queue_stats.snapshot()
-        backtest_jobs_active.set(int(snapshot.get("running", 0)))  # type: ignore[union-attr]
-        backtest_jobs_waiting.set(int(snapshot.get("waiting", 0)))  # type: ignore[union-attr]
+        backtest_jobs_active.set(int(snapshot.get("running", 0)))
+        backtest_jobs_waiting.set(int(snapshot.get("waiting", 0)))
     except Exception as exc:  # pragma: no cover — never break a scrape
         logger.debug("Failed to sync job queue gauges: %s", exc)
 
@@ -128,5 +127,5 @@ async def metrics() -> Response:
             status_code=503,
         )
     _sync_queue_gauges()
-    body = generate_latest()  # type: ignore[misc]
+    body = generate_latest()
     return Response(content=body, media_type=CONTENT_TYPE_LATEST)

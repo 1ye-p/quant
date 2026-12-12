@@ -24,7 +24,8 @@ import os
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -32,6 +33,11 @@ from cquant.backtest_vector.costs import CostModel
 from cquant.core.enums import TradabilityReason
 from cquant.core.jobs import JobCancelledError
 from cquant.market_calendar.rules.base import TradabilityResult
+
+if TYPE_CHECKING:
+    # Q1: threading 仅为注解名（cancel_event: "threading.Event | None" 引号注解；
+    # R0 冻结区零行为修复 —— TYPE_CHECKING 分支运行时不执行）。
+    import threading
 
 logger = logging.getLogger(__name__)
 

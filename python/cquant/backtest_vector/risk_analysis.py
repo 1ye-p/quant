@@ -78,16 +78,16 @@ def compute_correlation_matrix(
     if len(recent) < 2:
         return {"matrix": {}, "assets": [], "window": window}
 
-    corr = recent.corr(method=method)
+    corr = recent.corr(method=method)  # type: ignore[arg-type]
 
     # Convert to serializable format
     assets = corr.columns.tolist()
-    matrix = {}
+    matrix = {}  # type: ignore[var-annotated]
     for asset_a in assets:
         matrix[asset_a] = {}
         for asset_b in assets:
             val = corr.loc[asset_a, asset_b]
-            matrix[asset_a][asset_b] = float(val) if not np.isnan(val) else None
+            matrix[asset_a][asset_b] = float(val) if not np.isnan(val) else None  # type: ignore[arg-type]
 
     return {"matrix": matrix, "assets": assets, "window": window}
 
@@ -316,7 +316,8 @@ def compute_risk_contribution(
         Dict with 'contributions' (list of {asset_id, weight, marginal_risk, pct_of_risk}).
     """
     assets = list(weights.keys())
-    w = np.array([weights[a] for a in assets])
+    # (Q1/F841: w = np.array(...) 从未被消费 —— 权重经下方 available 过滤路径
+    # 使用；死代码删除，comprehension 无副作用（keys 取自同一 dict），零行为。)
 
     # Pivot prices
     pivot = price_df.pivot_table(
@@ -362,7 +363,7 @@ def compute_risk_contribution(
         })
 
     # Sort by pct_of_risk descending
-    contributions.sort(key=lambda x: x["pct_of_risk"], reverse=True)
+    contributions.sort(key=lambda x: x["pct_of_risk"], reverse=True)  # type: ignore[arg-type,return-value]
 
     return {
         "contributions": contributions,

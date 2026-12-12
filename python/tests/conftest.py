@@ -31,8 +31,17 @@ def _api_dev_auth_mode():
     exercise endpoints without a key and rely on the historical permissive
     behavior; dev mode preserves that. Tests that assert strict behavior
     (test_auth_strict.py) override this via monkeypatch.
+
+    Q1 (2026-12-10): also force CQUANT_API_KEY to the empty string. On dev
+    machines the app's load_dotenv() can pick up a real key from a PARENT
+    checkout's .env (worktrees live under the main repo root), which flips
+    every keyless request to 401 and breaks the suite. Setting the variable
+    to "" (a) reads as "no key" for verify_api_key, and (b) blocks
+    load_dotenv(override=False) from re-injecting the ambient key. Strict-auth
+    tests are unaffected — they monkeypatch.delenv/setenv per test.
     """
     os.environ.setdefault("CQUANT_AUTH_MODE", "dev")
+    os.environ["CQUANT_API_KEY"] = ""
     yield
 
 

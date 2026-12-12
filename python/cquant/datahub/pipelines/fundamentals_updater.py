@@ -12,7 +12,7 @@ Usage::
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING
 
 from cquant.datahub.pipelines.announce_backfill import derive_conservative_announce
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 def update_fundamentals(
-    catalog: "Catalog",
+    catalog: Catalog,
     source: str = "tushare",
     asset_ids: list[str] | None = None,
 ) -> int:
@@ -53,7 +53,7 @@ def update_fundamentals(
         return 0
 
     today = date.today().isoformat()
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
 
     if source == "tushare":
         rows_written = _update_from_tushare(catalog, asset_ids, today, now)
@@ -69,7 +69,7 @@ def update_fundamentals(
     return rows_written
 
 
-def _load_asset_ids(catalog: "Catalog") -> list[str]:
+def _load_asset_ids(catalog: Catalog) -> list[str]:
     """Load all asset IDs from silver_assets."""
     try:
         df = catalog.query("SELECT DISTINCT asset_id FROM silver_assets LIMIT 5000")
@@ -80,7 +80,7 @@ def _load_asset_ids(catalog: "Catalog") -> list[str]:
 
 
 def _update_from_tushare(
-    catalog: "Catalog",
+    catalog: Catalog,
     asset_ids: list[str],
     report_date: str,
     updated_at: str,
@@ -89,7 +89,7 @@ def _update_from_tushare(
     try:
         from cquant.datahub.connectors.tushare_connector import TushareConnector  # noqa: PLC0415
         connector = TushareConnector()
-        records = connector.fetch_fundamentals(asset_ids=asset_ids, date=report_date)
+        records = connector.fetch_fundamentals(asset_ids=asset_ids, date=report_date)  # type: ignore[call-arg]
     except (ImportError, AttributeError) as exc:
         logger.warning(
             "fundamentals_updater: TushareConnector.fetch_fundamentals unavailable (%s)", exc
@@ -103,7 +103,7 @@ def _update_from_tushare(
 
 
 def _update_from_akshare(
-    catalog: "Catalog",
+    catalog: Catalog,
     asset_ids: list[str],
     report_date: str,
     updated_at: str,
@@ -245,7 +245,7 @@ def _to_float(value, is_percent: bool = False) -> float | None:
     return num
 
 
-def _upsert_records(catalog: "Catalog", records: list[dict], updated_at: str) -> int:
+def _upsert_records(catalog: Catalog, records: list[dict], updated_at: str) -> int:
     """Upsert records into silver_fundamentals via INSERT OR REPLACE."""
     if not records:
         return 0
@@ -295,8 +295,8 @@ def _upsert_records(catalog: "Catalog", records: list[dict], updated_at: str) ->
 
 
 def register_fundamentals_job(
-    scheduler: "StrategyScheduler",
-    catalog: "Catalog",
+    scheduler: StrategyScheduler,
+    catalog: Catalog,
     source: str = "tushare",
     run_hour: int = 18,
     run_minute: int = 0,

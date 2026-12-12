@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -126,7 +126,7 @@ class AccuracyTracker:
         hr = _hit_rate(pred_arr, actual_arr)
 
         # Persist
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
         metrics = {"ic": ic, "rank_ic": rank_ic, "hit_rate": hr}
         rows = [
             (model_version, eval_date, name, value, n, now)

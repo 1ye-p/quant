@@ -73,8 +73,8 @@ class BlackLittermanOptimizer(PortfolioOptimizer):
         constraints: dict[str, Any] | ConstraintConfig | None = None,
         *,
         market_weights: dict[str, float] | None = None,
-        views_P: np.ndarray | list[list[float]] | None = None,
-        views_Q: np.ndarray | list[float] | None = None,
+        views_P: np.ndarray | list[list[float]] | None = None,  # noqa: N803  # BL 论文记号 P 矩阵（公开 kwargs，改名破坏 API）
+        views_Q: np.ndarray | list[float] | None = None,  # noqa: N803  # BL 论文记号 Q 向量（公开 kwargs，改名破坏 API）
         views_omega: np.ndarray | list[list[float]] | None = None,
         view_confidences: np.ndarray | list[float] | None = None,
     ) -> OptimizationResult:
@@ -114,7 +114,6 @@ class BlackLittermanOptimizer(PortfolioOptimizer):
         # We need a stable asset ordering.  Use the covariance keys.
         assets = sorted(covariance.keys())
         n = len(assets)
-        asset_idx = {a: i for i, a in enumerate(assets)}
 
         sigma = np.zeros((n, n))
         for i, a in enumerate(assets):

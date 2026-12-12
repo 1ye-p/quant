@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-11] L2 指标平台侦察——数据面三档钉死 + 指标矩阵 + 架构推荐（类型: research）
+
+- **执行**：data-engineer（worktree，只读调研零生产代码；429[1308] 限额中断后 SendMessage 复活续写）+ Team Lead 验收（结构/证据链/三档结论抽验）
+- **交付**：`docs/research/2026-12-11-l2-indicator-platform-recon.md`（272 行，13 处「待凭证验证」标注，量级估算附计算过程）
+- **闸门结论（数据面）**：①**逐笔成交/逐笔委托不存在于 iFinD 任何已文档化通道**——HTTP 手册 v2.1（43 页关键词 0 命中）+ MCP 55 工具 + SuperMind 数据目录三源独立复核；SuperMind `get_tick` 实为五档快照（同花顺语境 tick=快照）；仅剩 DataFeed Level-2 表单/机构定制两条无文档线下渠道（待商务确认，大概率是十档深度 feed）；**冰山单走 QMT 换源（xtdata l2order/l2transaction/l2orderqueue 已文档化），不做 iFinD 幻想依赖** ②**重大利好：THS_HF 分钟线原生 25 个分档资金流指标列**（主力净流入分时 + 主动/被动×特大/大/中×量/额）——天眼族 Tier A 原生可算无需近似 ③T1 调研「五档」修正为**十档**（THS_SS 历史 + THS_RQ 实时）
+- **三档假设**：Tier A 仅分钟（+25 资金流指标）/ Tier B +十档快照（盘口/平均单笔解锁）/ Tier C 全量逐笔（换源 QMT）
+- **指标目录**：5 族 19 项，逐项公式草案/数据需求/降级路径/量级；**冰山单明确不可降级**（需委托号+撤单标志事件流）；vendor 口径审计方案（六档加总恒等式抽验，湖内留原始列不预聚合）
+- **架构裁决**：湖增 fundflow（月分区）+ snapshots（日分区）dataset；分钟指标落新表 **gold_l2_indicators**（TIMESTAMP 粒度+available_at PIT）；日频衍生**复用 S2 外部指标桥**（source='l2_derived'，零新代码全链）；看板 MVP 分钟轮询（react-query 零新依赖），盘口需求出现升 SSE；全流式不做（iFinD 无推送）
+- **MVP**：Tier A + L2-T1（资金流接入含 **dataVol 计量口径实测**——最大风险项：若按指标×行计，全市场回灌配额当量 5.2 周→>100 周，主线作废）→ L2-T2 指标引擎+scheduler → L2-T3 L2MonitorPage；冰山单独立 QMT 线（L2-T5/T6）不阻塞主线
+- **领域 owner 独立判断**：优先序 天眼>情绪>盘口>冰山；最大风险是 dataVol 口径非逐笔缺失；vendor 口径依赖为长期债（Tier C 自算口径替换，key 不变换来源）
+- **关联**：`docs/plans/2026-12-11-l2-indicator-platform-recon.md` · 前置 T1-A（`ec2ed79`）/ T1 调研 · 用户愿景澄清（2026-12-11）
+
+---
+
 ## [2026-12-10] R3：全面 Rust 迁移评估——裁决「维持混合」，建议 R3-P Python 内收尾（类型: research）
 
 - **执行**：backtest-engineer（worktree，只读分析零生产代码改动）+ Team Lead 验收（结构/变更面/数字可复现性核查）

@@ -64,3 +64,20 @@ CREATE TABLE IF NOT EXISTS meta_model_registry (
     created_at          TIMESTAMPTZ NOT NULL,
     updated_at          TIMESTAMPTZ NOT NULL
 );
+
+-- ── L2 监视池（L2-T1：资金流/快照回灌范围控制；DDL 与
+--    datahub/pipelines/watchlist.py 的 WATCHLIST_DDL 同源）────────────────
+CREATE TABLE IF NOT EXISTS meta_watchlists (
+    name         VARCHAR PRIMARY KEY,
+    description  VARCHAR,
+    max_members  INTEGER NOT NULL DEFAULT 300,  -- 侦察量级锚点：监视池 ≤300 只
+    created_at   TIMESTAMPTZ NOT NULL,
+    updated_at   TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta_watchlist_members (
+    name      VARCHAR NOT NULL,
+    asset_id  VARCHAR NOT NULL,                 -- 'SSE:600519'（cQuant 规范形）
+    added_at  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (name, asset_id)
+);

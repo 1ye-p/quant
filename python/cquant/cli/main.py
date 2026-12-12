@@ -181,6 +181,39 @@ def cmd_minute_ingest(args: argparse.Namespace) -> None:
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
 
 
+def cmd_fundflow_ingest(args: argparse.Namespace) -> None:
+    """Handle 'fundflow-ingest' command (L2-T1: THS_HF 25 资金流列 → fundflow 湖).
+
+    范围两档：``--scope watchlist``（默认，监视池，配额保守形态）/
+    ``--scope all``（全市场——dataVol 口径结论前的升级决策归 Lead+用户）。
+    dry-run 报告含双口径配额当量（按行 vs 指标×行）。
+    """
+    import json
+
+    from cquant.datahub.pipelines.fundflow_ingest import run_fundflow_ingest
+
+    with _open_catalog(args.catalog, "fundflow-ingest") as catalog:
+        _ensure_schema(catalog)
+        report = run_fundflow_ingest(
+            catalog,
+            start=date.fromisoformat(args.start),
+            end=date.fromisoformat(args.end),
+            freq=args.freq,
+            scope=args.scope,
+            watchlist_name=args.watchlist,
+            symbols=(
+                [s.strip() for s in args.symbols.split(",") if s.strip()]
+                if args.symbols else None
+            ),
+            dry_run=args.dry_run,
+            # store_true 的 False 不截断 env 回退：未显式 --mock 时透传 None，
+            # 让 CQUANT_IFIND_MOCK=1 生效（mode 报告与实跑行为一致）
+            mock=True if args.mock else None,
+            quota_budget=args.quota_budget,
+        )
+    print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+
+
 def cmd_bootstrap(args: argparse.Namespace) -> None:
     """Handle 'bootstrap' command."""
     from cquant.datahub.bootstrap import bootstrap_assets_from_tdx, bootstrap_calendar_from_tdx
@@ -837,6 +870,47 @@ def build_parser() -> argparse.ArgumentParser:
         help="Weekly quota budget in rows for this run (default: full 150M)",
     )
     minute_ingest_parser.set_defaults(func=cmd_minute_ingest)
+
+    # fundflow-ingest command (L2-T1: THS_HF 资金流 → fundflow 湖)
+    fundflow_ingest_parser = subparsers.add_parser(
+        "fundflow-ingest",
+        help="Backfill THS_HF fund-flow indicators to the fundflow lake dataset",
+    )
+    fundflow_ingest_parser.add_argument("--start", required=True, help="Start date (YYYY-MM-DD)")
+    fundflow_ingest_parser.add_argument(
+        "--end",
+        required=True,
+        help="Backfill end date (YYYY-MM-DD)",
+    )
+    fundflow_ingest_parser.add_argument(
+        "--freq", default="1m", choices=["1m", "5m", "15m", "30m", "60m"],
+        help="Bar frequency (THS_HF Interval; default 1m)",
+    )
+    fundflow_ingest_parser.add_argument(
+        "--scope", default="watchlist", choices=["watchlist", "all"],
+        help="Ingest scope: watchlist pool (default, quota-conservative) or full market",
+    )
+    fundflow_ingest_parser.add_argument(
+        "--watchlist", default="default",
+        help="Watchlist name for scope=watchlist (default: 'default')",
+    )
+    fundflow_ingest_parser.add_argument(
+        "--symbols",
+        help="Comma-separated cQuant asset_ids (overrides --scope)",
+    )
+    fundflow_ingest_parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Estimation report only — zero API calls, zero writes",
+    )
+    fundflow_ingest_parser.add_argument(
+        "--mock", action="store_true",
+        help="Force mock mode (synthetic data; also CQUANT_IFIND_MOCK=1)",
+    )
+    fundflow_ingest_parser.add_argument(
+        "--quota-budget", type=int, default=None,
+        help="Weekly quota budget in rows for this run (default: full 150M)",
+    )
+    fundflow_ingest_parser.set_defaults(func=cmd_fundflow_ingest)
 
     # bootstrap command
     bootstrap_parser = subparsers.add_parser("bootstrap", help="Bootstrap metadata tables")

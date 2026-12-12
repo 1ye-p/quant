@@ -55,17 +55,41 @@ docs/plans/本卡验收勾选
 
 ## 验收（mock 段——合并闸门）
 
-- [ ] mock 全绿：connector 资金流列 / 分区写入 / 视图 / 管道三件套 / watchlist CRUD / 探针逻辑
-- [ ] **G3 端到端**（mock）：ingest → lake 分区落盘 → 视图可查 → (asset_id, ts) 与 prices 可 join（测试断言）
-- [ ] 封版 tripwire：prices 分区零重写
-- [ ] G1：ruff/mypy 在 Q1 钉版（0.17.6/2.4.1）下全绿
-- [ ] dataVol 探针就绪 + 文档「口径结论」栏空置待凭证
-- [ ] 全量单测 0 红（注意避免与其他 worker 套件同机并发跑全量——伪影教训）
+- [x] mock 全绿：connector 资金流列 / 分区写入 / 视图 / 管道三件套 / watchlist CRUD / 探针逻辑
+  （`python/tests/unit/test_l2_fundflow_{connector,lake,ingest,watchlist,datavol_probe}.py`，35+ 用例）
+- [x] **G3 端到端**（mock）：ingest → lake 分区落盘 → 视图可查 → (asset_id, ts) 与 prices 可 join（测试断言）
+  （`test_l2_fundflow_ingest.py::TestG3EndToEnd::test_full_chain_report_partition_view_join`）
+- [x] 封版 tripwire：prices 分区零重写
+  （`test_l2_fundflow_lake.py::TestPricesSealTripwire`——字节 SHA-256 + mtime + manifest 行三重断言）
+- [x] G1：ruff/mypy 在 Q1 钉版（0.17.6/2.4.1）下全绿
+- [x] dataVol 探针就绪 + 文档「口径结论」栏空置待凭证（见下方探针档案）
+- [x] 全量单测 0 红（注意避免与其他 worker 套件同机并发跑全量——伪影教训）
+  （`pytest python/tests/unit -q` exit 0；lastfailed 空；coverage 67.40% ≥60% 闸门；
+  收集 2740 用例，其中本卡新增 63 = connector 18 + lake 10 + ingest 15 + watchlist 14 + probe 6）
 
 ## 凭证后补验收（不阻塞合并，单独留痕）
 
 - 真实数据回灌监视池一周 → 三方对账通过
 - **dataVol 口径结论落档** → 全市场 vs 池化的升级决策输入（Lead+用户裁决）
+
+## dataVol 口径探针档案（凭证到位后第一跑）
+
+探针执行体：``python/cquant/datahub/pipelines/fundflow_ingest.py::run_datavol_probe``
+（API dataVol vs 落湖行数 vs 视图 COUNT 三方对账；偏差 >1% 显式报警 G5；
+``strict=False`` 可只出报告不拦截）。mock 下已验证对账逻辑本身（倍率 1 = 按行
+→ per_row≈1；倍率 25 = 指标×行假设 → 偏差 2400% 被检出）。
+
+凭证后实验步骤（侦察 V1）：1 股 × 1 日 × 先 1 指标再 25 指标（
+``fetch_fundflow(indicators=[...])`` 子集面）两次调用对比 dataVol。
+
+### 口径结论（凭证后填写——当前空置）
+
+| 项 | 结论 |
+|---|---|
+| dataVol 计量口径（按行 vs 指标×行） | （待凭证实测） |
+| 实测 dataVol/行 比值（per_row） | （待凭证实测） |
+| 全市场 vs 池化裁决建议 | （Lead+用户，凭 per_row 输入） |
+| 实验日期 / 账号层级 | （待凭证实测） |
 
 ## 约束
 

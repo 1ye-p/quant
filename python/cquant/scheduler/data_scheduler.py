@@ -14,6 +14,7 @@ Runs recurring jobs (all times CST):
   11. quarterly_fundamentals   — daily at 19:00 (end-of-day fundamentals refresh)
   12. ext_indicator_refresh    — daily at 18:15 (builtin external indicators)
   16. minute_ingest            — daily at 18:40 (T1-A minute bars → parquet lake)
+  17. fundflow_ingest          — daily at 18:50 (L2-T1 THS_HF 资金流 → fundflow 湖)
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ _HOST_JOB_IDS = (
     "ext_indicator_refresh",
     "catalog_backup",
     "minute_ingest",
+    "fundflow_ingest",
 )
 
 # Jobs only this host registers (the api host covers the ingest/refresh pair):
@@ -452,6 +454,68 @@ def _job_minute_ingest(catalog: Any) -> None:
     )
 
 
+def _job_fundflow_ingest(catalog: Any) -> None:
+    """L2-T1: THS_HF 资金流增量回灌（监视池范围 → fundflow 湖 dataset）。
+
+    就绪前置与 minute_ingest 同（``CQUANT_IFIND_REFRESH_TOKEN`` 或
+    ``CQUANT_IFIND_MOCK=1``；皆无 → skipped 留痕）。**监视池为空 →
+    skipped_watchlist_empty 留痕**（不硬失败：池未配置是该 job 的合法
+    前置态；配好池自然恢复，空池硬报错只会淹没日志）。
+    每日增量 ~7.2 万行（300 只 × 240 bar），配额预算默认 100 万条/日
+    （``CQUANT_FUNDFLOW_INGEST_BUDGET`` 可调）。**dataVol 口径未知（V1）**
+    ——若按指标×行计量，实际消耗 ×25，靠响应 dataVol 记账暴露；口径
+    实测走 ``run_datavol_probe``（凭证后第一跑）。
+    """
+    import os
+    from datetime import date as _date
+    from datetime import timedelta as _timedelta
+
+    from cquant.datahub.connectors.ifind_http_connector import mock_from_env
+
+    def _record_skip(reason: str) -> None:
+        logger.warning("DataScheduler: fundflow ingest skipped — %s", reason)
+        try:  # best-effort 留痕（与 _record_run 同构）
+            catalog.execute(
+                "INSERT INTO _scheduler_runs VALUES (?, ?, ?)",
+                ["fundflow_ingest", datetime.now(tz=UTC), reason],
+            )
+        except Exception:
+            logger.debug("Failed to record fundflow_ingest skip", exc_info=True)
+
+    mock = mock_from_env()
+    has_token = bool(os.environ.get("CQUANT_IFIND_REFRESH_TOKEN")
+                     or os.environ.get("IFIND_REFRESH_TOKEN"))
+    if not (mock or has_token):
+        _record_skip("skipped_no_credentials")
+        return
+
+    from cquant.datahub.pipelines.fundflow_ingest import run_fundflow_ingest
+    from cquant.datahub.pipelines.watchlist import DEFAULT_WATCHLIST, WatchlistStore
+
+    store = WatchlistStore(catalog)
+    store.create(DEFAULT_WATCHLIST, exist_ok=True)  # 幂等确保默认池存在
+    if not store.members(DEFAULT_WATCHLIST):
+        _record_skip("skipped_watchlist_empty")
+        return
+
+    budget = os.environ.get("CQUANT_FUNDFLOW_INGEST_BUDGET")
+    report = run_fundflow_ingest(
+        catalog,
+        start=_date.today() - _timedelta(days=5),  # fundflow 锚前移后自动收敛为增量
+        end=_date.today(),
+        freq="1m",
+        scope="watchlist",
+        watchlist_name=DEFAULT_WATCHLIST,
+        mock=mock or None,
+        quota_budget=int(budget) if budget else 1_000_000,
+    )
+    logger.info(
+        "DataScheduler: fundflow ingest %s — %s~%s rows=%s",
+        report.get("status"), report.get("start"), report.get("end"),
+        report.get("rows_written"),
+    )
+
+
 def _job_weekly_retrain(catalog: Any) -> None:
     """Weekly retrain: run the full automated ML pipeline."""
     logger.info("DataScheduler: weekly retrain started")
@@ -639,6 +703,17 @@ class DataScheduler:
             replace_existing=True,
         )
 
+        # 17. Fundflow ingest — daily at 18:50 (L2-T1：THS_HF 资金流增量，
+        #     排在 minute_ingest 之后保持数据窗口有序；监视池范围。凭证/
+        #     池未配置时显式 skipped 留痕，见 _job_fundflow_ingest）
+        sched.add_job(
+            self._run_fundflow_ingest,
+            CronTrigger(hour=18, minute=50, timezone=self._tz),
+            id="fundflow_ingest",
+            name="Fundflow Ingest (L2)",
+            replace_existing=True,
+        )
+
         self._scheduler = sched
         self._running = True
         logger.info("DataScheduler started with %d jobs (tz=%s)", len(sched.get_jobs()), self._tz)
@@ -694,6 +769,7 @@ class DataScheduler:
             "strategy-optimization": self._run_strategy_optimization,
             "ext-ind-refresh": self._run_ext_indicator_refresh,
             "minute-ingest": self._run_minute_ingest,
+            "fundflow-ingest": self._run_fundflow_ingest,
         }
         fn = dispatch.get(task_name)
         if fn is None:
@@ -843,6 +919,16 @@ class DataScheduler:
         except Exception as exc:
             logger.error("Minute ingest failed after retries: %s", exc)
             self._record_run("minute_ingest", "failure")
+
+    def _run_fundflow_ingest(self) -> None:
+        """L2-T1 资金流增量回灌（_job_fundflow_ingest 内处理 skipped 留痕）。"""
+        logger.info("Running fundflow ingest ...")
+        try:
+            _with_retry(_job_fundflow_ingest, self._catalog, max_retries=2)
+            self._record_run("fundflow_ingest")
+        except Exception as exc:
+            logger.error("Fundflow ingest failed after retries: %s", exc)
+            self._record_run("fundflow_ingest", "failure")
 
     def _record_run(self, job_id: str, status: str = "success") -> None:
         """Persist last-run metadata into the catalog (best-effort)."""

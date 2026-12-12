@@ -2,6 +2,8 @@
 
 T1-A 交付（任务卡 docs/plans/2026-12-07-t1a-ifind-connector.md）。基于 T1
 调研原型（scripts/spike/ths_ifind_l2_spike.py）重构为生产 connector。
+L2-T1 扩展：``fetch_fundflow``（THS_HF 25 分档资金流指标列，手册 p10-11，
+侦察报告 §2.2）+ mock ``datavol_multiplier``（dataVol 口径探针模拟）。
 
 接口面（官方 HTTP 手册 v2.1，调研报告 docs/research/2026-12-04-ths-l2-research.md）：
 - 认证：refresh_token → access_token（7 天有效；**每日获取次数有限制
@@ -20,6 +22,7 @@ T1-A 交付（任务卡 docs/plans/2026-12-07-t1a-ifind-connector.md）。基于
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -57,6 +60,34 @@ _PER_COMMAND_CODES = (-4304, -4305, -4306, -4319, -4321, -4322)
 MINUTE_BAR_COLUMNS: tuple[str, ...] = (
     "asset_id", "ts", "open", "high", "low", "close", "volume", "amount",
 )
+
+# ---------------------------------------------------------------------------
+# THS_HF 分档资金流指标（L2-T1；手册 v2.1 p10-11，侦察报告 §2.2）
+# ---------------------------------------------------------------------------
+
+#: 主力净流入金额(分时)——特大+大单主动净买额的日内累计（vendor 口径）
+#: + 主动/被动 × 特大(large)/大(main)/中(middle)单 × 买/卖 × 量/额 共 24 列 = **25 列**。
+#: 注意 ``possitive_*`` 是同花顺文档原始拼写（vendor 笔误），此处 1:1 保留——
+#: 湖列名与 API 指标名一致使配额对账/审计零映射成本；真实名核对是凭证后
+#: 验收项（见任务卡「凭证后补验收」）。
+_TIER_ORDER = ("large", "main", "middle")
+_SIDE_ORDER = ("buy", "sell")
+_BIAS_ORDER = ("active", "possitive")
+
+FUNDFLOW_INDICATORS: tuple[str, ...] = (
+    "large_amt_timeline",
+    *(
+        f"{bias}_{side}_{tier}_{kind}"
+        for bias in _BIAS_ORDER
+        for side in _SIDE_ORDER
+        for tier in _TIER_ORDER
+        for kind in ("volume", "amount")
+    ),
+)
+assert len(FUNDFLOW_INDICATORS) == 25, "手册口径：1 分时 + 2×2×3×2 = 25 列"
+
+#: THS_HF 资金流输出的规范列（湖 fundflow dataset 契约，与真实 schema 一致）
+FUNDFLOW_BAR_COLUMNS: tuple[str, ...] = ("asset_id", "ts", *FUNDFLOW_INDICATORS)
 
 _FREQ_TO_INTERVAL: dict[str, int] = {
     "1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60,
@@ -241,6 +272,21 @@ class IFindClient(Protocol):
         空 DataFrame（调用方决定是否报错）。
         """
 
+    def fetch_fundflow(
+        self,
+        codes: list[str],
+        start: date,
+        end: date,
+        freq: str = "1m",
+        indicators: Iterable[str] | None = None,
+    ) -> pl.DataFrame:
+        """拉取 THS_HF 分档资金流，返回规范列 ``FUNDFLOW_BAR_COLUMNS``。
+
+        ``indicators`` 支持子集（dataVol 口径探针：凭证后先 1 指标再
+        25 指标两次调用对比 dataVol，侦察 V1）。空结果显式返回空
+        DataFrame（调用方决定是否报错）。
+        """
+
     def get_data_volume(self) -> dict[str, Any]:
         """配额余量（real: /get_data_volume；mock: 本地追踪）。"""
 
@@ -248,10 +294,16 @@ class IFindClient(Protocol):
     def quota(self) -> QuotaTracker: ...
 
 
-def _tables_to_frames(resp: dict[str, Any]) -> pl.DataFrame:
-    """把 iFinD ``tables`` 结构压平为规范分钟线 DataFrame。
+def _tables_to_frames(
+    resp: dict[str, Any],
+    value_columns: tuple[str, ...],
+) -> pl.DataFrame:
+    """把 iFinD ``tables`` 结构压平为规范 DataFrame。
 
-    每 table 一个 code：``table.time`` 是时间轴，其余 key 是指标列。
+    每 table 一个 code：``table.time`` 是时间轴，其余 key 是指标列
+    （请求的 ``value_columns`` 缺失时 None 填充，宽表对齐）。值列统一
+    Float64（分钟线与资金流指标同构）；空结果 schema 与非空路径一致
+    （按 ``value_columns`` 派生，indicators 子集探针调用不漂移）。
     """
     frames: list[pl.DataFrame] = []
     for table in resp.get("tables", []):
@@ -266,11 +318,16 @@ def _tables_to_frames(resp: dict[str, Any]) -> pl.DataFrame:
             "asset_id": [ifind_code_to_asset_id(code)] * n,
             "ts": times,
         }
-        for k in ("open", "high", "low", "close", "volume", "amount"):
+        for k in value_columns:
             data[k] = cols.get(k, [None] * n)
         frames.append(pl.DataFrame(data))
+    empty_schema: dict[str, Any] = {
+        "asset_id": pl.Utf8,
+        "ts": pl.Datetime("us"),
+        **{c: pl.Float64 for c in value_columns},
+    }
     if not frames:
-        return pl.DataFrame(schema=_canonical_schema())
+        return pl.DataFrame(schema=empty_schema)
     out = pl.concat(frames, how="diagonal")
     # strict（默认）：时间串不可解析 → 显式抛错（G5，不产 NULL ts）
     return out.with_columns(pl.col("ts").str.to_datetime(time_unit="us"))
@@ -479,7 +536,53 @@ class IFindHTTPClient:
             },
             f"THS_HF({ifind_codes[0]}..×{len(ifind_codes)} {start}~{end} I{interval})",
         )
-        return _tables_to_frames(resp)
+        return _tables_to_frames(
+            resp, ("open", "high", "low", "close", "volume", "amount"),
+        )
+
+    def fetch_fundflow(
+        self,
+        codes: list[str],
+        start: date,
+        end: date,
+        freq: str = "1m",
+        indicators: Iterable[str] | None = None,
+    ) -> pl.DataFrame:
+        """THS_HF 分档资金流（L2-T1）：25 个资金流指标列随分钟 bar 返回。
+
+        ``indicators`` 缺省全 25 列；子集供 dataVol 口径探针用（先 1 列
+        再 25 列两次调用对比 dataVol，侦察 V1）。单命令行数约束与分钟线
+        同（-4304 ≤200 万条，行数=bar 数与指标数无关——**但 dataVol 计量
+        口径未知**，配额闸门按行估、实际计量由响应 dataVol 记账）。
+        """
+        interval = _FREQ_TO_INTERVAL.get(freq)
+        if interval is None:
+            raise ValueError(
+                f"freq {freq!r} 不支持（THS_HF Interval 档位 {sorted(_FREQ_TO_INTERVAL)}）"
+            )
+        cols = tuple(indicators) if indicators is not None else FUNDFLOW_INDICATORS
+        unknown = [c for c in cols if c not in FUNDFLOW_INDICATORS]
+        if unknown:
+            raise ValueError(
+                f"未知资金流指标 {unknown}（支持清单见 FUNDFLOW_INDICATORS，"
+                f"共 {len(FUNDFLOW_INDICATORS)} 列）"
+            )
+        if not cols:
+            raise ValueError("indicators 为空——至少请求一列（G5：空请求无意义）")
+        ifind_codes = [asset_id_to_ifind_code(c) for c in codes]
+        resp = self._data_call(
+            "/high_frequency",
+            {
+                "codes": ",".join(ifind_codes),
+                "indicators": ",".join(cols),
+                "starttime": f"{start.isoformat()} 00:00:00",
+                "endtime": f"{end.isoformat()} 23:59:59",
+                "functionpara": {"Interval": str(interval)},
+            },
+            f"THS_HF_FF({ifind_codes[0]}..×{len(ifind_codes)} {start}~{end} "
+            f"I{interval} ×{len(cols)}ind)",
+        )
+        return _tables_to_frames(resp, cols)
 
     def get_data_volume(self) -> dict[str, Any]:
         """/get_data_volume 配额余量（回灌调度依据）。"""
@@ -512,20 +615,98 @@ def _mock_price(code: str, d: date, i: int) -> float:
     return round(10.0 + (seed % 2000) / 100.0, 2)
 
 
+def _stable_seed(*parts: object) -> int:
+    """跨进程稳定的确定性种子（blake2b 摘要取整）。
+
+    注意与 ``_mock_price`` 的 ``hash()`` 区分：str 哈希按进程加盐，
+    分钟线 mock 沿用历史实现（进程内确定即可）；资金流 mock 是 L2-T1
+    新增，从第一天起就用稳定种子（对账测试需要跨调用可复现）。
+    """
+    digest = hashlib.blake2b("|".join(str(p) for p in parts).encode(), digest_size=8)
+    return int.from_bytes(digest.digest(), "big")
+
+
+def _split_total(total: int, n: int, seed: int) -> list[int]:
+    """把 ``total`` 确定性拆成 ``n`` 份非负整数（和恰为 total）。
+
+    LCG 权重 → 归一 → 取整 → 余数补给末位。资金流 13 档拆分用
+    （12 个量桶 + 1 个小单残余档，侦察 V4 六档加总 ≤ 总量校验的设计基础）。
+    """
+    state = seed or 1
+    weights: list[float] = []
+    for _ in range(n):
+        state = (state * 6364136223846793005 + 1442695040888963407) % (1 << 63)
+        weights.append((state >> 11) / float(1 << 52) + 0.05)  # 避免零权重
+    s = sum(weights)
+    parts = [int(total * w / s) for w in weights]
+    parts[-1] += total - sum(parts)
+    return parts
+
+
+#: 资金流量桶拆分顺序（与 FUNDFLOW_INDICATORS 中 *_volume 列同序）
+_VOLUME_BUCKET_COLUMNS: tuple[str, ...] = tuple(
+    c[: -len("_volume")]
+    for c in FUNDFLOW_INDICATORS
+    if c.endswith("_volume")
+)
+
+
+def _mock_fundflow_bars(code: str, d: date, freq: str) -> dict[str, list[Any]]:
+    """单 code 单日的资金流行（全部 25 列，日内顺序）。
+
+    合成纪律（侦察 §2.2 口径审计的 mock 内化）：
+    - ``large_amt_timeline`` = 特大+大单主动净买额的**日内累计**（vendor
+      分时语义，M1 公式逐 bar cumsum）；
+    - 六档量加总 ≤ 该 bar 总量（差额即小单档，V4 抽验恒等式在 mock 成立）；
+    - 量列整数（手）、额列 = 量 × 当 bar 价格（稳定种子定价，跨进程可复现）。
+    """
+    out: dict[str, list[Any]] = {c: [] for c in FUNDFLOW_BAR_COLUMNS}
+    cum_main_net = 0.0
+    for i, t in enumerate(_session_minutes(d, freq)):
+        seed = _stable_seed(code, d.isoformat(), i)
+        px = 10.0 + (seed % 200_000) / 100.0 / 100.0  # 10.00 ~ 30.00
+        total_vol = 1_000 + seed % 50_000
+        # 13 份 = 12 个量桶 + 1 个小单残余档（残余不落列——THS_HF 无小单列，
+        # 差额即小单，侦察 V4 的六档加总 < 总量恒等式在 mock 成立）
+        buckets = _split_total(
+            total_vol, len(_VOLUME_BUCKET_COLUMNS) + 1, seed >> 7,
+        )[: len(_VOLUME_BUCKET_COLUMNS)]
+        row: dict[str, Any] = {"asset_id": code, "ts": t}
+        for name, vol in zip(_VOLUME_BUCKET_COLUMNS, buckets):
+            row[f"{name}_volume"] = float(vol)
+            row[f"{name}_amount"] = round(vol * px, 2)
+        cum_main_net += (
+            row["active_buy_large_amount"] + row["active_buy_main_amount"]
+            - row["active_sell_large_amount"] - row["active_sell_main_amount"]
+        )
+        row["large_amt_timeline"] = round(cum_main_net, 2)
+        for c in FUNDFLOW_BAR_COLUMNS:
+            out[c].append(row[c])
+    return out
+
+
 class IFindMockClient:
     """离线合成数据客户端——无凭证时代码路径全覆盖（同一契约）。
 
     数据确定性可复现（seed = code+date）；quota 记账照走 QuotaTracker
     （预算闸门行为与真实客户端一致，可模拟配额耗尽）。
+
+    ``datavol_multiplier``（L2-T1）：资金流调用的 dataVol 计量倍率——
+    ``dataVol = 行数 × multiplier``。1 = 按行计量（默认，当前已知口径）；
+    25 = 按 指标×行 计量的风险假设（V1；全 25 指标拉取时的当量）。
+    dataVol 口径探针（pipelines.fundflow_ingest.run_datavol_probe）用它
+    验证「API dataVol vs 落湖行数」偏差检测逻辑本身。
     """
 
     def __init__(
         self,
         quota_budget: int = WEEKLY_QUOTE_QUOTA,
         trading_days: Iterable[date] | None = None,
+        datavol_multiplier: int = 1,
     ) -> None:
         self.quota = QuotaTracker(weekly_budget=quota_budget)
         self._trading_days = list(trading_days) if trading_days is not None else None
+        self._datavol_multiplier = datavol_multiplier
         self.requests = 0
 
     def _is_trading_day(self, d: date) -> bool:
@@ -565,6 +746,41 @@ class IFindMockClient:
         n = len(rows["asset_id"])
         self.quota.record(n)  # mock 与真实 dataVol 同口径：返回行数
         return pl.DataFrame(rows, schema=_canonical_schema())
+
+    def fetch_fundflow(
+        self,
+        codes: list[str],
+        start: date,
+        end: date,
+        freq: str = "1m",
+        indicators: Iterable[str] | None = None,
+    ) -> pl.DataFrame:
+        if freq not in _FREQ_TO_INTERVAL:
+            raise ValueError(f"freq {freq!r} 不支持")
+        cols = tuple(indicators) if indicators is not None else FUNDFLOW_INDICATORS
+        unknown = [c for c in cols if c not in FUNDFLOW_INDICATORS]
+        if unknown or not cols:
+            raise ValueError(
+                f"indicators 非法：{unknown or '空'}（支持清单 FUNDFLOW_INDICATORS）"
+            )
+        self.requests += 1
+        rows: dict[str, list[Any]] = {c: [] for c in ("asset_id", "ts", *cols)}
+        d = start
+        while d <= end:
+            if self._is_trading_day(d):
+                for code in codes:
+                    day = _mock_fundflow_bars(code, d, freq)
+                    for k in rows:
+                        rows[k].extend(day[k])
+            d += timedelta(days=1)
+        n = len(rows["asset_id"])
+        # dataVol 口径模拟：dataVol = 行数 × 倍率（1=按行；25=按指标×行假设）
+        self.quota.record(n * self._datavol_multiplier)
+        return pl.DataFrame(rows, schema={
+            "asset_id": pl.Utf8,
+            "ts": pl.Datetime("us"),
+            **{c: pl.Float64 for c in cols},
+        })
 
     def get_data_volume(self) -> dict[str, Any]:
         return {

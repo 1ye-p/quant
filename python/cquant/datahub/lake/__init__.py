@@ -6,6 +6,8 @@
 
 from cquant.datahub.lake.writer import (
     BARS_PER_DAY,
+    DATASET_REQUIRED_COLUMNS,
+    FUNDFLOW_BAR_COLUMNS,
     MINUTE_BAR_COLUMNS,
     SUPPORTED_FREQS,
     LakeWriter,
@@ -15,6 +17,8 @@ from cquant.datahub.lake.writer import (
 
 __all__ = [
     "BARS_PER_DAY",
+    "DATASET_REQUIRED_COLUMNS",
+    "FUNDFLOW_BAR_COLUMNS",
     "MINUTE_BAR_COLUMNS",
     "SUPPORTED_FREQS",
     "LakeWriter",

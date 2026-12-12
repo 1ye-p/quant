@@ -5,6 +5,18 @@
 
 ---
 
+## [2026-12-12] Q1：ruff/mypy 钉版本 + 漂移清零——G1 门禁可信度修复 + 9 项真 bug（类型: quality）
+
+- **执行**：platform-engineer（worktree；429[1308] 限额中断后 SendMessage 复活续跑）+ Team Lead 独立复测
+- **变更**（223 文件 +1338/-945）：①**钉版本** `ruff==0.17.6`/`mypy==2.4.1`（environment.yml + pyproject dev 组；CI micromamba cache-environment 缓存键含 environment.yml 内容→旧缓存自动失效重建，三方同版本根除漂移）②**ruff 1706→0**：配置级豁免全带理由（E501×434 归 formatter 批/ANN 组基线化/B904/B905 等）、冻结区 per-file-ignores 仅风格规则、自动修复 642、冻结区手工 F401×25（纯名字 import 零行为）、站点级 noqa×9 全带码（含 DuckDB replacement scan 假阳性防误删）③**mypy 732→0**：stubs 补装（pandas-stubs 等 4 项，连带 pandas 2.2.0→2.3.3 修 numpy 2.5 ABI 断裂）、overrides 20 组、`disallow_untyped_defs=false` 基线化 214 项（Q2 ratchet 候选）、带码 ignore×199（warn_unused_ignores 保证 stale 自动暴露）④**401 根因收口**：worktree 嵌套主仓目录 → `app.py load_dotenv()` 上扫主仓 `.env` 的真 `CQUANT_API_KEY` → strict 误激活——`tests/conftest.py` 会话级置空（test_auth_strict monkeypatch 不受影响，CI 无 .env 本就不受影响）
+- **真 bug 修复 9 项**（lint 债里挖出）：因子相关性端点 500（`polars.Series.corr` 不存在→`pl.corr`+回归测试×2）/ `portfolio_ledger.get_nav` qty NameError（有持仓必崩）/ news 异常分支缺 logger 自崩 / **S2-T3 tags 迁移缺口**（run INSERT 含 tags 但 `_ensure_run_schema_extensions` 漏防御行→legacy 表 Binder Error，git archive 原始码复现证实非本批回归）/ scoring winsorize 长度校验 500→422+3 例 / cn.py `is_trading_day` 死代码双定义 / deps activate_job 守卫收窄 / B023/F841 等 34 项零行为 / pyyaml 打包声明缺口
+- **验证**：worker 全量 2648 passed/39 skipped/7 xfail/0 failed + parity 22 绿；Lead 独立复测 ruff/mypy 双 exit 0 + **冻结区 12 文件 hunk 逐条审计（全部 type-ignore/注释级零行为）** + 定向抽验双 exit 0 + 全量复跑（1 例 TestClient setup 伪影：与 R3-P0 worker 全量套件同机并发所致，隔离重跑绿——Q1 worker 早前也报过同型伪影）
+- **移交 Lead 裁决**（8 项摘要）：regime_timeline None 语义（冻结区领域决策）/ event_engine 累积器缺口（框架阶段引擎复活前须补）/ vector_lance no-op 首用 AttributeError / ai_advisor str-bytes×5 / B905/B904 逐点 strict 化 / 注解债务 214+ANN（Q2 ratchet，top3: api_server 86/qlib_bridge 43/backtest_vector 35）/ **rust job maturin build 预存失败（main CI 连红 run 279-282 的另一半，需独立卡）** / 199 处 ignore 的 stub 精度 ratchet
+- **环境知会**：本地 cQuanty 顺带升级 pandas 2.3.3/numpy 2.5.5（与 CI 全新解析一致）
+- **关联**：`docs/plans/2026-12-10-q1-lint-type-quality.md`（验收全勾）· 四层质量模型「偿还」层首卡
+
+---
+
 ## [2026-12-11] L2 指标平台侦察——数据面三档钉死 + 指标矩阵 + 架构推荐（类型: research）
 
 - **执行**：data-engineer（worktree，只读调研零生产代码；429[1308] 限额中断后 SendMessage 复活续写）+ Team Lead 验收（结构/证据链/三档结论抽验）

@@ -9,9 +9,8 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import Decimal
-from functools import lru_cache
 
-from cquant.core.enums import Exchange, Market
+from cquant.core.enums import Exchange
 from cquant.core.errors import MarketCalendarError
 from cquant.core.types import Asset
 from cquant.market_calendar.adjustments.factor import AdjustmentFactor

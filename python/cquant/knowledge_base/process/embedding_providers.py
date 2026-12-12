@@ -65,5 +65,5 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         if self._client is None:
             openai = _openai()
             self._client = openai.OpenAI(api_key=self._api_key)
-        resp = self._client.embeddings.create(input=texts, model=self._model)
+        resp = self._client.embeddings.create(input=texts, model=self._model)  # type: ignore[attr-defined]
         return [d.embedding for d in resp.data]

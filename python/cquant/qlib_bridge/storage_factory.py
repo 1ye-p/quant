@@ -57,7 +57,7 @@ class StorageFactory:
     def __init__(
         self,
         data_source: str | None = None,
-        catalog: "Catalog | None" = None,
+        catalog: Catalog | None = None,
         tushare_token: str | None = None,
         akshare_enabled: bool = True,
     ) -> None:
@@ -90,7 +90,7 @@ class StorageFactory:
         """Current data source name."""
         return self._data_source
 
-    def create_calendar_storage(self, freq: str = "day", future: bool = False) -> "CalendarStorage":
+    def create_calendar_storage(self, freq: str = "day", future: bool = False) -> CalendarStorage:
         """Create a CalendarStorage instance for the configured data source.
 
         Parameters
@@ -114,7 +114,7 @@ class StorageFactory:
         else:
             raise ValueError(f"Unsupported data_source: {self._data_source}")
 
-    def create_instrument_storage(self, market: str = "all", freq: str = "day") -> "InstrumentStorage":
+    def create_instrument_storage(self, market: str = "all", freq: str = "day") -> InstrumentStorage:
         """Create an InstrumentStorage instance for the configured data source.
 
         Parameters
@@ -140,7 +140,7 @@ class StorageFactory:
 
     def create_feature_storage(
         self, instrument: str, field: str, freq: str = "day"
-    ) -> "FeatureStorage":
+    ) -> FeatureStorage:
         """Create a FeatureStorage instance for the configured data source.
 
         Parameters
@@ -170,19 +170,19 @@ class StorageFactory:
     # DuckDB / QuantDB backends
     # ------------------------------------------------------------------
 
-    def _create_duckdb_calendar(self, freq: str, future: bool) -> "CalendarStorage":
+    def _create_duckdb_calendar(self, freq: str, future: bool) -> CalendarStorage:
         if self._catalog is None:
             raise ValueError("Catalog is required for duckdb/quantdb data source")
         from cquant.qlib_bridge.duckdb_storage import DuckDBCalendarStorage
         return DuckDBCalendarStorage(freq=freq, future=future, catalog=self._catalog)
 
-    def _create_duckdb_instrument(self, market: str, freq: str) -> "InstrumentStorage":
+    def _create_duckdb_instrument(self, market: str, freq: str) -> InstrumentStorage:
         if self._catalog is None:
             raise ValueError("Catalog is required for duckdb/quantdb data source")
         from cquant.qlib_bridge.duckdb_storage import DuckDBInstrumentStorage
         return DuckDBInstrumentStorage(market=market, freq=freq, catalog=self._catalog)
 
-    def _create_duckdb_feature(self, instrument: str, field: str, freq: str) -> "FeatureStorage":
+    def _create_duckdb_feature(self, instrument: str, field: str, freq: str) -> FeatureStorage:
         if self._catalog is None:
             raise ValueError("Catalog is required for duckdb/quantdb data source")
         from cquant.qlib_bridge.duckdb_storage import DuckDBFeatureStorage
@@ -192,19 +192,19 @@ class StorageFactory:
     # Tushare backends
     # ------------------------------------------------------------------
 
-    def _create_tushare_calendar(self, freq: str, future: bool) -> "CalendarStorage":
+    def _create_tushare_calendar(self, freq: str, future: bool) -> CalendarStorage:
         if not self._tushare_token:
             raise ValueError("Tushare token is required for tushare data source")
         from cquant.qlib_bridge.tushare_storage import TushareCalendarStorage
         return TushareCalendarStorage(freq=freq, future=future, token=self._tushare_token)
 
-    def _create_tushare_instrument(self, market: str, freq: str) -> "InstrumentStorage":
+    def _create_tushare_instrument(self, market: str, freq: str) -> InstrumentStorage:
         if not self._tushare_token:
             raise ValueError("Tushare token is required for tushare data source")
         from cquant.qlib_bridge.tushare_storage import TushareInstrumentStorage
         return TushareInstrumentStorage(market=market, freq=freq, token=self._tushare_token)
 
-    def _create_tushare_feature(self, instrument: str, field: str, freq: str) -> "FeatureStorage":
+    def _create_tushare_feature(self, instrument: str, field: str, freq: str) -> FeatureStorage:
         if not self._tushare_token:
             raise ValueError("Tushare token is required for tushare data source")
         from cquant.qlib_bridge.tushare_storage import TushareFeatureStorage
@@ -214,19 +214,19 @@ class StorageFactory:
     # AKShare backends
     # ------------------------------------------------------------------
 
-    def _create_akshare_calendar(self, freq: str, future: bool) -> "CalendarStorage":
+    def _create_akshare_calendar(self, freq: str, future: bool) -> CalendarStorage:
         if not self._akshare_enabled:
             raise ValueError("AKShare is not enabled")
         from cquant.qlib_bridge.akshare_storage import AKShareCalendarStorage
         return AKShareCalendarStorage(freq=freq, future=future)
 
-    def _create_akshare_instrument(self, market: str, freq: str) -> "InstrumentStorage":
+    def _create_akshare_instrument(self, market: str, freq: str) -> InstrumentStorage:
         if not self._akshare_enabled:
             raise ValueError("AKShare is not enabled")
         from cquant.qlib_bridge.akshare_storage import AKShareInstrumentStorage
         return AKShareInstrumentStorage(market=market, freq=freq)
 
-    def _create_akshare_feature(self, instrument: str, field: str, freq: str) -> "FeatureStorage":
+    def _create_akshare_feature(self, instrument: str, field: str, freq: str) -> FeatureStorage:
         if not self._akshare_enabled:
             raise ValueError("AKShare is not enabled")
         from cquant.qlib_bridge.akshare_storage import AKShareFeatureStorage

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from cquant.datahub.catalog import Catalog
 
@@ -72,7 +72,7 @@ def set_baseline_run_id(catalog: Catalog, strategy_id: str, run_id: str) -> None
     if parsed is None:
         raise ValueError(f"Strategy '{strategy_id}' not found in meta_strategy_configs")
     parsed["baseline_run_id"] = run_id
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     catalog.execute(
         "UPDATE meta_strategy_configs SET parsed_config = ?, updated_at = ? "
         "WHERE strategy_id = ?",
@@ -134,7 +134,7 @@ class StrategyHealthChecker:
                 self._catalog, "run_id = ?", [baseline_run_id]
             )
 
-        cutoff = (datetime.now(tz=timezone.utc) - timedelta(days=self._recent_window_days)).isoformat()
+        cutoff = (datetime.now(tz=UTC) - timedelta(days=self._recent_window_days)).isoformat()
         recent_sharpe, recent_ic = _agg_folds(
             self._catalog,
             "run_id IN (SELECT run_id FROM gold_backtest_runs "

@@ -34,7 +34,7 @@ def _ema(df: pl.DataFrame, *, period: int = 20, column: str = "close") -> pl.Ser
     Returns:
         Series of EMA values.
     """
-    return df[column].ewm_mean(span=period, min_periods=period).alias("ema")
+    return df[column].ewm_mean(span=period, min_periods=period).alias("ema")  # type: ignore[call-arg]
 
 
 def _wma(df: pl.DataFrame, *, period: int = 20, column: str = "close") -> pl.Series:
@@ -53,7 +53,7 @@ def _wma(df: pl.DataFrame, *, period: int = 20, column: str = "close") -> pl.Ser
 
     # Use rolling_map with a custom function for WMA
     return (
-        df[column]
+        df[column]  # type: ignore[call-arg]
         .rolling_map(
             function=lambda s: sum(v * w for v, w in zip(s, weights)) / total_weight,
             window_size=period,
@@ -77,8 +77,8 @@ def _dema(df: pl.DataFrame, *, period: int = 20, column: str = "close") -> pl.Se
         Series of DEMA values.
     """
     s = df[column]
-    ema1 = s.ewm_mean(span=period, min_periods=period)
-    ema2 = ema1.ewm_mean(span=period, min_periods=period)
+    ema1 = s.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
+    ema2 = ema1.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
     return (2.0 * ema1 - ema2).alias("dema")
 
 
@@ -96,9 +96,9 @@ def _tema(df: pl.DataFrame, *, period: int = 20, column: str = "close") -> pl.Se
         Series of TEMA values.
     """
     s = df[column]
-    ema1 = s.ewm_mean(span=period, min_periods=period)
-    ema2 = ema1.ewm_mean(span=period, min_periods=period)
-    ema3 = ema2.ewm_mean(span=period, min_periods=period)
+    ema1 = s.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
+    ema2 = ema1.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
+    ema3 = ema2.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
     return (3.0 * ema1 - 3.0 * ema2 + ema3).alias("tema")
 
 

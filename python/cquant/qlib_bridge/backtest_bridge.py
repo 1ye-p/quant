@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
 import polars as pl
 
-from cquant.qlib_bridge._compat import QLIB_AVAILABLE, qlib_or_fallback
+from cquant.qlib_bridge._compat import QLIB_AVAILABLE
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ class BacktestBridgeResult:
     portfolio_returns: pl.DataFrame
     positions: pl.DataFrame | None = None
     fills: pl.DataFrame | None = None
-    completed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    completed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -108,7 +108,6 @@ def _run_qlib_backtest(
 ) -> BacktestBridgeResult:
     """Run backtest using Qlib's backtest framework."""
     try:
-        import qlib
         from qlib.contrib.evaluate import backtest_daily
         from qlib.contrib.strategy.signal_strategy import TopkDropoutStrategy
 
@@ -150,7 +149,7 @@ def _run_qlib_backtest(
         # Convert to Polars DataFrame
         portfolio_returns = _qlib_to_polars_returns(portfolio_metric)
 
-        run_id = f"qlib_{strategy_id}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+        run_id = f"qlib_{strategy_id}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
 
         logger.info("backtest_bridge: Qlib backtest complete, metrics=%s", metrics)
 
@@ -250,7 +249,7 @@ def _run_native_backtest(
         "win_rate": result.metrics.win_rate,
     }
 
-    run_id = f"native_{strategy_id}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+    run_id = f"native_{strategy_id}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
 
     logger.info("backtest_bridge: native backtest complete, metrics=%s", metrics)
 

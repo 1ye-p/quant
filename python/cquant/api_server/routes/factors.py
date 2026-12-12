@@ -5,18 +5,22 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import threading
 import time
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
-import re
-
 from pydantic import BaseModel, Field, field_validator
 
 from cquant.api_server.deps import CatalogDep, run_job_async
 from cquant.datahub.universe import INDEX_EXCLUSION_SQL
+
+if TYPE_CHECKING:
+    # Q1: polars 注解侧导入（各函数体内另有多处懒加载，注解原为悬空名 F821）。
+    import polars as pl
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/factors", tags=["factors"])
@@ -282,7 +286,7 @@ async def compute_ic_matrix(
 ) -> dict:
     """Submit an async multi-factor IC correlation matrix job."""
     job_id = str(uuid.uuid4())
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     catalog.execute(
         "INSERT INTO meta_factor_analytics "
         "(job_id, factor_name, feature_set_version, horizon_days, status, submitted_at) "
@@ -459,10 +463,11 @@ async def list_custom_factors(catalog: CatalogDep) -> dict:
 async def create_custom_factor(body: CustomFactorCreateBody, catalog: CatalogDep) -> dict:
     """创建自定义因子（含语法验证）。"""
     import uuid as _uuid
+
     from cquant.factorlab.factors.expression_factor import ExpressionFactor
 
     if body.expression_type == "dsl":
-        from cquant.factorlab.dsl_evaluator import compile_expression, DSLError
+        from cquant.factorlab.dsl_evaluator import DSLError, compile_expression
         try:
             compile_expression(body.expression)
         except (SyntaxError, DSLError) as e:
@@ -509,6 +514,7 @@ def _qlib_syntax_hint(expression: str) -> str:
 async def preview_custom_factor(body: CustomFactorPreviewBody, catalog: CatalogDep) -> dict:
     """预览自定义因子：用数据中最近交易日回溯 30 天的样本试算，返回前10行结果。"""
     import polars as pl
+
     from cquant.factorlab.factors.expression_factor import ExpressionFactor
 
     # Syntax-only check first (before loading sample data)
@@ -572,7 +578,7 @@ async def compute_ic_analytics(
 ) -> dict:
     """Submit an async IC/IR computation job."""
     job_id = str(uuid.uuid4())
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     catalog.execute(
         "INSERT INTO meta_factor_analytics "
         "(job_id, factor_name, feature_set_version, horizon_days, status, submitted_at) "
@@ -605,6 +611,7 @@ def _evaluate_ic_metrics(merged: pl.DataFrame, ret_name: str) -> tuple[list[dict
     """
     import numpy as np
     import polars as pl
+
     from cquant.factorlab.evaluation import FactorEvaluator
 
     # ── 路由门槛（保持收敛前口径；evaluator 默认 3/5）────────────
@@ -624,14 +631,14 @@ def _evaluate_ic_metrics(merged: pl.DataFrame, ret_name: str) -> tuple[list[dict
         # polars group_by 键在某些版本为 list/tuple (date,)
         return d[0] if isinstance(d, (tuple, list)) else d
 
-    series = [
+    series: list[dict[str, Any]] = [
         {"trade_date": str(_as_date(d)), "ic": round(float(v), 6)}
         for d, v in zip(
             ic_df["trade_date"].to_list(), ic_df["ic"].to_list()
         )
     ]
     ic_values = [s["ic"] for s in series]
-    summary = {
+    summary: dict[str, Any] = {
         "mean_ic": round(float(np.mean(ic_values)), 6) if ic_values else 0.0,
         "ir": round(float(np.mean(ic_values) / (np.std(ic_values) + 1e-12)), 4) if ic_values else 0.0,
         "hit_rate": round(float(sum(1 for v in ic_values if v > 0) / max(len(ic_values), 1)), 4),
@@ -740,8 +747,9 @@ def _evaluate_ic_metrics(merged: pl.DataFrame, ret_name: str) -> tuple[list[dict
 
 def _compute_ic(job_id: str, body: ICComputeBody, catalog: CatalogDep) -> None:
     """Background task: compute IC series for a factor."""
-    import polars as pl
     import json
+
+    import polars as pl
 
     try:
         catalog.execute(
@@ -818,7 +826,7 @@ def _compute_ic(job_id: str, body: ICComputeBody, catalog: CatalogDep) -> None:
 
         catalog.execute(
             "UPDATE meta_factor_analytics SET status = 'done', series_json = ?, summary_json = ?, completed_at = ? WHERE job_id = ?",
-            [json.dumps(series), json.dumps(summary), datetime.now(tz=timezone.utc).isoformat(), job_id],
+            [json.dumps(series), json.dumps(summary), datetime.now(tz=UTC).isoformat(), job_id],
         )
 
         # 落 IC 汇总表（供 ic-leaderboard / ic-status / ic-trend 读取）
@@ -848,15 +856,16 @@ def _compute_ic(job_id: str, body: ICComputeBody, catalog: CatalogDep) -> None:
             user_msg = f"IC 计算失败: {error_msg[:300]}"
         catalog.execute(
             "UPDATE meta_factor_analytics SET status = 'error', error_text = ?, completed_at = ? WHERE job_id = ?",
-            [user_msg, datetime.now(tz=timezone.utc).isoformat(), job_id],
+            [user_msg, datetime.now(tz=UTC).isoformat(), job_id],
         )
 
 
 def _compute_ic_matrix(job_id: str, body: ICMatrixBody, catalog: CatalogDep) -> None:
     """Background task: compute IC series for multiple factors and their correlation matrix."""
-    import polars as pl
     import json
+
     import numpy as np
+    import polars as pl
 
     try:
         catalog.execute(
@@ -914,11 +923,14 @@ def _compute_ic_matrix(job_id: str, body: ICMatrixBody, catalog: CatalogDep) -> 
         # Build aligned IC matrix (dates x factors)
         all_dates = sorted(set(d for ics in factor_ics.values() for d, _ in ics))
         factor_names = sorted(factor_ics.keys())
+        # (Q1: series 元素为 (str(dt), ic) 对 —— 键是字符串化日期，原注解正确。)
         ic_map: dict[str, dict[str, float]] = {fn: dict(ics) for fn, ics in factor_ics.items()}
 
         ic_matrix = []
-        for dt in all_dates:
-            row = [ic_map.get(fn, {}).get(dt, 0.0) for fn in factor_names]
+        # (Q1: 变量改名 —— dt 在上方 group_by 循环绑定为 tuple，此处复用同名赋 str
+        # 触发 mypy assignment；改名消除遮蔽，零行为。)
+        for d in all_dates:
+            row = [ic_map.get(fn, {}).get(d, 0.0) for fn in factor_names]
             ic_matrix.append(row)
 
         ic_array = np.array(ic_matrix)
@@ -945,7 +957,7 @@ def _compute_ic_matrix(job_id: str, body: ICMatrixBody, catalog: CatalogDep) -> 
 
         catalog.execute(
             "UPDATE meta_factor_analytics SET status = 'done', series_json = ?, summary_json = ?, completed_at = ? WHERE job_id = ?",
-            [json.dumps([]), json.dumps(summary), datetime.now(tz=timezone.utc).isoformat(), job_id],
+            [json.dumps([]), json.dumps(summary), datetime.now(tz=UTC).isoformat(), job_id],
         )
 
         # 落 IC 汇总表（每个因子一条）
@@ -965,7 +977,7 @@ def _compute_ic_matrix(job_id: str, body: ICMatrixBody, catalog: CatalogDep) -> 
         logger.exception("IC matrix job %s failed: %s", job_id, error_msg)
         catalog.execute(
             "UPDATE meta_factor_analytics SET status = 'error', error_text = ?, completed_at = ? WHERE job_id = ?",
-            [f"IC 矩阵计算失败: {error_msg[:300]}", datetime.now(tz=timezone.utc).isoformat(), job_id],
+            [f"IC 矩阵计算失败: {error_msg[:300]}", datetime.now(tz=UTC).isoformat(), job_id],
         )
 
 
@@ -1050,12 +1062,14 @@ async def compute_quintile_returns(body: QuintileRequest, catalog: CatalogDep) -
     )
 
     # Cumulative returns per quintile over time
+    # (Q1: columns= 在 polars>=1.0 全程可用（新版更名 on_columns 仍兼容旧名），
+    # 改用新名会破坏 environment.yml 下界 polars>=1.0 的老环境 —— 带码 ignore。)
     cumulative = (
         labeled
         .group_by(["trade_date", "quintile"])
         .agg(pl.col(ret_name).mean().alias("mean_ret"))
         .sort("trade_date")
-        .pivot(index="trade_date", columns="quintile", values="mean_ret")
+        .pivot(index="trade_date", columns="quintile", values="mean_ret")  # type: ignore[call-arg]
         .sort("trade_date")
     )
 
@@ -1092,12 +1106,13 @@ class FactorCorrelationRequest(BaseModel):
 @router.post("/analytics/factor-correlation")
 async def compute_factor_correlation(body: FactorCorrelationRequest, catalog: CatalogDep) -> dict:
     """计算多因子值之间的截面均值相关矩阵。"""
-    import polars as pl
 
     if len(body.factor_names) < 2:
         return {"error": "需要至少 2 个因子", "factors": [], "matrix": []}
     if len(body.factor_names) > 50:
         return {"error": "因子数量不能超过 50 个", "factors": [], "matrix": []}
+
+    import polars as pl  # Q1: pl.corr 修复所需的运行时导入
 
     start = body.start_date or "2023-01-01"
     end = body.end_date or "2025-12-31"
@@ -1115,7 +1130,8 @@ async def compute_factor_correlation(body: FactorCorrelationRequest, catalog: Ca
     if df.is_empty():
         return {"error": "无数据", "factors": body.factor_names, "matrix": []}
 
-    wide = df.pivot(index=["asset_id", "trade_date"], columns="factor_name", values="value")
+    # (Q1: 同上 —— columns= 为跨 polars>=1.0 兼容写法，带码 ignore。)
+    wide = df.pivot(index=["asset_id", "trade_date"], columns="factor_name", values="value")  # type: ignore[call-arg]
     factor_cols = [c for c in body.factor_names if c in wide.columns]
 
     matrix = []
@@ -1125,7 +1141,11 @@ async def compute_factor_correlation(body: FactorCorrelationRequest, catalog: Ca
                 corr: float | None = 1.0
             else:
                 pair = wide.select([f1, f2]).drop_nulls()
-                corr = float(pair[f1].corr(pair[f2])) if len(pair) >= 10 else None
+                # (Q1 真 bug 修复: polars.Series 无 .corr 方法（mypy attr-defined 抓出），
+                # f1≠f2 且 ≥10 观测时此处必 AttributeError → 500；改用 pl.corr 表达式。)
+                corr = (
+                    float(pair.select(pl.corr(f1, f2)).item()) if len(pair) >= 10 else None
+                )
             matrix.append({"factor_a": f1, "factor_b": f2, "correlation": corr})
 
     return {"factors": factor_cols, "matrix": matrix}
@@ -1146,14 +1166,12 @@ async def compute_quick_correlation(body: QuickCorrelationBody, catalog: Catalog
     标记 |r| > 0.7 为高相关。
     CPU-heavy computation runs in thread pool to avoid blocking the event loop.
     """
-    import asyncio
 
     return await asyncio.to_thread(_compute_correlation_sync, body, catalog)
 
 
 def _compute_correlation_sync(body: QuickCorrelationBody, catalog) -> dict:
     """Synchronous correlation computation (runs in thread pool)."""
-    import polars as pl
 
     # Auto-detect latest version if not provided
     version = body.feature_set_version
@@ -1470,7 +1488,7 @@ async def get_factor_template(template_id: str) -> dict:
 @router.get("/dsl/functions")
 async def dsl_functions() -> dict:
     """Return available DSL functions for frontend autocomplete."""
-    from cquant.factorlab.dsl_functions import get_function_descriptions, AVAILABLE_COLUMNS
+    from cquant.factorlab.dsl_functions import AVAILABLE_COLUMNS, get_function_descriptions
     return {
         "functions": get_function_descriptions(),
         "columns": sorted(AVAILABLE_COLUMNS),

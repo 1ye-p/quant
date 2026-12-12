@@ -78,7 +78,7 @@ class VibeFactor(Factor):
         3. pd.DataFrame (wide) → pl.Series (long, aligned to frame rows)
         """
         try:
-            import pandas as pd  # noqa: PLC0415
+            import pandas as pd  # noqa: PLC0415, F401  # 可用性探针：缺失时给出友好 ImportError（本体未直接使用）
         except ImportError as exc:
             raise ImportError("pandas is required for VibeFactor") from exc
 
@@ -131,8 +131,8 @@ def _wide_to_series(
     factor_name: str,
 ) -> pl.Series:
     """Convert Vibe wide result (pd.DataFrame) back to pl.Series aligned to original_frame."""
-    import pandas as pd  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
 
     if isinstance(result, pd.DataFrame):
         result_reset = result.reset_index()

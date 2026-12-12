@@ -1,5 +1,11 @@
 """Pydantic request/response schemas for the API."""
 
+from cquant.api_server.schemas.advisor import (
+    AdvisorChatRequest,
+    AdvisorChatResponse,
+    AdvisorReportRequest,
+    AdvisorReportResponse,
+)
 from cquant.api_server.schemas.common import (
     ErrorResponse,
     JobStatus,
@@ -11,12 +17,6 @@ from cquant.api_server.schemas.knowledge import (
     IngestResponseBody,
     SearchRequestBody,
     SearchResponseBody,
-)
-from cquant.api_server.schemas.advisor import (
-    AdvisorChatRequest,
-    AdvisorChatResponse,
-    AdvisorReportRequest,
-    AdvisorReportResponse,
 )
 
 __all__ = [

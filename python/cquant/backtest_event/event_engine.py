@@ -13,26 +13,28 @@ import logging
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import polars as pl
 
 from cquant.backtest_event.events import (
     BarEvent,
-    EventType,
     FillEvent,
-    OrderEvent,
     OrderIntentEvent,
     PortfolioUpdateEvent,
-    RiskDecisionEvent,
     SignalEvent,
 )
 from cquant.backtest_vector.costs import CostModel
-from cquant.backtest_vector.fill_simulator import AShareFillSimulator
 from cquant.backtest_vector.metrics import BacktestMetrics, compute_metrics
-from cquant.backtest_vector.strategy import Strategy, StrategyContext
+from cquant.backtest_vector.strategy import StrategyContext
 from cquant.core.enums import EngineType, OrderSide, RiskDecisionType
-from cquant.core.types import OrderIntent, RiskDecision, RiskSnapshot
+from cquant.core.types import OrderIntent, RiskSnapshot
 from cquant.riskguard.models import RiskContext
+
+if TYPE_CHECKING:
+    # Q1: BacktestResult 仅为注解名（run() 内已有同源懒加载导入；R0 冻结区
+    # 零行为修复 —— TYPE_CHECKING 分支运行时不执行）。
+    from cquant.backtest_vector.engine import BacktestResult
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +106,8 @@ class EventDrivenEngine:
         # Event processing state
         all_signals: list[SignalEvent] = []
         all_order_intents: list[OrderIntentEvent] = []
-        all_risk_decisions: list[RiskDecisionEvent] = []
-        all_orders: list[OrderEvent] = []
+        # (Q1/F841: all_risk_decisions / all_orders 两个累积器从未被 append/读取，
+        # 死代码删除，零行为 —— 若为未完成的功能意图见 Q1 报告移交清单。)
         all_fills: list[FillEvent] = []
         all_portfolio_updates: list[PortfolioUpdateEvent] = []
         pretrade_decisions: list[dict] = []
@@ -117,9 +119,11 @@ class EventDrivenEngine:
         peak_nav = cash
 
         # Process each trade date
-        for i, td in enumerate(trade_dates):
+        for _i, td in enumerate(trade_dates):
             # Step 1: Get bar events for this date
-            day_bars = self._get_day_bars(td, price_lookup)
+            # (Q1/F841: day_bars 结果从未被消费，冻结区严格零行为处理 —— 保留
+            # 调用语句、仅去掉赋值；bar 事件分发缺口列入 Q1 移交清单。)
+            self._get_day_bars(td, price_lookup)
 
             # Step 2: Generate signals
             ctx = StrategyContext(

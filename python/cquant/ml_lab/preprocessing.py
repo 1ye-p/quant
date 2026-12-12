@@ -10,7 +10,7 @@ Provides standalone functions that operate on Polars DataFrames with
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import polars as pl
 

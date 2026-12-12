@@ -79,3 +79,29 @@ class TestFillNullEnum:
         """exclude 仅回测策略侧（multi_factor）支持，scorer 侧 422。"""
         resp = client.post("/api/v1/scoring/run", json=_body(fill_null="exclude"))
         assert resp.status_code == 422
+
+
+class TestWinsorizeArity:
+    """Q1（mypy arg-type 定性发现的验证缺口）：winsorize 必须恰为 (lo, hi) 二元组。
+
+    此前长度 != 2 的入参会在评分器 `lo, hi = config.winsorize` 解包时抛
+    ValueError（任务期 500）；现请求期 422 显式拒绝。
+    """
+
+    def test_winsorize_single_value_422(self, client: TestClient):
+        resp = client.post("/api/v1/scoring/run", json=_body(winsorize=[0.05]))
+        assert resp.status_code == 422
+        assert "exactly 2" in resp.json()["detail"][0]["msg"]
+
+    def test_winsorize_triple_value_422(self, client: TestClient):
+        resp = client.post(
+            "/api/v1/scoring/run", json=_body(winsorize=[0.01, 0.5, 0.99])
+        )
+        assert resp.status_code == 422
+
+    def test_winsorize_pair_accepted(self, client: TestClient):
+        resp = client.post(
+            "/api/v1/scoring/run", json=_body(winsorize=[0.02, 0.98])
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "pending"

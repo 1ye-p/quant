@@ -383,7 +383,7 @@ def try_rust_engine(
     regime_desired: dict[date, float] = {}
     if spec.regime_sm is not None:
         for td in rebalance_days:
-            rr = spec.regime_sm.evaluate(td)
+            rr = spec.regime_sm.evaluate(td)  # type: ignore[attr-defined]
             regime_desired[td] = rr.position_scale
             regime_scales.append(float(rr.position_scale))
             for w in rr.warnings:

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from cquant.datahub.catalog import Catalog
@@ -137,9 +138,9 @@ def build_model_id(config: dict[str, Any], trainer_name: str) -> str:
 
 
 def persist_feature_importance(
-    artifact: "ModelArtifact",
+    artifact: ModelArtifact,
     importance: dict[str, float],
-    catalog: "Catalog",
+    catalog: Catalog,
     job_id: str = "",
 ) -> None:
     """Write feature importance scores to meta_feature_importance DuckDB table.
@@ -170,7 +171,7 @@ def persist_feature_importance(
         )
     """)
 
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     rows = [
         (artifact.model_id, job_id, artifact.trainer_name, feat, score, now)
         for feat, score in importance.items()
@@ -193,10 +194,10 @@ def persist_feature_importance(
 
 
 def persist_predictions(
-    artifact: "ModelArtifact",
-    features: "pl.DataFrame",
-    predictions: "pl.Series",
-    catalog: "Catalog",
+    artifact: ModelArtifact,
+    features: pl.DataFrame,
+    predictions: pl.Series,
+    catalog: Catalog,
     horizon: str = "5d",
     fold_id: str | None = None,
 ) -> None:

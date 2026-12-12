@@ -116,7 +116,7 @@ def _keltner_upper(
     Returns:
         Series of upper channel values.
     """
-    ema = df["close"].ewm_mean(span=ema_period, min_periods=ema_period)
+    ema = df["close"].ewm_mean(span=ema_period, min_periods=ema_period)  # type: ignore[call-arg]
     tr = true_range(df)
     atr_val = wilder_smooth(tr, atr_period)
     return (ema + multiplier * atr_val).alias("keltner_upper")
@@ -130,7 +130,7 @@ def _keltner_lower(
     multiplier: float = 2.0,
 ) -> pl.Series:
     """Keltner Channel Lower = EMA - multiplier * ATR."""
-    ema = df["close"].ewm_mean(span=ema_period, min_periods=ema_period)
+    ema = df["close"].ewm_mean(span=ema_period, min_periods=ema_period)  # type: ignore[call-arg]
     tr = true_range(df)
     atr_val = wilder_smooth(tr, atr_period)
     return (ema - multiplier * atr_val).alias("keltner_lower")

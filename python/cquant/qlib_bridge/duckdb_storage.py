@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING
 from cquant.qlib_bridge._compat import QLIB_AVAILABLE
 
 if QLIB_AVAILABLE:
-    from qlib.data.storage import CalendarStorage, FeatureStorage, InstrumentStorage
+    pass
 
 if TYPE_CHECKING:
-    from cquant.datahub.catalog import Catalog
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,11 @@ logger = logging.getLogger(__name__)
 if QLIB_AVAILABLE:
     from cquant.qlib_bridge.pg_storage import (
         QuantDBCalendarStorage as DuckDBCalendarStorage,
+    )
+    from cquant.qlib_bridge.pg_storage import (
         QuantDBFeatureStorage as DuckDBFeatureStorage,
+    )
+    from cquant.qlib_bridge.pg_storage import (
         QuantDBInstrumentStorage as DuckDBInstrumentStorage,
     )
 

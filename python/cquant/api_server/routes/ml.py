@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
@@ -19,7 +18,6 @@ router = APIRouter(prefix="/ml", tags=["ml"])
 
 
 from cquant.api_server.schemas.common import WalkForwardConfig
-
 
 # --- ML trainer whitelist (single source of truth) --------------------------
 # The execution layer (_run_ml_job) supports exactly these trainers. The UI's
@@ -175,9 +173,9 @@ async def feature_importance(run_id: str, catalog: CatalogDep) -> dict:
 
     # Fallback: extract from MLflow model artifact
     try:
-        import mlflow
-        import polars as pl
         from pathlib import Path
+
+        import mlflow
 
         mlflow.set_tracking_uri(settings.mlflow.tracking_uri)
         client = mlflow.tracking.MlflowClient()
@@ -307,7 +305,7 @@ async def submit_ml_job(
         )
 
     job_id = str(uuid.uuid4())
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
 
     catalog.execute(
         """INSERT INTO meta_ml_jobs
@@ -655,7 +653,6 @@ def _extract_feature_importance(trainer, artifact) -> dict[str, float]:
 
 def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
     """Background task: run the ML training job."""
-    now = datetime.now(tz=timezone.utc).isoformat()
     try:
         catalog.execute(
             "UPDATE meta_ml_jobs SET status = 'running' WHERE job_id = ?", [job_id]
@@ -694,7 +691,9 @@ def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
         if body.walk_forward:
             # Walk-forward training: use pipeline
             from cquant.ml_lab.pipeline import run_ml_prediction_pipeline
-            model_id = run_ml_prediction_pipeline(
+            # (Q1/F841: 返回的 model_id 未被消费 —— pipeline 自行持久化；保留调用，
+            # 裸调用形式显式声明返回值弃用，零行为。)
+            run_ml_prediction_pipeline(
                 catalog=catalog,
                 features=dataset.data,
                 target_col=body.target_name,
@@ -737,7 +736,7 @@ def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
             if mlrun is not None and hasattr(mlrun, "info"):
                 mlflow_run_id = mlrun.info.run_id
 
-        completed = datetime.now(tz=timezone.utc).isoformat()
+        completed = datetime.now(tz=UTC).isoformat()
         catalog.execute(
             "UPDATE meta_ml_jobs SET status = 'done', mlflow_run_id = ?, artifact_path = ?, completed_at = ? WHERE job_id = ?",
             [mlflow_run_id, artifact.model_path if artifact else "", completed, job_id],
@@ -746,5 +745,5 @@ def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
         logger.exception("ML job %s failed: %s", job_id, exc)
         catalog.execute(
             "UPDATE meta_ml_jobs SET status = 'error', error_text = ?, completed_at = ? WHERE job_id = ?",
-            [str(exc), datetime.now(tz=timezone.utc).isoformat(), job_id],
+            [str(exc), datetime.now(tz=UTC).isoformat(), job_id],
         )

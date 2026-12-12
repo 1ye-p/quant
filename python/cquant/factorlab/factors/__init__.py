@@ -1,66 +1,87 @@
 """Built-in factors: momentum, volatility, turnover, technical, value, quality, growth, size."""
 
-from cquant.factorlab.factors.kbar import (
-    KMID, KLEN, KMID2, KUP, KUP2, KLOW, KLOW2, KSFT, KSFT2, KBAR_FACTORS,
-)
-from cquant.factorlab.factors.alpha158_rolling import (
-    ROC5, ROC10, ROC20, ROC30,
-    MA5, MA10, MA20, MA30,
-    STD5, STD10, STD20, STD30,
-    MAX5, MAX20, MIN5, MIN20,
-    ALPHA158_ROLLING_FACTORS,
-)
 from cquant.factorlab.factors.alpha158 import ALPHA158_FACTORS
+from cquant.factorlab.factors.alpha158_rolling import (
+    ALPHA158_ROLLING_FACTORS,
+    MA5,
+    MA10,
+    MA20,
+    MA30,
+    MAX5,
+    MAX20,
+    MIN5,
+    MIN20,
+    ROC5,
+    ROC10,
+    ROC20,
+    ROC30,
+    STD5,
+    STD10,
+    STD20,
+    STD30,
+)
+from cquant.factorlab.factors.dividend import (
+    DIVIDEND_FACTORS,
+    DividendMomentum,
+    DividendYield12M,
+)
+from cquant.factorlab.factors.growth import (
+    EarningsGrowth,
+    RevenueGrowth,
+)
+from cquant.factorlab.factors.kbar import (
+    KBAR_FACTORS,
+    KLEN,
+    KLOW,
+    KLOW2,
+    KMID,
+    KMID2,
+    KSFT,
+    KSFT2,
+    KUP,
+    KUP2,
+)
 from cquant.factorlab.factors.momentum import (
+    Momentum12_1,
     Return1d,
     Return5d,
     Return20d,
     Return60d,
     Return120d,
     Return240d,
-    Momentum12_1,
+)
+from cquant.factorlab.factors.quality import (
+    ROA,
+    ROE,
+    GrossMargin,
+)
+from cquant.factorlab.factors.size import (
+    LogMarketCap,
+    MarketCap,
+)
+from cquant.factorlab.factors.technical import (
+    BollingerBandWidth20d,
+    MA20dRatio,
+    PriceHigh20dRatio,
+    RSI14d,
+    ZscoreClose60d,
+)
+from cquant.factorlab.factors.turnover import (
+    AmountRatio5d,
+    TurnoverRate20d,
+    VolumeRatio5d,
+)
+from cquant.factorlab.factors.value import (
+    PB,
+    PETTM,
+    DividendYield,
 )
 from cquant.factorlab.factors.volatility import (
+    DownsideVol20d,
+    MaxDrawdown20d,
     Vol20d,
     Vol60d,
     Vol120d,
-    DownsideVol20d,
-    MaxDrawdown20d,
-)
-from cquant.factorlab.factors.turnover import (
-    TurnoverRate20d,
-    VolumeRatio5d,
-    AmountRatio5d,
-)
-from cquant.factorlab.factors.technical import (
-    ZscoreClose60d,
-    MA20dRatio,
-    RSI14d,
-    BollingerBandWidth20d,
-    PriceHigh20dRatio,
-)
-from cquant.factorlab.factors.value import (
-    PETTM,
-    PB,
-    DividendYield,
-)
-from cquant.factorlab.factors.quality import (
-    ROE,
-    ROA,
-    GrossMargin,
-)
-from cquant.factorlab.factors.growth import (
-    RevenueGrowth,
-    EarningsGrowth,
-)
-from cquant.factorlab.factors.size import (
-    MarketCap,
-    LogMarketCap,
-)
-from cquant.factorlab.factors.dividend import (
-    DividendYield12M,
-    DividendMomentum,
-    DIVIDEND_FACTORS,
 )
 
 BUILTIN_FACTORS = [
@@ -121,6 +142,7 @@ __all__ = [
 
 # ── Vibe-Trading 因子 zoo（仅在 Vibe-Trading submodule 可用时注册）────────────
 import logging as _vibe_logging
+
 from cquant.vibe_bridge._compat import VIBE_AVAILABLE as _VIBE_AVAILABLE
 
 _VIBE_ZOOS = ("qlib158", "alpha101", "gtja191")

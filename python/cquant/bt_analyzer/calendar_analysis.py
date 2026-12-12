@@ -272,7 +272,7 @@ class CalendarAnalyzer:
 
         # For each year-month, mark last 3 rows as month-end
         month_end_flags = []
-        for (y, m), group in df_sorted.group_by(["y", "m"]):
+        for (_y, _m), group in df_sorted.group_by(["y", "m"]):
             n = len(group)
             for i, row in enumerate(group.iter_rows(named=True)):
                 month_end_flags.append({
@@ -447,7 +447,7 @@ class CalendarAnalyzer:
                     for i in range(start_idx, idx + 1):
                         td = sorted_trading_dates[i]
                         # Look up the return for this date from df
-                        ret_rows = df.filter(pl.col("dt") == td).select("ret").to_list()
+                        ret_rows = df.filter(pl.col("dt") == td).select("ret").to_list()  # type: ignore[attr-defined]
                         if ret_rows:
                             pre_day_returns[n].append(ret_rows[0][0])
 

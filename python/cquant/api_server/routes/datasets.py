@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any, cast
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel
@@ -57,7 +58,6 @@ async def get_dataset_quality(
     sample_assets: int = 20,
 ) -> dict:
     """返回数据集的数据质量报告。"""
-    import polars as pl
 
     has_version_col = False
     if version:
@@ -83,7 +83,8 @@ async def get_dataset_quality(
         from datetime import date as _date
         anchor = _date.today()
     anchor_30 = str(anchor)[:10]
-    from datetime import datetime as _dt, timedelta as _td
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
     a30 = (_dt.strptime(anchor_30, "%Y-%m-%d") - _td(days=30)).strftime("%Y-%m-%d")
     a90 = (_dt.strptime(anchor_30, "%Y-%m-%d") - _td(days=90)).strftime("%Y-%m-%d")
 
@@ -169,7 +170,7 @@ async def get_dataset_quality(
 @router.get("/universes")
 async def list_universes(catalog: CatalogDep) -> dict:
     """列出可用的股票池。"""
-    predefined = [
+    predefined: list[dict[str, Any]] = [  # Q1: idx_* 条目会追加 bool/int 字段（data_available/asset_count）
         {"id": "all", "name": "全部股票", "description": "不限制股票池"},
         {"id": "sse", "name": "沪市主板", "description": "仅上海证券交易所主板"},
         {"id": "szse", "name": "深市主板", "description": "仅深圳证券交易所主板"},
@@ -284,7 +285,11 @@ async def get_schedule_status(catalog: CatalogDep) -> dict:
 @router.post("/schedule/trigger")
 async def trigger_ingest(background_tasks: BackgroundTasks, catalog: CatalogDep) -> dict:
     """手动触发一次增量摄取。"""
-    from cquant.api_server.data_scheduler import run_incremental_ingest, get_scheduler_state, mark_scheduler_running
+    from cquant.api_server.data_scheduler import (
+        get_scheduler_state,
+        mark_scheduler_running,
+        run_incremental_ingest,
+    )
     if get_scheduler_state().get("last_status") == "running":
         return {"status": "already_running"}
     # Set running BEFORE enqueuing to prevent TOCTOU race on concurrent requests
@@ -913,10 +918,12 @@ async def get_anomalies(version_id: str, catalog: CatalogDep, limit: int = 20) -
 
 import json
 import os
+import re as _re
 import tempfile
 from pathlib import Path
 
 from fastapi import File, Form, UploadFile
+from pydantic import BaseModel
 
 from cquant.datahub.pipelines.external_indicator_importer import (
     ExternalIndicatorImporter,
@@ -930,9 +937,6 @@ from cquant.datahub.pipelines.indicator_catalog import (
     list_catalog,
     upsert_catalog_entry,
 )
-from pydantic import BaseModel
-
-import re as _re
 
 
 class CatalogPatchBody(BaseModel):
@@ -1075,7 +1079,8 @@ async def patch_external_indicator_catalog_entry(
         ),
     )
     # 与 create/GET 一致：回显前脱敏 source_config（含 token 等敏感值）
-    return _redact_source_config(get_catalog_entry(catalog, indicator_key))
+    # (Q1: 条目刚在本请求内创建，get_catalog_entry 的 None 分支不可达 —— cast 声明不变式。)
+    return _redact_source_config(cast(dict, get_catalog_entry(catalog, indicator_key)))
 
 
 @router.delete("/external-indicators/catalog/{indicator_key}")
@@ -1112,11 +1117,17 @@ from pydantic import ValidationError as _ValidationError  # noqa: E402
 
 from cquant.datahub.pipelines.indicator_sources.http_config import (  # noqa: E402
     CustomHTTPConfig,
+)
+from cquant.datahub.pipelines.indicator_sources.http_config import (
     redact_config as _redact_config,
 )
 from cquant.datahub.pipelines.indicator_sources.http_guard import (  # noqa: E402
     GuardError as _GuardError,
+)
+from cquant.datahub.pipelines.indicator_sources.http_guard import (
     guarded_fetch as _guarded_fetch,
+)
+from cquant.datahub.pipelines.indicator_sources.http_guard import (
     validate_url as _validate_url,
 )
 
@@ -1271,7 +1282,7 @@ def create_external_indicator_catalog_entry(
             enabled=True,
         ),
     )
-    return _redact_source_config(get_catalog_entry(catalog, body.indicator_key))
+    return _redact_source_config(cast(dict, get_catalog_entry(catalog, body.indicator_key)))
 
 
 class CustomHTTPTestBody(BaseModel):
@@ -1337,7 +1348,7 @@ async def _save_upload(file: UploadFile) -> Path:
 
 
 @router.post("/external-indicators/preview")
-async def preview_external_indicators_csv(file: UploadFile = File(...)) -> dict:
+async def preview_external_indicators_csv(file: UploadFile = File(...)) -> dict:  # noqa: B008  # FastAPI 文件上传：File(...) 置于默认值是框架标准用法
     """上传 CSV 预览：返回列名与前 10 行，供导入向导做列映射。"""
     path = await _save_upload(file)
     try:
@@ -1351,7 +1362,7 @@ async def preview_external_indicators_csv(file: UploadFile = File(...)) -> dict:
 @router.post("/external-indicators/import")
 async def import_external_indicators(
     catalog: CatalogDep,
-    file: UploadFile = File(...),
+    file: UploadFile = File(...),  # noqa: B008  # FastAPI 文件上传：File(...) 置于默认值是框架标准用法
     config: str = Form(...),
 ) -> dict:
     """导入外部指标 CSV 到 silver_external_indicators。
@@ -1390,11 +1401,16 @@ async def import_external_indicators(
 
 # ── Builtin indicator registry (P2-1) ────────────────────────────────────────
 
-from datetime import date as _date, timedelta as _timedelta
+from datetime import date as _date
+from datetime import timedelta as _timedelta
 
 from cquant.datahub.pipelines.indicator_sources.builtin_registry import (
     BUILTIN_BY_KEY as _BUILTIN_BY_KEY,
+)
+from cquant.datahub.pipelines.indicator_sources.builtin_registry import (
     BUILTIN_CATALOG as _BUILTIN_CATALOG,
+)
+from cquant.datahub.pipelines.indicator_sources.builtin_registry import (
     source_ready as _source_ready,
 )
 
@@ -1502,12 +1518,13 @@ def enable_builtin_indicator(
     backfill = _run_builtin_backfill(catalog, indicator_key)
     _invalidate_factor_catalog_caches()
     entry = get_catalog_entry(catalog, indicator_key)
-    return {**entry, "backfill": backfill}
+    return {**cast(dict, entry), "backfill": backfill}  # Q1: 同上，刚创建的条目非 None
 
 
 # ── 手动刷新 + 运行历史（P2-4）───────────────────────────────────────────────
 
-from datetime import datetime as _datetime, timezone as _timezone  # noqa: E402
+from datetime import UTC
+from datetime import datetime as _datetime  # noqa: E402
 
 #: refresh_log 中 status='running' 且 started_at 超过该时长的视为陈旧
 #: （进程中断未落 finished_at）→ 渲染层标注 interrupted，不改库
@@ -1547,7 +1564,9 @@ def refresh_external_indicators(
         catalog, keys=payload.keys, backfill=payload.backfill, trigger="manual"
     )
     _invalidate_factor_catalog_caches()
-    return summary.as_dict() if hasattr(summary, "as_dict") else summary
+    # (Q1: hasattr 两支运行时皆产出 dict —— RefreshSummary.as_dict() / 已是 dict，
+    # mypy 无法经 hasattr 收窄，带码 ignore。)
+    return summary.as_dict() if hasattr(summary, "as_dict") else summary  # type: ignore[return-value]
 
 
 @router.get("/external-indicators/runs")
@@ -1571,7 +1590,7 @@ def list_external_indicator_runs(
     sql += " ORDER BY started_at DESC, run_id DESC LIMIT ?"
     params.append(limit)
 
-    now = _datetime.now(_timezone.utc)
+    now = _datetime.now(UTC)
     items = []
     for r in catalog.query(sql, params).rows(named=True):
         d = dict(r)
@@ -1579,7 +1598,7 @@ def list_external_indicator_runs(
         if isinstance(started, str):
             started = _datetime.fromisoformat(started)
         if started is not None and started.tzinfo is None:
-            started = started.replace(tzinfo=_timezone.utc)
+            started = started.replace(tzinfo=UTC)
         d["interrupted"] = bool(
             d.get("status") == "running"
             and started is not None

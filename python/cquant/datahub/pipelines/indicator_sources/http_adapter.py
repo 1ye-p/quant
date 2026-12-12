@@ -36,7 +36,7 @@ def _parse_trade_date(raw: object) -> date:
     if isinstance(raw, datetime):
         return raw.date()
     if isinstance(raw, date):
-        return raw.date()
+        return raw.date()  # type: ignore[attr-defined]
     if isinstance(raw, str):
         s = raw.strip()
         if len(s) == 8 and s.isdigit():  # '20250601'

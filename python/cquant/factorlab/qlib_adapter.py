@@ -33,7 +33,7 @@ class DuckDBToQlibAdapter:
         )
     """
 
-    def __init__(self, catalog: "Catalog") -> None:
+    def __init__(self, catalog: Catalog) -> None:
         self._catalog = catalog
 
     def load_prices(
@@ -103,7 +103,6 @@ class DuckDBToQlibAdapter:
         -------
         pandas DataFrame，MultiIndex (datetime, instrument)，每因子一列。
         """
-        import polars as pl
 
         conditions = ["feature_set_version = ?"]
         params: list = [feature_set_version]

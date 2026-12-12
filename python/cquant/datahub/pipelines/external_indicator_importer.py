@@ -307,7 +307,7 @@ class ExternalIndicatorImporter:
             except Exception:
                 pass
         # available_date
-        available_date = self._available_date(trade_date, config.available_date_rule)
+        available_date = self._available_date(trade_date, config.available_date_rule)  # type: ignore[arg-type]
         return (config.source, config.indicator_key, asset_id, trade_date, value, available_date)
 
     def _available_date(self, trade_date: date, rule: str) -> date:

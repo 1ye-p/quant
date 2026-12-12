@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
@@ -10,9 +9,9 @@ from cquant.ai_advisor.providers.base import (
     LLMProvider,
     Message,
     ModelResponse,
+    _unavailable,
     normalize_messages,
     run_sync_response,
-    _unavailable,
 )
 
 logger = logging.getLogger(__name__)

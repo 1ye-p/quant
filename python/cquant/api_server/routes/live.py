@@ -12,7 +12,7 @@ import json
 import logging
 import pathlib
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -108,7 +108,7 @@ async def get_quotes(symbols: str = "") -> dict[str, Any]:
     return {
         "items": {s: q.to_dict() for s, q in quotes.items()},
         "count": len(quotes),
-        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "timestamp": datetime.now(tz=UTC).isoformat(),
     }
 
 
@@ -126,7 +126,7 @@ async def get_market_snapshot(limit: int = Query(20, ge=1, le=200)) -> dict[str,
     return {
         "items": {s: q.to_dict() for s, q in quotes.items()},
         "count": len(quotes),
-        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "timestamp": datetime.now(tz=UTC).isoformat(),
     }
 
 
@@ -164,7 +164,7 @@ async def live_stream(
 
                 data = {
                     "type": "quotes",
-                    "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+                    "timestamp": datetime.now(tz=UTC).isoformat(),
                     "items": {s: q.to_dict() for s, q in quotes.items()},
                 }
                 yield f"data: {json.dumps(data)}\n\n"
@@ -352,7 +352,7 @@ async def deploy_strategy(body: DeployRequest, catalog: CatalogDep) -> dict:
         raise HTTPException(status_code=409, detail="This backtest run is already deployed and active")
 
     live_id = f"live_{_uuid.uuid4().hex[:10]}"
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     catalog.execute(
         "INSERT INTO meta_live_strategies "
         "(live_id, backtest_run_id, strategy_id, initial_cash, risk_mode, status, deployed_at) "
@@ -382,7 +382,7 @@ async def stop_live_strategy(live_id: str, catalog: CatalogDep) -> dict:
         raise HTTPException(status_code=409, detail="Strategy is not active")
     catalog.execute(
         "UPDATE meta_live_strategies SET status = 'stopped', stopped_at = ? WHERE live_id = ?",
-        [datetime.now(tz=timezone.utc).isoformat(), live_id],
+        [datetime.now(tz=UTC).isoformat(), live_id],
     )
     return {"live_id": live_id, "status": "stopped"}
 
@@ -487,7 +487,7 @@ async def activate_kill_switch(
     """
     global _kill_switch_active, _kill_switch_activated_at
     _kill_switch_active = True
-    _kill_switch_activated_at = datetime.now(tz=timezone.utc).isoformat()
+    _kill_switch_activated_at = datetime.now(tz=UTC).isoformat()
 
     results = {
         "strategies_stopped": 0,
@@ -498,7 +498,7 @@ async def activate_kill_switch(
     _ensure_live_table(catalog)
 
     # 1. Stop all active strategies
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     catalog.execute(
         "UPDATE meta_live_strategies SET status = 'killed', stopped_at = ? "
         "WHERE status = 'active'",

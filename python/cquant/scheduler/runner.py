@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Callable
 
-from cquant.scheduler.scheduler import ScheduleConfig, StrategyScheduler
+from cquant.scheduler.scheduler import StrategyScheduler
 
 logger = logging.getLogger(__name__)
 

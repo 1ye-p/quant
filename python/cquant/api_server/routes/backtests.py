@@ -9,10 +9,9 @@ import logging
 import math
 import pathlib
 import re
-import time
 import uuid
-from datetime import date, datetime, timezone
-from typing import Literal
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -26,8 +25,12 @@ from cquant.api_server.deps import (
     run_job_async,
     set_job_stage,
 )
-from cquant.core.jobs import JobCancelledError
 from cquant.backtest_vector.sensitivity import GridSearchSensitivity
+from cquant.core.jobs import JobCancelledError
+
+if TYPE_CHECKING:
+    # Q1: pandas 仅用于个别函数的懒加载与注解（原引号注解触发 F821）。
+    import pandas as pd
 
 _ARTIFACTS_BASE = pathlib.Path("data/backtest_artifacts").resolve()
 _UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
@@ -60,7 +63,7 @@ def _html_to_pdf(html_bytes: bytes) -> bytes | None:
 
     # Try playwright (synchronous API)
     try:
-        from playwright.sync_api import sync_playwright  # type: ignore[import-untyped]
+        from playwright.sync_api import sync_playwright
 
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
@@ -161,7 +164,7 @@ def _ensure_schema_extensions(catalog) -> None:
 def _save_job(catalog, job_id: str, job_type: str, status: str,
               run_id: str | None = None, error: str | None = None) -> None:
     """Insert or update a job record in DuckDB. Preserves created_at on updates."""
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     try:
         catalog.execute(
             "INSERT INTO _api_jobs "
@@ -242,7 +245,7 @@ class MLTrainConfig(BaseModel):
     model_params: dict | None = None  # hyperparameter overrides
 
 
-def _benchmark_source_tag(body: "BacktestCreateBody") -> str:
+def _benchmark_source_tag(body: BacktestCreateBody) -> str:
     """S1-T2: 基准来源留痕（仿 risk_source 模式）。
 
     - ``default``  —— 请求未传该字段，Body 默认回落 SSE:000300
@@ -644,8 +647,9 @@ async def create_backtest(
                 status_code=400,
                 detail="dsl_spec is required for DSL strategy (in request body or saved strategy config).",
             )
-        from cquant.strategy_dsl.schema import StrategyDSL
         from pydantic import ValidationError as PydanticValidationError
+
+        from cquant.strategy_dsl.schema import StrategyDSL
         try:
             StrategyDSL.from_dict(dsl_spec)
         except PydanticValidationError as e:
@@ -729,7 +733,7 @@ async def create_backtest(
                 model_params=ml_config.model_params,
             )
             logger.info("One-click ML training completed: model_id=%s", model_version)
-        except Exception as exc:
+        except Exception:
             logger.exception("One-click ML training failed")
             raise HTTPException(
                 status_code=500,
@@ -1098,7 +1102,9 @@ async def create_backtest(
             try:
                 set_job_stage(job_id, "analyzing")
                 from cquant.bt_analyzer.run import (
-                    AnalysisRunner, AnalysisRunSpec, load_result,
+                    AnalysisRunner,
+                    AnalysisRunSpec,
+                    load_result,
                 )
                 runner = AnalysisRunner(catalog)
                 runner.run(
@@ -1128,7 +1134,7 @@ async def create_backtest(
             _save_job(catalog, job_id, "backtest", "failed", error=f"Backtest failed: {str(exc)[:200]}")
 
     background_tasks.add_task(run_job_async, _run_job, job_id=job_id, job_type="backtest", catalog=catalog)
-    resp = {"job_id": job_id, "strategy_id": body.strategy_id, "status": "running", "warning": scoring_date_warning}
+    resp: dict[str, Any] = {"job_id": job_id, "strategy_id": body.strategy_id, "status": "running", "warning": scoring_date_warning}
     # P3-6: warnings 仅在 dsl_spec 含 regime 段时出现（可能为空列表）；
     # 非 DSL / 无 regime 创建路径响应零变化。
     if has_regime:
@@ -1237,7 +1243,11 @@ async def list_backtests(
         # Sort non-null by metric value; nulls always last regardless of direction
         non_null = [r for r in all_runs if _metric_vals.get(r["run_id"]) is not None]
         nulls = [r for r in all_runs if _metric_vals.get(r["run_id"]) is None]
-        non_null.sort(key=lambda r: _metric_vals[r["run_id"]], reverse=reverse)
+        # (Q1: non_null 已过滤 None —— mypy 无法跨 dict.get 收窄，ignore 带码。)
+        non_null.sort(
+            key=lambda r: _metric_vals[r["run_id"]],  # type: ignore[return-value, arg-type]
+            reverse=reverse,
+        )
         all_runs = non_null + nulls
 
         items = all_runs[offset: offset + limit]
@@ -1391,7 +1401,8 @@ async def statistical_test(
     if returns_df.is_empty():
         raise HTTPException(status_code=404, detail="No return data found for provided backtest IDs")
 
-    returns_by_run: dict[str, np.ndarray] = {}
+    # Q1: 注解修正 —— 值先聚合为 list[float]（下方才转 np.ndarray，原注解颠倒）。
+    returns_by_run: dict[str, list[float]] = {}
     for row in returns_df.to_dicts():
         returns_by_run.setdefault(row["run_id"], []).append(float(row["portfolio_return"]))
 
@@ -1594,7 +1605,9 @@ async def trigger_analysis(
         set_job_stage(job_id, "analyzing")
         try:
             from cquant.bt_analyzer.run import (
-                AnalysisRunner, AnalysisRunSpec, load_result,
+                AnalysisRunner,
+                AnalysisRunSpec,
+                load_result,
             )
             # Reconstruct the BacktestResult from persisted artifacts and pass
             # it separately from the AnalysisRunSpec — the runner signature is
@@ -1617,8 +1630,8 @@ async def trigger_analysis(
     return {"job_id": job_id, "run_id": run_id, "status": "running"}
 
 
-@router.get("/{run_id}/analysis")
-async def get_backtest_analysis(run_id: str, catalog: CatalogDep) -> dict:
+@router.get("/{run_id}/analysis", response_model=None)
+async def get_backtest_analysis(run_id: str, catalog: CatalogDep) -> dict | JSONResponse:
     """Get post-backtest analysis report for a run."""
     df = catalog.query(
         "SELECT * FROM gold_bt_analysis_runs WHERE backtest_run_id = ? "
@@ -1630,8 +1643,8 @@ async def get_backtest_analysis(run_id: str, catalog: CatalogDep) -> dict:
     return df.to_dicts()[0]
 
 
-@router.get("/{run_id}/attribution")
-async def get_backtest_attribution(run_id: str, catalog: CatalogDep) -> dict:
+@router.get("/{run_id}/attribution", response_model=None)
+async def get_backtest_attribution(run_id: str, catalog: CatalogDep) -> dict | JSONResponse:
     """Get Brinson attribution for the latest analysis run of a backtest.
 
     三态 404（body 为 ``{"reason": ...}``，按判定顺序逐级）：
@@ -1713,14 +1726,14 @@ async def get_backtest_attribution(run_id: str, catalog: CatalogDep) -> dict:
 _SIGNAL_DETAIL_STRATEGY_TYPES = {"DSL", "MultiFactor"}
 
 
-@router.get("/{run_id}/signals")
+@router.get("/{run_id}/signals", response_model=None)
 async def get_backtest_signals(
     run_id: str,
     catalog: CatalogDep,
     date: str | None = Query(default=None),
     page: int = Query(default=0, ge=0),
     page_size: int = Query(default=50, ge=1, le=500),
-) -> dict:
+) -> dict | JSONResponse:
     """Get per-rebalance signal details for a backtest run (B2).
 
     双语义（``date`` 参数二态）：
@@ -1820,13 +1833,13 @@ async def get_backtest_signals(
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
-@router.get("/{run_id}/positions-series")
+@router.get("/{run_id}/positions-series", response_model=None)
 async def get_backtest_positions_series(
     run_id: str,
     catalog: CatalogDep,
     metric: str = Query(default="weight", pattern="^(weight|industry)$"),
     top_n: int = Query(default=10, ge=1, le=50),
-) -> dict:
+) -> dict | JSONResponse:
     """Get point-in-time positions as a date-ordered series for charting (B4b).
 
     双 metric 形态（trade_date 升序）：
@@ -2013,8 +2026,8 @@ async def get_regime_timeline(run_id: str, catalog: CatalogDep) -> dict:
 
     regime_path = pathlib.Path("data/backtest_artifacts") / f"{run_id}_regime.parquet"
     dates: list[str] = []
-    scales: list[float] = []
-    actual_scales: list[float] = []
+    scales: list[float | None] = []  # Q1: parquet 列可空（comp 显式产生 None）
+    actual_scales: list[float | None] = []
     if regime_path.exists():
         try:
             import polars as pl
@@ -2094,9 +2107,13 @@ async def get_regime_timeline(run_id: str, catalog: CatalogDep) -> dict:
     except Exception as e:
         logger.warning("Failed to load benchmark for regime timeline %s: %s", run_id, e)
 
-    intervals = build_regime_intervals(dates, scales, nav_values)
+    # (Q1: 冻结区 regime_timeline 签名为 list[float]；desired_scale 为可空列，
+    # None 进入区间合并语义需领域裁决 —— Q1 移交清单 #M1，先带码 ignore。)
+    intervals = build_regime_intervals(dates, scales, nav_values)  # type: ignore[arg-type]
     cycles = count_cycles(intervals)
-    contribution = compute_contribution(dates, scales, portfolio_returns, benchmark_returns)
+    contribution = compute_contribution(
+        dates, scales, portfolio_returns, benchmark_returns  # type: ignore[arg-type]
+    )
 
     return {
         "run_id": run_id,
@@ -2158,13 +2175,12 @@ async def get_return_distribution(
     }
 
 
-def _fetch_position_prices(catalog, run_id: str) -> tuple[list[str], "pd.DataFrame"]:
+def _fetch_position_prices(catalog, run_id: str) -> tuple[list[str], pd.DataFrame]:
     """Fetch asset IDs and price data for a backtest run.
 
     Returns (asset_ids, pandas DataFrame with trade_date, asset_id, close).
     Raises HTTPException on missing data.
     """
-    import pandas as pd
 
     pos_df = catalog.query(
         "SELECT DISTINCT asset_id FROM gold_positions WHERE run_id = ?",
@@ -2419,10 +2435,11 @@ def _compute_implementation_shortfall(catalog, run_id: str) -> dict:
     pf = pl.DataFrame(per_fill)
 
     # Weighted average IS by notional
+    # (Q1: notional 为 Decimal 单元格列与 float 混算 —— polars 运行时正常，stub 精度不足，带码 ignore。)
     total_notional = float(pf["notional"].sum())
-    total_is_bps = float((pf["is_bps"] * pf["notional"]).sum() / total_notional) if total_notional > 0 else 0.0
-    total_delay_bps = float((pf["delay_bps"] * pf["notional"]).sum() / total_notional) if total_notional > 0 else 0.0
-    total_trading_bps = float((pf["trading_bps"] * pf["notional"]).sum() / total_notional) if total_notional > 0 else 0.0
+    total_is_bps = float((pf["is_bps"] * pf["notional"]).sum() / total_notional) if total_notional > 0 else 0.0  # type: ignore[operator]
+    total_delay_bps = float((pf["delay_bps"] * pf["notional"]).sum() / total_notional) if total_notional > 0 else 0.0  # type: ignore[operator]
+    total_trading_bps = float((pf["trading_bps"] * pf["notional"]).sum() / total_notional) if total_notional > 0 else 0.0  # type: ignore[operator]
 
     # By asset
     by_asset_df = pf.group_by("asset_id").agg([
@@ -2809,7 +2826,7 @@ def _tca_pie_svg(tca: dict, width: int = 400, height: int = 300) -> str:
 
     # Draw pie slices
     angle = -math.pi / 2  # start from top
-    for label, val, color in slices:
+    for _label, val, color in slices:
         if val <= 0:
             continue
         frac = val / total
@@ -2865,6 +2882,7 @@ async def export_backtest_report(
     支持 format=html（默认）和 format=pdf。
     """
     from datetime import datetime as dt
+
     from jinja2 import Environment, FileSystemLoader, select_autoescape
 
     if format not in ("html", "pdf"):
@@ -2971,7 +2989,7 @@ async def export_backtest_report(
     drawdown_series: list[dict] = []
     if nav_dates and nav_values:
         peak = nav_values[0]
-        for i, (d, v) in enumerate(zip(nav_dates, nav_values)):
+        for _i, (d, v) in enumerate(zip(nav_dates, nav_values)):
             peak = max(peak, v)
             dd = (v - peak) / peak if peak > 0 else 0.0
             drawdown_series.append({"trade_date": d, "drawdown": dd})
@@ -3166,6 +3184,7 @@ async def get_tearsheet(run_id: str, catalog: CatalogDep) -> dict:
     net_nav: list[dict] = []
     try:
         from pathlib import Path
+
         import polars as _pl
         net_path = Path("data/backtest_artifacts") / f"{run_id}_net_returns.parquet"
         if net_path.exists():
@@ -4002,7 +4021,6 @@ class _SuiteSensitivity(GridSearchSensitivity):
 
 def _cv(values: list[float]) -> float:
     """变异系数 std/|mean|（mean≈0 且 std≈0 时返回 0，否则 inf）。"""
-    import math as _math
     import statistics as _stats
 
     if len(values) < 2:
@@ -4038,7 +4056,9 @@ def _execute_validation_suite(catalog, run_id: str, job_id: str | None = None) -
     使取消/超时在敏感性重跑的引擎检查点即时生效。
     """
     from cquant.bt_analyzer.run import (
-        AnalysisRunner, AnalysisRunSpec, load_result,
+        AnalysisRunner,
+        AnalysisRunSpec,
+        load_result,
     )
 
     result = load_result(run_id, catalog)  # 产物缺失 → 整个套件 failed
@@ -4339,7 +4359,7 @@ async def run_validation_suite(
             _ensure_validation_table(catalog)
             outcome = _execute_validation_suite(catalog, run_id, job_id=job_id)
             suite_id = str(uuid.uuid4())
-            created = datetime.now(tz=timezone.utc).isoformat()
+            created = datetime.now(tz=UTC).isoformat()
             catalog.execute(
                 "INSERT INTO gold_validation_suites "
                 "(suite_id, run_id, psr, dsr, checklist_json, steps_json, created_at) "
@@ -4541,9 +4561,9 @@ def _invoke_report_writer(context_md: str, meta: dict) -> str:
     """
 
     async def _run() -> str:
-        from cquant.api_server.routes.advisor import _build_provider
         from cquant.ai_advisor import SafetyPolicy
         from cquant.ai_advisor.agents import ReportWriterAgent
+        from cquant.api_server.routes.advisor import _build_provider
 
         agent = ReportWriterAgent(_build_provider(), SafetyPolicy(), max_tokens=3072)
         turn = await agent.act(
@@ -4671,7 +4691,7 @@ async def generate_research_report(
             catalog.execute(
                 "INSERT INTO gold_research_reports (report_id, run_id, content_md, created_at) "
                 "VALUES (?, ?, ?, ?)",
-                [report_id, run_id, content_md, datetime.now(tz=timezone.utc).isoformat()],
+                [report_id, run_id, content_md, datetime.now(tz=UTC).isoformat()],
             )
             if not _mirror_report_to_knowledge_base(kb, report_id, run_id, content_md):
                 logger.warning("Report %s persisted to DuckDB only (KB mirror failed)", report_id)
@@ -4710,8 +4730,9 @@ async def get_research_report(run_id: str, catalog: CatalogDep) -> dict:
 @router.get("/{run_id}/calendar-analysis")
 async def get_calendar_analysis(run_id: str, catalog: CatalogDep):
     """Calendar effect analysis for a backtest run (month, weekday, month-end)."""
-    from cquant.bt_analyzer.calendar_analysis import CalendarAnalyzer
     import polars as pl
+
+    from cquant.bt_analyzer.calendar_analysis import CalendarAnalyzer
 
     metrics_path = _safe_metrics_path(run_id)
     if metrics_path is None:
@@ -4749,8 +4770,8 @@ async def get_calendar_analysis(run_id: str, catalog: CatalogDep):
 @router.get("/{run_id}/trade-analysis")
 async def get_trade_analysis(run_id: str, catalog: CatalogDep):
     """Trade-level analysis: holding periods, win/loss streaks, profit factor."""
+
     from cquant.bt_analyzer.trade_analysis import TradeAnalyzer
-    import polars as pl
 
     metrics_path = _safe_metrics_path(run_id)
     if metrics_path is None:

@@ -26,12 +26,12 @@ def _get_builtin_strategies() -> dict[str, type[Strategy]]:
     """Lazy-load built-in strategy classes."""
     if not _BUILTIN_STRATEGIES:
         from cquant.backtest_vector.run import StaticTopNStrategy
-        from cquant.backtest_vector.strategies.ml_strategy import MLModelStrategy
         from cquant.backtest_vector.strategies.combo import CompositeStrategy
-        from cquant.backtest_vector.strategies.market_neutral import MarketNeutralStrategy
-        from cquant.backtest_vector.strategies.sector_rotation import SectorRotationStrategy
         from cquant.backtest_vector.strategies.custom_weight_strategy import CustomWeightStrategy
+        from cquant.backtest_vector.strategies.market_neutral import MarketNeutralStrategy
+        from cquant.backtest_vector.strategies.ml_strategy import MLModelStrategy
         from cquant.backtest_vector.strategies.multi_factor import MultiFactorStrategy
+        from cquant.backtest_vector.strategies.sector_rotation import SectorRotationStrategy
 
         _BUILTIN_STRATEGIES.update({
             "StaticTopN": StaticTopNStrategy,
@@ -47,7 +47,7 @@ def _get_builtin_strategies() -> dict[str, type[Strategy]]:
 
 def get_strategy_class(
     strategy_type: str,
-    registry: "Registry | None" = None,
+    registry: Registry | None = None,
 ) -> type[Strategy]:
     """Resolve strategy class (or plugin factory) by type name.
 
@@ -85,7 +85,7 @@ def get_strategy_class(
         if registry is None:
             registry = _default_registry()
         factory = registry.resolve("strategy", strategy_type)
-        return factory
+        return factory  # type: ignore[return-value]
     except Exception as exc:
         raise ValueError(
             f"Unknown strategy type: '{strategy_type}'. "
@@ -93,7 +93,7 @@ def get_strategy_class(
         ) from exc
 
 
-def _default_registry() -> "Registry":
+def _default_registry() -> Registry:
     """Build a Registry from ``CQUANT_PLUGIN_PATHS`` (if configured)."""
     import os
 
@@ -123,7 +123,7 @@ class StrategyLoader:
         strategy = loader.load("my_strategy_id")
     """
 
-    def __init__(self, catalog: Catalog, registry: "Registry | None" = None) -> None:
+    def __init__(self, catalog: Catalog, registry: Registry | None = None) -> None:
         self._catalog = catalog
         # Optional plugin registry for the "strategy" capability (L3) —
         # injected by callers that manage plugin discovery; when None,
@@ -223,7 +223,7 @@ class StrategyLoader:
         build_config = {k: v for k, v in config.items() if k != "strategy_type"}
 
         try:
-            return strategy_cls(strategy_id=strategy_id, **build_config)
+            return strategy_cls(strategy_id=strategy_id, **build_config)  # type: ignore[call-arg]
         except TypeError:
             # Maybe strategy_id is already in config
             if "strategy_id" not in build_config:

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable
 
+from cquant.ai_advisor.policies import SafetyPolicy
 from cquant.ai_advisor.providers import LLMProvider, Message
 from cquant.ai_advisor.tools import AdvisorTool, ToolContext
-from cquant.ai_advisor.policies import SafetyPolicy
 
 _UUID_RE = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",

@@ -136,10 +136,10 @@ class ConstraintConfig:
                 errors.append(f"sector_limits[{label!r}]: {exc}")
 
         # Factor limits
-        for fname, lim in self.factor_limits.items():
+        for fname, lim in self.factor_limits.items():  # type: ignore[assignment]
             try:
                 FactorExposureLimit(
-                    min_exposure=lim.min_exposure, max_exposure=lim.max_exposure
+                    min_exposure=lim.min_exposure, max_exposure=lim.max_exposure  # type: ignore[attr-defined]
                 )
             except ValueError as exc:
                 errors.append(f"factor_limits[{fname!r}]: {exc}")

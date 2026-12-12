@@ -40,7 +40,7 @@ if QLIB_AVAILABLE:
         are routed to QuantDB.
         """
 
-        def __init__(self, catalog: "Catalog") -> None:
+        def __init__(self, catalog: Catalog) -> None:
             self._catalog = catalog
 
         def __call__(self, freq: str, future: bool = False, **kwargs) -> CalendarStorage:
@@ -54,7 +54,7 @@ if QLIB_AVAILABLE:
     class QuantDBInstrumentProvider:
         """Factory that creates QuantDBInstrumentStorage instances."""
 
-        def __init__(self, catalog: "Catalog") -> None:
+        def __init__(self, catalog: Catalog) -> None:
             self._catalog = catalog
 
         def __call__(self, market: str, freq: str = "day", **kwargs) -> InstrumentStorage:
@@ -68,7 +68,7 @@ if QLIB_AVAILABLE:
     class QuantDBFeatureProvider:
         """Factory that creates QuantDBFeatureStorage instances."""
 
-        def __init__(self, catalog: "Catalog") -> None:
+        def __init__(self, catalog: Catalog) -> None:
             self._catalog = catalog
 
         def __call__(

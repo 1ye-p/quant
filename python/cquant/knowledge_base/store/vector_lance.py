@@ -10,7 +10,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from cquant.core.errors import CQuantError
 from cquant.knowledge_base.store.vector_base import VectorHit, VectorQuery, VectorRow, VectorStore
 
 logger = logging.getLogger(__name__)
@@ -48,7 +47,6 @@ class LanceVectorStore(VectorStore):
         self._db = lancedb.connect(str(self._db_path))
 
     def _get_table(self, dim: int) -> Any:
-        import lancedb
         import pyarrow as pa
 
         schema = pa.schema([
@@ -59,9 +57,9 @@ class LanceVectorStore(VectorStore):
             pa.field("vector", pa.list_(pa.float32(), dim)),
         ])
 
-        if _COLLECTION in self._db.table_names():
-            return self._db.open_table(_COLLECTION)
-        return self._db.create_table(_COLLECTION, schema=schema)
+        if _COLLECTION in self._db.table_names():  # type: ignore[union-attr]
+            return self._db.open_table(_COLLECTION)  # type: ignore[union-attr]
+        return self._db.create_table(_COLLECTION, schema=schema)  # type: ignore[union-attr]
 
     def upsert(self, rows: list[VectorRow]) -> None:
         if not self.available or not rows:
@@ -109,9 +107,9 @@ class LanceVectorStore(VectorStore):
             return []
         try:
             import numpy as np
-            if _COLLECTION not in self._db.table_names():
+            if _COLLECTION not in self._db.table_names():  # type: ignore[union-attr]
                 return []
-            table = self._db.open_table(_COLLECTION)
+            table = self._db.open_table(_COLLECTION)  # type: ignore[union-attr]
             rows = table.to_arrow().to_pylist()
             vecs = [r["vector"] for r in rows if r.get("doc_id") == doc_id]
             if not vecs:
@@ -144,8 +142,8 @@ class LanceVectorStore(VectorStore):
         if not self.available:
             return
         try:
-            if _COLLECTION in self._db.table_names():
-                table = self._db.open_table(_COLLECTION)
+            if _COLLECTION in self._db.table_names():  # type: ignore[union-attr]
+                table = self._db.open_table(_COLLECTION)  # type: ignore[union-attr]
                 table.delete(f"doc_id = '{doc_id}'")
         except Exception as exc:
             logger.warning("LanceDB delete failed for doc_id=%s: %s", doc_id, exc)

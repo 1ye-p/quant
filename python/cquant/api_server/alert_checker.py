@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ def _save_alert(catalog, rule_id: str, rule_type: str, message: str, severity: s
         "INSERT INTO meta_alert_history (alert_id, rule_id, rule_type, severity, message, triggered_at) "
         "VALUES (?, ?, ?, ?, ?, ?)",
         [alert_id, rule_id, rule_type, severity, message,
-         datetime.now(tz=timezone.utc).isoformat()],
+         datetime.now(tz=UTC).isoformat()],
     )
 
 

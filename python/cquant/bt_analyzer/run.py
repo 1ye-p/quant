@@ -9,8 +9,9 @@ import json
 import logging
 import pathlib
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -18,6 +19,10 @@ from cquant.backtest_vector.engine import BacktestResult
 from cquant.bt_analyzer.engine import AnalysisEngine
 from cquant.bt_analyzer.models import AnalysisReport, AnalysisSpec
 from cquant.datahub.catalog import Catalog
+
+if TYPE_CHECKING:
+    # Q1: 仅供注解（函数体内已有懒加载导入，注解侧走 TYPE_CHECKING）。
+    from cquant.backtest_vector.metrics import BacktestMetrics
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +58,8 @@ class _ReconstructedSpec:
 
     prices: pl.DataFrame = field(default_factory=pl.DataFrame)
     initial_cash: Decimal = Decimal("1_000_000")
-    start_date: "date | None" = None
-    end_date: "date | None" = None
+    start_date: date | None = None
+    end_date: date | None = None
 
 
 def _parse_ts(raw: str | None) -> datetime:
@@ -64,7 +69,7 @@ def _parse_ts(raw: str | None) -> datetime:
             return datetime.fromisoformat(str(raw))
         except ValueError:
             pass
-    return datetime.now(tz=timezone.utc)
+    return datetime.now(tz=UTC)
 
 
 def _to_date(value) -> date:
@@ -78,7 +83,7 @@ def _to_date(value) -> date:
 
 def _load_or_compute_metrics(
     run_info: dict, ret_df: pl.DataFrame, n_fills: int
-) -> "BacktestMetrics":
+) -> BacktestMetrics:
     """Load metrics from the run's JSON artifact, or recompute from returns."""
     from cquant.backtest_vector.metrics import (
         BacktestMetrics,

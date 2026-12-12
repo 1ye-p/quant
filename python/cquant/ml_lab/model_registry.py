@@ -7,7 +7,7 @@ Uses the ``meta_model_registry`` DuckDB table for persistence.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -72,7 +72,7 @@ class ModelRegistry:
         """
         import json
 
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
         metrics_json = json.dumps(metrics or {})
 
         # Check if model already exists — reject if not in staging
@@ -115,7 +115,7 @@ class ModelRegistry:
         if row is None:
             raise ValueError(f"Model {model_id}/{model_version} not found in registry")
 
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
 
         # Atomic demote + promote in a single transaction
         self._catalog.execute("BEGIN")
@@ -151,7 +151,7 @@ class ModelRegistry:
         if row is None:
             raise ValueError(f"Model {model_id}/{model_version} not found in registry")
 
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
         self._catalog.execute(
             """UPDATE meta_model_registry
                SET stage = 'archived', archived_at = ?

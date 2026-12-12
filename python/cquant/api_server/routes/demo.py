@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -61,7 +61,6 @@ def _demo_strategy_config() -> dict:
     Mirrors what the web StrategyDSLEditor persists: strategy_type=DSL plus
     the parsed dsl_spec so POST /backtests picks it up automatically.
     """
-    import yaml
 
     from cquant.strategy_dsl.schema import StrategyDSL
 
@@ -134,7 +133,8 @@ def _import_assets(catalog, csv_path: Path) -> int:
 def _import_indicator(catalog, csv_path: Path) -> int:
     """Market breadth → silver_external_indicators via the standard importer."""
     from cquant.datahub.pipelines.external_indicator_importer import (
-        ExternalIndicatorImporter, ImportConfig,
+        ExternalIndicatorImporter,
+        ImportConfig,
     )
 
     importer = ExternalIndicatorImporter(catalog)
@@ -151,7 +151,7 @@ def _import_indicator(catalog, csv_path: Path) -> int:
 
 
 def _upsert_strategy(catalog, config: dict) -> None:
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     catalog.execute(
         """
         INSERT INTO meta_strategy_configs
@@ -173,7 +173,7 @@ def _materialize_demo_factors(catalog, start: str, end: str) -> str:
     try:
         from cquant.factorlab.factor import FactorRegistry
         from cquant.factorlab.factors import BUILTIN_FACTORS
-        from cquant.factorlab.materialize import FactorMaterializer, FactorMaterializationSpec
+        from cquant.factorlab.materialize import FactorMaterializationSpec, FactorMaterializer
 
         registry = FactorRegistry()
         for factor in BUILTIN_FACTORS:

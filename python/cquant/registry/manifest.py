@@ -26,11 +26,11 @@ class PluginManifest(BaseModel):
     tags: list[str] = []
 
     @classmethod
-    def from_file(cls, path: Path) -> "PluginManifest":
+    def from_file(cls, path: Path) -> PluginManifest:
         """Load a plugin manifest from a JSON file."""
         data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
         return cls(**data)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "PluginManifest":
+    def from_dict(cls, data: dict[str, Any]) -> PluginManifest:
         return cls(**data)

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from cquant.api_server.alert_checker import RULE_TYPES, _ensure_tables, run_all_checks
 from cquant.api_server.deps import CatalogDep
-from cquant.api_server.alert_checker import _ensure_tables, RULE_TYPES, run_all_checks
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -72,8 +71,8 @@ async def update_alert_rule(rule_id: str, body: AlertRuleUpdateBody, catalog: Ca
     if existing.is_empty():
         raise HTTPException(status_code=404, detail=f"Rule '{rule_id}' not found")
 
-    updates = []
-    params = []
+    updates: list[str] = []
+    params: list[object] = []  # Q1: SQL 参数异构（json 字符串 / bool / rule_id）—— duckdb 均接受
     if body.params is not None:
         updates.append("params_json = ?")
         params.append(json.dumps(body.params))

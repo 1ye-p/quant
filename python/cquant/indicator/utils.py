@@ -22,7 +22,7 @@ def true_range(df: pl.DataFrame) -> pl.Series:
     tr1 = high - low
     tr2 = (high - prev_close).abs()
     tr3 = (low - prev_close).abs()
-    return pl.max_horizontal(tr1, tr2, tr3).alias("true_range")
+    return pl.max_horizontal(tr1, tr2, tr3).alias("true_range")  # type: ignore[return-value]
 
 
 def typical_price(df: pl.DataFrame) -> pl.Series:
@@ -55,4 +55,4 @@ def wilder_smooth(series: pl.Series, period: int) -> pl.Series:
         Smoothed series.
     """
     # Wilder's smoothing uses alpha = 1/period (not standard EMA's 2/(period+1))
-    return series.ewm_mean(alpha=1.0 / period, min_periods=period)
+    return series.ewm_mean(alpha=1.0 / period, min_periods=period)  # type: ignore[call-arg]

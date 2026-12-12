@@ -20,9 +20,8 @@ Usage::
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -198,7 +197,6 @@ class DataQualityScorer:
         self, df: Any, start_date: str, end_date: str
     ) -> CompletenessReport:
         """Score data completeness."""
-        import polars as pl
 
         total_rows = len(df)
         columns = df.columns

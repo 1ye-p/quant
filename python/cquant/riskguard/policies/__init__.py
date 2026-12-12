@@ -2,12 +2,12 @@
 
 from cquant.riskguard.policies.atr_stop_loss import ATRStopLossPolicy, compute_atr
 from cquant.riskguard.policies.base import RiskPolicy
+from cquant.riskguard.policies.drawdown_breaker import DrawdownBreakerPolicy
+from cquant.riskguard.policies.factor_exposure_limit import FactorExposureLimitPolicy
 from cquant.riskguard.policies.factory import (
     SUPPORTED_RISK_POLICIES,
     build_risk_policy,
 )
-from cquant.riskguard.policies.drawdown_breaker import DrawdownBreakerPolicy
-from cquant.riskguard.policies.factor_exposure_limit import FactorExposureLimitPolicy
 from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
 from cquant.riskguard.policies.global_stop import GlobalStopPolicy
 from cquant.riskguard.policies.leverage_limit import LeverageLimitPolicy

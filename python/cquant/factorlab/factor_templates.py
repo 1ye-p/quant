@@ -9,7 +9,7 @@ Provides 4 commonly-used factor template presets for quick strategy creation:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 
 
 @dataclass(frozen=True)

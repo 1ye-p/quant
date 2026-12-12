@@ -68,10 +68,10 @@ class FactorAnalysisTool(AdvisorTool):
                 # Descriptive stats
                 if "factor_value" in df.columns:
                     fv = df["factor_value"]
-                    parts.append(f"- Mean: {fv.mean():.6f}")
+                    parts.append(f"- Mean: {fv.mean():.6f}")  # type: ignore[str-bytes-safe]
                     parts.append(f"- Std:  {fv.std():.6f}")
-                    parts.append(f"- Min:  {fv.min():.6f}")
-                    parts.append(f"- Max:  {fv.max():.6f}")
+                    parts.append(f"- Min:  {fv.min():.6f}")  # type: ignore[str-bytes-safe]
+                    parts.append(f"- Max:  {fv.max():.6f}")  # type: ignore[str-bytes-safe]
 
             except Exception as exc:
                 logger.warning("Factor data query failed: %s", exc)
@@ -101,12 +101,12 @@ class FactorAnalysisTool(AdvisorTool):
                         if not ic_df.is_empty():
                             mean_ic = ic_df["ic"].mean()
                             std_ic = ic_df["ic"].std()
-                            ic_ir = mean_ic / std_ic if std_ic and std_ic > 0 else 0.0
+                            ic_ir = mean_ic / std_ic if std_ic and std_ic > 0 else 0.0  # type: ignore[operator]
                             parts.append("\n## IC Analysis (Rank)")
-                            parts.append(f"- Mean IC: {mean_ic:.4f}")
+                            parts.append(f"- Mean IC: {mean_ic:.4f}")  # type: ignore[str-bytes-safe]
                             parts.append(f"- IC Std:  {std_ic:.4f}")
                             parts.append(f"- IC IR:   {ic_ir:.4f}")
-                            parts.append(f"- IC > 0 ratio: {(ic_df['ic'] > 0).mean():.2%}")
+                            parts.append(f"- IC > 0 ratio: {(ic_df['ic'] > 0).mean():.2%}")  # type: ignore[str-bytes-safe]
             except Exception as exc:
                 logger.warning("IC computation failed for %s: %s", factor_name, exc)
                 parts.append(f"\n_IC computation unavailable: {exc}_")

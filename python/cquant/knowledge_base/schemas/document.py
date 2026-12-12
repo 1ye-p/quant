@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from typing import Literal
 
 
@@ -28,7 +27,7 @@ class LoadedDocument:
     source_type: str                # 'pdf' | 'url' | 'markdown' | 'tabular'
     raw_path: str                   # Path under knowledge/raw_ingested/
     text: str                       # Extracted plain text
-    meta: "DocumentMeta"
+    meta: DocumentMeta
     ingest_run_id: str = ""
 
 

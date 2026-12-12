@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -56,14 +56,14 @@ class NewsConnector(ABC):
 
 def utc_now() -> datetime:
     """Return the current UTC timestamp."""
-    return datetime.now(tz=timezone.utc)
+    return datetime.now(tz=UTC)
 
 
 def ensure_utc(ts: datetime | None) -> datetime | None:
     """Coerce a naive or offset-aware timestamp to UTC."""
     if ts is None:
         return None
-    return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
 
 
 def parse_vendor_datetime(value: Any) -> datetime | None:
@@ -71,12 +71,12 @@ def parse_vendor_datetime(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return ensure_utc(value)
     if isinstance(value, date) and not isinstance(value, datetime):
-        return datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
+        return datetime(value.year, value.month, value.day, tzinfo=UTC)
     if isinstance(value, (int, float)):
         ts = float(value)
         if ts > 1_000_000_000_000:
             ts /= 1000.0
-        return datetime.fromtimestamp(ts, tz=timezone.utc)
+        return datetime.fromtimestamp(ts, tz=UTC)
     if not isinstance(value, str):
         return None
     raw = value.strip()

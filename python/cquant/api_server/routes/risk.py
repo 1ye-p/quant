@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -450,7 +450,7 @@ async def risk_check(body: RiskCheckRequest) -> dict:
     )
 
     # Build RiskSnapshot
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     snapshot = RiskSnapshot(
         snapshot_ts=now,
         strategy_id="api_check",

@@ -179,7 +179,7 @@ def _serialize_rows(df) -> list[dict]:
 
     out: list[dict] = []
     for row in df.to_dicts():
-        clean = {}
+        clean: dict[str, Any] = {}  # Q1: 值经 isoformat/total_seconds/hex/float 归一为多类型
         for k, v in row.items():
             if isinstance(v, (date, _dt.datetime)):
                 clean[k] = v.isoformat()

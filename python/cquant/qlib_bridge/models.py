@@ -22,10 +22,9 @@ Usage::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from cquant.qlib_bridge._compat import QLIB_AVAILABLE
-
 
 # ---------------------------------------------------------------------------
 # ModelInfo dataclass
@@ -68,7 +67,7 @@ class ModelInfo:
     description: str
     default_params: dict[str, Any] = field(default_factory=dict)
     requires_alpha360: bool = False
-    class_path: Optional[str] = None
+    class_path: str | None = None
     tunable_params: tuple[str, ...] = ()
     category_label: str = ""
 

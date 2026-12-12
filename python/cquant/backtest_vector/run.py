@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
@@ -20,15 +21,17 @@ import polars as pl
 from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import (
     BacktestSpec,
-    StrategyProducedNoSignalsError,
     VectorBacktestEngine,
 )
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
-from cquant.core.enums import EngineType, Market
 from cquant.core.types import SignalFrame
 from cquant.datahub.catalog import Catalog
 from cquant.riskguard.policies.base import RiskPolicy
-from cquant.riskguard.policies.position_limits import PositionLimitPolicy
+
+if TYPE_CHECKING:
+    # Q1: threading 仅为注解名（BacktestSpec.cancel_event 引号注解；
+    # R0 冻结区零行为修复 —— TYPE_CHECKING 分支运行时不执行）。
+    import threading
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +169,11 @@ def _ensure_run_schema_extensions(catalog: Catalog) -> None:
         "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS failed_folds_json JSON",
         # S1-T5: error_message 落库（此前只有 job 行有错误串，run 行恒空）
         "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS error_message VARCHAR",
+        # Q1（预存 bug 修复，非 lint 项）：S2-T3 给 run 行 INSERT 增加了 tags 列
+        # （benchmark 留痕/外部指标审计），但漏了本防御清单 —— legacy 表（无 tags）
+        # 走到 INSERT 直接 Binder Error。补齐迁移，模式与邻行一致；新建表路径
+        # 的 inline CREATE 已含 tags，ALTER 为 no-op。
+        "ALTER TABLE gold_backtest_runs ADD COLUMN IF NOT EXISTS tags JSON",
         "ALTER TABLE gold_portfolio_snapshots ADD COLUMN IF NOT EXISTS portfolio_return DOUBLE",
     ]:
         try:
@@ -721,9 +729,9 @@ class BacktestRunner:
             sizer = None
             risk_policies = spec.risk_policies
             if spec.strategy_type == "DSL":
-                sizer = strategy.build_sizer()
+                sizer = strategy.build_sizer()  # type: ignore[attr-defined]
                 if not risk_policies:
-                    risk_policies = strategy.build_risk_policies()
+                    risk_policies = strategy.build_risk_policies()  # type: ignore[attr-defined]
 
             # B1 装配：DSL spec 含 regime 段时挂载状态机（无 regime 保持 None）
             regime_sm = self._regime_sm_for_strategy(strategy)
@@ -842,11 +850,11 @@ class BacktestRunner:
 
         refit = WalkForwardRefit(
             base_spec=bt_spec,
-            n_folds=wf_config.n_splits,
+            n_folds=wf_config.n_splits,  # type: ignore[attr-defined]
             # S0-T5 G4: API WalkForwardConfig.train_ratio 直达引擎折叠器
             # （getattr 兜底：CLI/内部调用可能传非 pydantic 的 duck-typed 配置）
             train_ratio=getattr(wf_config, "train_ratio", 0.7),
-            gap_days=wf_config.gap_days,
+            gap_days=wf_config.gap_days,  # type: ignore[attr-defined]
             refit_callback=refit_callback,
             engine=self._engine,
             # S0-T1 R3: window_type is now wired through (was a dead field):
@@ -1373,7 +1381,7 @@ class BacktestRunner:
         if custom_ids:
             asset_ids = resolve_explicit_assets(self._catalog, custom_ids)
         else:
-            asset_ids = resolve_universe(self._catalog, universe_id)
+            asset_ids = resolve_universe(self._catalog, universe_id)  # type: ignore[assignment]
 
         # Warmup prefix: fetch extra calendar days before start_date so the
         # engine can hand the strategy `warmup_days` TRADING days of history
@@ -1501,20 +1509,20 @@ class BacktestRunner:
         if stocks_win.is_empty():
             first_trade, last_trade = spec.start_date, spec.end_date
         else:
-            first_trade = stocks_win["trade_date"].min()
-            last_trade = stocks_win["trade_date"].max()
+            first_trade = stocks_win["trade_date"].min()  # type: ignore[assignment]
+            last_trade = stocks_win["trade_date"].max()  # type: ignore[assignment]
         bench_first = bench_win["trade_date"].min()
         bench_last = bench_win["trade_date"].max()
-        if bench_first > first_trade or bench_last < last_trade:
+        if bench_first > first_trade or bench_last < last_trade:  # type: ignore[operator]
             spec.tags["benchmark_data"] = "partial"
-            spec.tags["benchmark_coverage_from"] = bench_first.isoformat()
-            spec.tags["benchmark_coverage_to"] = bench_last.isoformat()
+            spec.tags["benchmark_coverage_from"] = bench_first.isoformat()  # type: ignore[union-attr]
+            spec.tags["benchmark_coverage_to"] = bench_last.isoformat()  # type: ignore[union-attr]
             logger.warning(
                 "Benchmark %s covers %s..%s but the backtest window trades "
                 "%s..%s — strict length alignment makes beta/IR/TE/alpha null "
                 "(tagged benchmark_data=partial, coverage_from=%s)",
                 bench_id, bench_first, bench_last, first_trade, last_trade,
-                bench_first.isoformat(),
+                bench_first.isoformat(),  # type: ignore[union-attr]
             )
 
     # ── S2-T3: 外部指标审计供数 ─────────────────────────────────────────────
@@ -2370,7 +2378,6 @@ class BacktestRunner:
         if result.portfolio_returns.is_empty():
             return
 
-        import uuid as _uuid
 
         snapshots = []
         nav = float(result.spec.initial_cash)

@@ -20,7 +20,7 @@ import json
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import polars as pl
@@ -88,7 +88,7 @@ class OptimizationReport:
     baseline_metrics: dict | None = None  # baseline wf aggregates
     candidate_metrics: dict | None = None  # best candidate wf aggregates
     overfit_check: dict | None = None  # PSR/DSR comparison
-    generated_at: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
+    generated_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
     reason: str | None = None
     ml_retrain: dict | None = None
 

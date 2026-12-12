@@ -15,7 +15,8 @@ Unknown names raise :class:`ValueError` — callers translate to HTTP 422
 """
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from cquant.riskguard.policies.atr_stop_loss import ATRStopLossPolicy
 from cquant.riskguard.policies.drawdown_breaker import DrawdownBreakerPolicy

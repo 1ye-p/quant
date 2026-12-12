@@ -11,10 +11,10 @@ from __future__ import annotations
 import polars as pl
 
 from cquant.factorlab.factor import Factor, FactorContext
+from cquant.factorlab.factors.alpha158_rolling import ALPHA158_ROLLING_FACTORS  # 16 个
 
 # ── 导入现有因子 ─────────────────────────────────────────────────────────────
 from cquant.factorlab.factors.kbar import KBAR_FACTORS  # 9 个
-from cquant.factorlab.factors.alpha158_rolling import ALPHA158_ROLLING_FACTORS  # 16 个
 
 
 class _A158Ext(Factor):
@@ -91,19 +91,19 @@ class _Vol(Factor):
     def description(self) -> str:
         name = self.__class__.__name__
         if "VSUMP" in name:
-            return f"{self._n} 日上涨成交量占比"
+            return f"{self._n} 日上涨成交量占比"  # type: ignore[attr-defined]
         if "VSUMN" in name:
-            return f"{self._n} 日下跌成交量占比"
+            return f"{self._n} 日下跌成交量占比"  # type: ignore[attr-defined]
         if "VSUMD" in name:
-            return f"{self._n} 日上涨-下跌成交量差占比"
+            return f"{self._n} 日上涨-下跌成交量差占比"  # type: ignore[attr-defined]
         if "WVMA" in name:
-            return f"{self._n} 日加权成交量波动率"
+            return f"{self._n} 日加权成交量波动率"  # type: ignore[attr-defined]
         if "VMA" in name:
-            return f"{self._n} 日成交量均线比值"
+            return f"{self._n} 日成交量均线比值"  # type: ignore[attr-defined]
         if "VSTD" in name:
-            return f"{self._n} 日成交量标准差"
+            return f"{self._n} 日成交量标准差"  # type: ignore[attr-defined]
         if "VROC" in name:
-            return f"{self._n} 日成交量变动率"
+            return f"{self._n} 日成交量变动率"  # type: ignore[attr-defined]
         return ""
 
     @property

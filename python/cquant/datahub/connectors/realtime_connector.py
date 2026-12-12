@@ -9,9 +9,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable
+from datetime import UTC, datetime
+from typing import Any
 
 import polars as pl
 
@@ -37,7 +38,7 @@ class Quote:
     ask1_vol: int
     change: float
     change_pct: float
-    timestamp: datetime = field(default_factory=lambda: datetime.now(tz=timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -90,7 +91,7 @@ class QuoteFeed:
             Dict of symbol -> Quote
         """
         try:
-            import akshare as ak  # type: ignore[import-untyped]
+            import akshare as ak
         except ImportError:
             raise RuntimeError("akshare is not installed. Run: pip install akshare")
 
@@ -125,7 +126,7 @@ class QuoteFeed:
             Dict of symbol -> Quote
         """
         try:
-            import akshare as ak  # type: ignore[import-untyped]
+            import akshare as ak
         except ImportError:
             raise RuntimeError("akshare is not installed. Run: pip install akshare")
 
@@ -199,7 +200,7 @@ class QuoteFeed:
             if not rows:
                 return
 
-            df = pl.DataFrame(rows)
+            df = pl.DataFrame(rows)  # noqa: F841  # df 由 DuckDB replacement scan 按名消费（下方 INSERT ... FROM df），非死变量
 
             self._catalog.execute("""
                 CREATE TABLE IF NOT EXISTS silver_prices_realtime (

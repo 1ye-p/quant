@@ -24,8 +24,8 @@ read-only, count key tables and sample the newest rows.
 from __future__ import annotations
 
 import gzip
-import os
 import logging
+import os
 import shutil
 import time
 from datetime import date, datetime
@@ -177,7 +177,7 @@ def run_catalog_backup(
         logger.info(
             "Catalog backup complete: %s (%.1f MB in %.1fs, deleted %d old)",
             dest.name,
-            result["size"] / 1e6,
+            result["size"] / 1e6,  # type: ignore[operator]
             result["elapsed"],
             len(rotated["deleted"]),
         )
@@ -216,7 +216,7 @@ def verify_backup(backup_path: Path) -> dict:
             tables: dict[str, int | None] = {}
             for table in KEY_TABLES:
                 try:
-                    tables[table] = conn.execute(
+                    tables[table] = conn.execute(  # type: ignore[index]
                         f"SELECT COUNT(*) FROM {table}"
                     ).fetchone()[0]
                 except Exception:

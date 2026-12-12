@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import logging
 from datetime import date
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import polars as pl
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from cquant.api_server.deps import CatalogDep
+
+if TYPE_CHECKING:
+    # Q1: optimizer 变量注解用（四个具体实现均继承此 ABC）
+    from cquant.portfolio_opt.base import PortfolioOptimizer
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/optimize", tags=["optimize"])
@@ -287,6 +291,9 @@ async def optimize_portfolio(body: OptimizeRequest) -> dict:
             detail="Constraint validation failed: " + "; ".join(errors),
         )
 
+    # Q1: 四个优化器均继承 PortfolioOptimizer(ABC) —— 显式注解消除分支
+    # 重赋值的 assignment 报错（具体类仍在分支内懒加载，零行为）。
+    optimizer: PortfolioOptimizer
     if body.optimizer == "mean_variance":
         from cquant.portfolio_opt.mean_variance import MeanVarianceOptimizer
 

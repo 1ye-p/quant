@@ -113,8 +113,17 @@ jobs:
         run: |
           python -m venv /tmp/cquant-venv
           source /tmp/cquant-venv/bin/activate
-          pip install --upgrade pip maturin
-          maturin develop --manifest-path rust/Cargo.toml --release
+          # Pin maturin to the version validated in the dev env (cQuanty);
+          # 2026-12-12 fix verified green with both 1.12.6 and 1.16.0 —
+          # unpinned latest is a drift surface (Q1 pinning philosophy).
+          pip install --upgrade pip maturin==1.12.6
+          # rust/Cargo.toml is a virtual workspace manifest: maturin fails on
+          # it directly ("missing field `package`") because an explicit
+          # --manifest-path bypasses the [tool.maturin] manifest-path redirect
+          # in rust/pyproject.toml (that redirect only applies to cwd-based
+          # discovery, i.e. the dev command `cd rust && maturin develop`).
+          # Point at the real pyo3 package manifest instead.
+          maturin develop --manifest-path rust/crates/cquant-py/Cargo.toml --release
 
       # NOTE (B2): fmt/clippy stay soft (continue-on-error) — the pinned
       # submodule HEAD carries fmt diffs + 4 clippy useless_conversion hits

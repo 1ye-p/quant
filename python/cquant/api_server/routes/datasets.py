@@ -545,6 +545,111 @@ async def compare_datasets(
     }
 
 
+# ---------------------------------------------------------------------------
+# 监视池配置面（L2-T1；管理 UI 归 L2-T3，本卡只暴露必要端点）
+# ---------------------------------------------------------------------------
+
+class WatchlistCreateBody(BaseModel):
+    """POST /datasets/watchlists 请求体。"""
+
+    name: str
+    description: str | None = None
+    max_members: int = 300
+
+
+class WatchlistMembersBody(BaseModel):
+    """POST/DELETE /datasets/watchlists/{name}/members 请求体。"""
+
+    asset_ids: list[str]
+
+
+@router.get("/watchlists")
+async def list_watchlists(catalog: CatalogDep) -> dict:
+    """全部监视池（含成员数）。"""
+    from cquant.datahub.pipelines.watchlist import WatchlistStore
+
+    return {"watchlists": WatchlistStore(catalog).list_all()}
+
+
+@router.post("/watchlists")
+async def create_watchlist(body: WatchlistCreateBody, catalog: CatalogDep) -> dict:
+    """建监视池（重名 409；容量 ≤300 建议由调用方遵守，服务端强制 max_members）。"""
+    from cquant.datahub.pipelines.watchlist import WatchlistStore
+
+    try:
+        info = WatchlistStore(catalog).create(
+            body.name, description=body.description, max_members=body.max_members
+        )
+        return {"status": "created", "watchlist": info}
+    except ValueError as exc:
+        code = 409 if "已存在" in str(exc) else 422
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+
+@router.get("/watchlists/{name}")
+async def get_watchlist(name: str, catalog: CatalogDep) -> dict:
+    """单个监视池信息（404 = 不存在）。"""
+    from cquant.datahub.pipelines.watchlist import WatchlistStore
+
+    info = WatchlistStore(catalog).get(name)
+    if info is None:
+        raise HTTPException(status_code=404, detail=f"监视池 {name!r} 不存在")
+    return {"watchlist": info}
+
+
+@router.delete("/watchlists/{name}")
+async def drop_watchlist(name: str, catalog: CatalogDep) -> dict:
+    """删监视池（连带成员）。"""
+    from cquant.datahub.pipelines.watchlist import WatchlistStore
+
+    try:
+        WatchlistStore(catalog).drop(name)
+        return {"status": "dropped", "name": name}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/watchlists/{name}/members")
+async def get_watchlist_members(name: str, catalog: CatalogDep) -> dict:
+    """监视池成员列表（asset_id 升序）。"""
+    from cquant.datahub.pipelines.watchlist import WatchlistStore
+
+    try:
+        return {"name": name, "asset_ids": WatchlistStore(catalog).members(name)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/watchlists/{name}/members")
+async def add_watchlist_members(
+    body: WatchlistMembersBody, name: str, catalog: CatalogDep
+) -> dict:
+    """批量加成员（幂等：已在池的跳过并报告）。"""
+    from cquant.datahub.pipelines.watchlist import WatchlistStore
+
+    try:
+        result = WatchlistStore(catalog).add_members(name, body.asset_ids)
+        return {"status": "ok", **result}
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "不存在" in msg else 422
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+
+@router.delete("/watchlists/{name}/members")
+async def remove_watchlist_members(
+    body: WatchlistMembersBody, name: str, catalog: CatalogDep
+) -> dict:
+    """批量移除成员（不在池的静默跳过——移除幂等）。"""
+    from cquant.datahub.pipelines.watchlist import WatchlistStore
+
+    try:
+        removed = WatchlistStore(catalog).remove_members(name, body.asset_ids)
+        return {"status": "ok", "removed": removed}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/{version_id}")
 async def get_dataset(version_id: str, catalog: CatalogDep) -> dict:
     """Get a specific dataset version."""
@@ -784,6 +889,96 @@ async def minute_ingest(
     return {
         "job_id": job_id, "status": "running",
         "dry_run": body.dry_run, "freq": body.freq,
+    }
+
+
+class FundFlowIngestBody(BaseModel):
+    """POST /datasets/fundflow-ingest 请求体（L2-T1 资金流回灌，异步 job）。"""
+
+    start: str
+    end: str
+    freq: str = "1m"
+    scope: str = "watchlist"
+    watchlist: str = "default"
+    symbols: list[str] | None = None
+    dry_run: bool = False
+    mock: bool | None = None
+    quota_budget: int | None = None
+
+
+@router.post("/fundflow-ingest")
+async def fundflow_ingest(
+    body: FundFlowIngestBody, background_tasks: BackgroundTasks, catalog: CatalogDep
+) -> dict:
+    """L2-T1: THS_HF 25 资金流指标列 → fundflow 湖 dataset（异步 job）。
+
+    数据导入非交易端点。``scope='watchlist'``（默认，配额保守形态）/
+    ``'all'``（全市场，dataVol 口径结论前的升级决策归 Lead+用户）。
+    失败显式落 failed（G5）；dry-run 报告请用 CLI ``fundflow-ingest
+    --dry-run``（同步打印 JSON，含双口径配额当量）。
+    """
+    import uuid
+    from datetime import date as _d
+
+    from cquant.api_server.deps import run_job_async
+    from cquant.api_server.routes.backtests import _save_job
+    from cquant.datahub.pipelines.fundflow_ingest import run_fundflow_ingest
+
+    try:
+        start = _d.fromisoformat(body.start)
+        end = _d.fromisoformat(body.end)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"日期格式非法（需 YYYY-MM-DD）: {exc}"
+        ) from exc
+    if body.freq not in ("1m", "5m", "15m", "30m", "60m"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"freq 非法：'{body.freq}'（允许 1m/5m/15m/30m/60m）",
+        )
+    if body.scope not in ("watchlist", "all"):
+        raise HTTPException(
+            status_code=422,
+            detail=f"scope 非法：'{body.scope}'（允许 watchlist/all）",
+        )
+
+    job_id = str(uuid.uuid4())
+    _save_job(catalog, job_id, job_type="fundflow_ingest", status="running")
+
+    def _run() -> dict:
+        report = run_fundflow_ingest(
+            catalog,
+            start=start,
+            end=end,
+            freq=body.freq,
+            scope=body.scope,
+            watchlist_name=body.watchlist,
+            symbols=body.symbols,
+            dry_run=body.dry_run,
+            mock=body.mock,
+            quota_budget=body.quota_budget,
+        )
+        logger.info("fundflow_ingest job %s report: %s", job_id, report)
+        _save_job(catalog, job_id, "fundflow_ingest", "completed")
+        return report
+
+    def _run_guarded() -> dict:
+        try:
+            return _run()
+        except Exception as exc:
+            _save_job(
+                catalog, job_id, "fundflow_ingest", "failed",
+                error=f"fundflow-ingest failed: {str(exc)[:500]}",
+            )
+            raise
+
+    background_tasks.add_task(
+        run_job_async, _run_guarded, job_id=job_id,
+        job_type="fundflow_ingest", catalog=catalog,
+    )
+    return {
+        "job_id": job_id, "status": "running",
+        "dry_run": body.dry_run, "freq": body.freq, "scope": body.scope,
     }
 
 

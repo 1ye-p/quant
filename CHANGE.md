@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-12] L2-T1：资金流数据集接入——fundflow 湖 dataset + 监视池 + dataVol 口径探针（类型: feature）
+
+- **执行**：data-engineer（worktree agent-ae15429d81cc8c150；mock 先行，真实数据与口径结论凭证后补验收）
+- **变更**（9 改 + 7 新，+~2600 行）：①**connector** `fetch_fundflow`（THS_HF 25 资金流指标列：`large_amt_timeline` + 主动/被动 × 特大/大/中 × 买/卖 × 量/额；vendor 笔误拼写 `possitive_*` 1:1 保留保审计零映射）；`indicators` 子集面（V1 口径实验：先 1 指标再 25 指标）；mock 确定性合成（blake2b 稳定种子跨进程可复现、13 档量拆分六档加总 < 总量、`large_amt_timeline` = 特大+大单主动净买额日内 cumsum 与 M1 公式一致）+ `datavol_multiplier` 计量倍率模拟②**湖 dataset 泛化** `LakeWriter` 全链 `dataset=` 参数（分区路径/manifest/视图/锚），`DATASET_REQUIRED_COLUMNS` 列契约注册表（缺列 G5 拒写）；fundflow 分区 `silver/fundflow/freq=1m/year/month`，视图 `silver_fundflow_1min`（量 BIGINT/额 DECIMAL(24,2)）；`manifest_rows(freq)` 单参向后兼容默认 prices；fundflow 增量锚独立于 prices③**回灌三件套**：CLI `fundflow-ingest`（`--scope watchlist|all` + `--watchlist`；`--mock` 缺省透传 None 让 `CQUANT_IFIND_MOCK` 生效——修正 store_true 截断 env 回退）、API `POST /datasets/fundflow-ingest`（异步 job）、scheduler `fundflow_ingest` 日 18:50（凭证/池空 skipped 留痕，预算 env `CQUANT_FUNDFLOW_INGEST_BUDGET` 默认 100 万/日）；dry-run 报告双口径配额当量（按行 vs ×25 指标行——V1 裁决输入）④**监视池** `WatchlistStore`（catalog 持久化 `meta_watchlists`/`meta_watchlist_members`，DDL 归位 meta.sql；默认池 ≤300；容量整批拒绝不留半批）+ 7 个 REST 端点（**路由序修正**：移至 `GET /{version_id}` 通配之前避免 404 遮蔽——FastAPI 注册序陷阱）⑤**dataVol 口径探针** `run_datavol_probe`：API dataVol（quota 记账）vs manifest 行数 vs 视图 COUNT 三方对账，偏差 >1% strict 抛 `FundFlowDataVolMismatchError`（G5）；`datavol_per_row` 口径判读（≈1 按行 / ≈25 指标×行 / unknown）；湖完整性检测（分区文件外力改动 → view vs manifest 失配检出）
+- **验收（mock 段全勾）**：新增 63 测试（connector 18/lake 10/ingest 15/watchlist 14/probe 6）全绿；**G3 端到端**一条链断言（ingest → hive 分区落盘 → manifest 血缘 → 视图 COUNT → `JOIN silver_prices_1min USING (asset_id, ts)` 键全对齐 2400=2 股×5 日×240 + 指标面抽查）；**封版 tripwire**（prices parquet 字节 SHA-256 + mtime_ns + manifest 行含 content_hash/written_at 三重零变化断言 + dataset 子树物理隔离）；探针 mock 验证（倍率 1 → ok/per_row=1/by_rows；倍率 25 → 2400% 偏差 strict 拒 + basis hint `by_indicators_times_rows`；删分区文件 → view_vs_lake 检出）；G1：ruff 0.17.6 全仓绿 + mypy 2.4.1 改动文件全绿（`WatchlistStore.list` 方法名遮蔽内建 list 类型的 valid-type 错误——改名 `list_all`，Q1 钉版执法价值的即席例证）；全量 unit exit 0（2740 收集 / lastfailed 空 / coverage 67.40%）；CLI 冒烟（dry-run 双口径报告 + tmp 湖实跑 1200 行落盘视图 true）
+- **凭证后补验收（不阻塞）**：真实回灌监视池一周三方对账；**dataVol 口径结论落档**（任务卡探针档案表空栏待填）→ 全市场 vs 池化升级决策（Lead+用户）；真实核对项：vendor 指标名/量列小数/-4304 行数与指标数关系
+- **关联**：`docs/plans/2026-12-12-l2-t1-fundflow-ingest.md`（验收勾选+探针档案）· 侦察 `docs/research/2026-12-11-l2-indicator-platform-recon.md` §2.2/§3.2 · T1-A 地基（`ec2ed79`）· 后续 L2-T2 指标引擎 / L2-T3 看板
+
+---
+
 ## [2026-12-12] Q1：ruff/mypy 钉版本 + 漂移清零——G1 门禁可信度修复 + 9 项真 bug（类型: quality）
 
 - **执行**：platform-engineer（worktree；429[1308] 限额中断后 SendMessage 复活续跑）+ Team Lead 独立复测

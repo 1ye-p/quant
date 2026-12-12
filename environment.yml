@@ -30,8 +30,10 @@ dependencies:
   - hatchling>=1.25
 
   # Dev tooling
-  - ruff>=0.4
-  - mypy>=1.10
+  # Q1 质量批 (2026-12-10)：钉死版本，保证本地/CI/worker 三方一致
+  # （此前 `>=` 下界 + CI cache-environment 导致三方版本漂移：uvx latest 对 main 报 1708 项 ruff）
+  - ruff==0.17.6
+  - mypy==2.4.1
   - pytest>=8.2
   - pytest-asyncio>=0.23
   - pre-commit>=3.7
@@ -51,12 +53,16 @@ dependencies:
       # Config loading from .env
       - pydantic-settings>=2.0
 
+      # Q1: yaml 被 strategy_dsl/market_calendar 直接 import，此前靠传递依赖兜底（未声明）
+      - pyyaml>=6
+
       # Testing
       - pytest-snapshot>=0.9
 
       # Type stubs
       - pandas-stubs
       - types-networkx
+      - types-PyYAML
 
       # Vibe-Trading agent dependencies
       - langgraph>=0.2

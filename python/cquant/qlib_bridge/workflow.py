@@ -100,7 +100,6 @@ def _qlib_rolling_train(
     """Native qlib Rolling walk-forward implementation."""
     import qlib
     from qlib.workflow import R
-    from qlib.utils import init_instance_by_config
 
     # Initialise qlib if not already done
     try:
@@ -108,7 +107,7 @@ def _qlib_rolling_train(
     except Exception:
         pass  # already initialised
 
-    from cquant.qlib_bridge.models import QLIB_MODELS, create_model
+    from cquant.qlib_bridge.models import create_model
 
     # Build rolling config
     model = create_model(model_name, model_params)
@@ -187,7 +186,9 @@ def _fallback_train(
 
     from cquant.ml_lab.walk_forward import WalkForwardValidator
 
-    wfv = WalkForwardValidator(n_splits=n_splits, gap_days=5)
+    # (Q1/F841: wfv 未被消费 —— fallback 路径仅提示可用原生验证器；
+    # 保留构造调用（参数校验副作用不排除）、去掉赋值，零行为。)
+    WalkForwardValidator(n_splits=n_splits, gap_days=5)
 
     return {
         "status": "fallback",

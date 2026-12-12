@@ -30,7 +30,7 @@ class HybridSearch:
         self,
         catalog: KBCatalog,
         vector_store: VectorStore,
-        embedder: "EmbeddingProvider",
+        embedder: EmbeddingProvider,
     ) -> None:
         self._catalog = catalog
         self._vector = vector_store

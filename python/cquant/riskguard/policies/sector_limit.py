@@ -34,9 +34,9 @@ class SectorLimitPolicy(RiskPolicy):
     @classmethod
     def from_catalog(
         cls,
-        catalog: "Catalog",
+        catalog: Catalog,
         max_sector_pct: float = 0.30,
-    ) -> "SectorLimitPolicy":
+    ) -> SectorLimitPolicy:
         """Build a SectorLimitPolicy by loading industry mappings from silver_assets.
 
         Parameters

@@ -12,10 +12,11 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
@@ -359,7 +360,7 @@ class Catalog:
         """Register a new dataset version and return the version_id."""
         version_id = str(uuid.uuid4())
         content_hash = hashlib.sha256(data_for_hash).hexdigest() if data_for_hash else ""
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
 
         # Mark previous current version as non-current
         self.execute(
@@ -477,7 +478,7 @@ CREATE TABLE IF NOT EXISTS meta_factor_descriptions (
 
         self.execute(self._CREATE_FACTOR_DESCRIPTIONS)
 
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
         df = df.with_columns(
             pl.col("created_at").fill_null(pl.lit(now)) if "created_at" in df.columns else pl.lit(now).alias("created_at"),
             pl.col("updated_at").fill_null(pl.lit(now)) if "updated_at" in df.columns else pl.lit(now).alias("updated_at"),
@@ -537,7 +538,7 @@ CREATE TABLE IF NOT EXISTS meta_model_registry (
 
         self.execute(self._CREATE_MODEL_REGISTRY)
 
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
         df = df.with_columns(
             pl.col("created_at").fill_null(pl.lit(now)) if "created_at" in df.columns else pl.lit(now).alias("created_at"),
             pl.col("updated_at").fill_null(pl.lit(now)) if "updated_at" in df.columns else pl.lit(now).alias("updated_at"),
@@ -586,7 +587,7 @@ CREATE TABLE IF NOT EXISTS meta_model_registry (
                 return
         self._backend.close()
 
-    def __enter__(self) -> "Catalog":
+    def __enter__(self) -> Catalog:
         return self
 
     def __exit__(self, *_: Any) -> None:

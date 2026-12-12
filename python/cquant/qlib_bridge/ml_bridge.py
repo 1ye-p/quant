@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import polars as pl
 
-from cquant.qlib_bridge._compat import QLIB_AVAILABLE, qlib_or_fallback
+from cquant.qlib_bridge._compat import QLIB_AVAILABLE
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ class MLTrainResult:
     target_name: str
     metrics: dict[str, float]
     model_path: str | None = None
-    trained_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    trained_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -91,7 +91,6 @@ def _train_lgbm_native(
 ) -> MLTrainResult:
     """Train LightGBM with Qlib-compatible parameters (native lgb.train)."""
     try:
-        import qlib
 
         logger.info("ml_bridge: training via Qlib LGBModel with %d features", len(feature_names))
 
@@ -135,7 +134,7 @@ def _train_lgbm_native(
         y_pred = model.predict(X_valid)
         metrics = _compute_metrics(y_valid, y_pred)
 
-        model_id = f"qlib_lgbm_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+        model_id = f"qlib_lgbm_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
 
         logger.info("ml_bridge: Qlib LGBModel training complete, metrics=%s", metrics)
 
@@ -213,10 +212,10 @@ def _train_native(
             "verbosity": params.get("verbosity", 0),
         }
 
-        dtrain = xgb.DMatrix(X_train, label=y_train, feature_names=feature_names)
-        dvalid = xgb.DMatrix(X_valid, label=y_valid, feature_names=feature_names)
+        dtrain = xgb.DMatrix(X_train, label=y_train, feature_names=feature_names)  # type: ignore[assignment]
+        dvalid = xgb.DMatrix(X_valid, label=y_valid, feature_names=feature_names)  # type: ignore[assignment]
 
-        model = xgb.train(
+        model = xgb.train(  # type: ignore[assignment]
             xgb_params,
             dtrain,
             num_boost_round=params.get("num_boost_round", 1000),
@@ -232,7 +231,7 @@ def _train_native(
         raise ValueError(f"Unknown model_type: {model_type!r}; expected 'lgbm' or 'xgb'")
 
     metrics = _compute_metrics(y_valid, y_pred)
-    model_id = f"native_{model_type}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+    model_id = f"native_{model_type}_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
 
     logger.info("ml_bridge: native %s training complete, metrics=%s", model_type, metrics)
 

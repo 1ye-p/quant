@@ -7,15 +7,15 @@ strategy re-fitting, enabling robust performance estimation.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
-from typing import Any, Callable
+from datetime import date, datetime
+from typing import Any
 
 import numpy as np
 import polars as pl
 
 from cquant.backtest_vector.engine import BacktestResult, BacktestSpec, VectorBacktestEngine
-from cquant.backtest_vector.metrics import BacktestMetrics, compute_metrics
 
 logger = logging.getLogger(__name__)
 

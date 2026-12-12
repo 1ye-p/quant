@@ -23,7 +23,7 @@ Usage::
 from __future__ import annotations
 
 import logging
-from datetime import time, timezone
+from datetime import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ class CorporateActionsUpdater:
     去重（``action_id`` 主键）、``INSERT OR REPLACE`` 幂等写入。
     """
 
-    def __init__(self, catalog: "Catalog", connector: "TushareConnector") -> None:
+    def __init__(self, catalog: Catalog, connector: TushareConnector) -> None:
         self.catalog = catalog
         self.connector = connector
 
@@ -111,7 +111,7 @@ class CorporateActionsUpdater:
         return written
 
 
-def _load_ts_codes(catalog: "Catalog") -> list[str]:
+def _load_ts_codes(catalog: Catalog) -> list[str]:
     """从 silver_assets 加载所有资产的 ts_code（Tushare 格式）。
 
     silver_assets 存的是 cQuant ``asset_id``（如 ``SZSE:000001``），需转回
@@ -137,9 +137,9 @@ def _load_ts_codes(catalog: "Catalog") -> list[str]:
 
 
 def register_corporate_actions_job(
-    scheduler: "StrategyScheduler",
-    catalog: "Catalog",
-    connector: "TushareConnector",
+    scheduler: StrategyScheduler,
+    catalog: Catalog,
+    connector: TushareConnector,
     run_hour: int = 18,
     run_minute: int = 20,
 ) -> None:
@@ -175,7 +175,7 @@ def register_corporate_actions_job(
 
 
 def verify_dividend_ex_dates(
-    catalog: "Catalog",
+    catalog: Catalog,
     asset_ids: list[str],
     tolerance_pct: float = 0.005,
 ) -> dict[str, list]:
@@ -282,7 +282,7 @@ def verify_dividend_ex_dates(
     )
     return {
         "mismatches": mismatches,
-        "total": total,
-        "mismatch_count": len(mismatches),
-        "mismatch_rate": mismatch_rate,
+        "total": total,  # type: ignore[dict-item]
+        "mismatch_count": len(mismatches),  # type: ignore[dict-item]
+        "mismatch_rate": mismatch_rate,  # type: ignore[dict-item]
     }

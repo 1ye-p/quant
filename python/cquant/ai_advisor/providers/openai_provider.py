@@ -46,7 +46,7 @@ class OpenAIProvider(LLMProvider):
         try:
             client = AsyncOpenAI(api_key=api_key)
             response = await client.chat.completions.create(
-                model=self.model, messages=payload, max_tokens=max_tokens
+                model=self.model, messages=payload, max_tokens=max_tokens  # type: ignore[arg-type]
             )
             return self._parse_response(response)
         except Exception as exc:

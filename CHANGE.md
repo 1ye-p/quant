@@ -5,6 +5,18 @@
 
 ---
 
+## [2026-12-12] Q1：ruff/mypy 钉版本 + 漂移清零——G1 门禁可信度修复 + 9 项真 bug（类型: quality）
+
+- **执行**：platform-engineer（worktree；429[1308] 限额中断后 SendMessage 复活续跑）+ Team Lead 独立复测
+- **变更**（223 文件 +1338/-945）：①**钉版本** `ruff==0.17.6`/`mypy==2.4.1`（environment.yml + pyproject dev 组；CI micromamba cache-environment 缓存键含 environment.yml 内容→旧缓存自动失效重建，三方同版本根除漂移）②**ruff 1706→0**：配置级豁免全带理由（E501×434 归 formatter 批/ANN 组基线化/B904/B905 等）、冻结区 per-file-ignores 仅风格规则、自动修复 642、冻结区手工 F401×25（纯名字 import 零行为）、站点级 noqa×9 全带码（含 DuckDB replacement scan 假阳性防误删）③**mypy 732→0**：stubs 补装（pandas-stubs 等 4 项，连带 pandas 2.2.0→2.3.3 修 numpy 2.5 ABI 断裂）、overrides 20 组、`disallow_untyped_defs=false` 基线化 214 项（Q2 ratchet 候选）、带码 ignore×199（warn_unused_ignores 保证 stale 自动暴露）④**401 根因收口**：worktree 嵌套主仓目录 → `app.py load_dotenv()` 上扫主仓 `.env` 的真 `CQUANT_API_KEY` → strict 误激活——`tests/conftest.py` 会话级置空（test_auth_strict monkeypatch 不受影响，CI 无 .env 本就不受影响）
+- **真 bug 修复 9 项**（lint 债里挖出）：因子相关性端点 500（`polars.Series.corr` 不存在→`pl.corr`+回归测试×2）/ `portfolio_ledger.get_nav` qty NameError（有持仓必崩）/ news 异常分支缺 logger 自崩 / **S2-T3 tags 迁移缺口**（run INSERT 含 tags 但 `_ensure_run_schema_extensions` 漏防御行→legacy 表 Binder Error，git archive 原始码复现证实非本批回归）/ scoring winsorize 长度校验 500→422+3 例 / cn.py `is_trading_day` 死代码双定义 / deps activate_job 守卫收窄 / B023/F841 等 34 项零行为 / pyyaml 打包声明缺口
+- **验证**：worker 全量 2648 passed/39 skipped/7 xfail/0 failed + parity 22 绿；Lead 独立复测 ruff/mypy 双 exit 0 + **冻结区 12 文件 hunk 逐条审计（全部 type-ignore/注释级零行为）** + 定向抽验双 exit 0 + 全量复跑（1 例 TestClient setup 伪影：与 R3-P0 worker 全量套件同机并发所致，隔离重跑绿——Q1 worker 早前也报过同型伪影）
+- **移交 Lead 裁决**（8 项摘要）：regime_timeline None 语义（冻结区领域决策）/ event_engine 累积器缺口（框架阶段引擎复活前须补）/ vector_lance no-op 首用 AttributeError / ai_advisor str-bytes×5 / B905/B904 逐点 strict 化 / 注解债务 214+ANN（Q2 ratchet，top3: api_server 86/qlib_bridge 43/backtest_vector 35）/ **rust job maturin build 预存失败（main CI 连红 run 279-282 的另一半，需独立卡）** / 199 处 ignore 的 stub 精度 ratchet
+- **环境知会**：本地 cQuanty 顺带升级 pandas 2.3.3/numpy 2.5.5（与 CI 全新解析一致）
+- **关联**：`docs/plans/2026-12-10-q1-lint-type-quality.md`（验收全勾）· 四层质量模型「偿还」层首卡
+
+---
+
 ## [2026-12-12] R3-P0：持久化 Arrow 批量写 + rust det 基线（类型: perf）
 
 - **执行**：backtest-engineer（worktree agent-a678be889621f8b48）+ Team Lead 验收
@@ -14,6 +26,20 @@
 - **测试**：新增 12 + 邻域 44/44（fills_persistence/fills_schema_migration/gold_positions/risk_data_layer/signal_details_endpoint）+ 全量 unit 0 红；既有 perf-gate（backtest_det 基线）PASS；rust det 门禁 3 连跑 PASS（5000×500 段 ±16% 内）
 - **诚实声明**：①跨版本 digest 对比发现 snapshot 级表（portfolio/risk_snapshots/metrics）存在**先于本卡的 run-to-run 浮点漂移**（同代码两次运行即不同——DSL 评分/NAV 累加的浮点和顺序效应，与写通道无关；A/B 同结果对照即为此设计）；②`gold_bt_signal_details` 存在**先于本卡的 python↔rust 跨引擎差异**（同值集在不同资产上的置换，疑似 detail 捕获时点不同——建议独立卡调查）；③CI 与录制机型差异的 wall 失真沿用 perf-gate.yml 既有重录规程；500x250 档 wall 抖动 ±30% 故 CI 只门禁 5000×500
 - **关联**：`docs/plans/2026-12-11-r3p0-persist-batch.md` · 依据 `docs/research/2026-12-10-r3-migration-assessment.md` §6.2 P0+P4 · 后续 R3-P1（ctx 单遍化）
+
+---
+
+## [2026-12-11] L2 指标平台侦察——数据面三档钉死 + 指标矩阵 + 架构推荐（类型: research）
+
+- **执行**：data-engineer（worktree，只读调研零生产代码；429[1308] 限额中断后 SendMessage 复活续写）+ Team Lead 验收（结构/证据链/三档结论抽验）
+- **交付**：`docs/research/2026-12-11-l2-indicator-platform-recon.md`（272 行，13 处「待凭证验证」标注，量级估算附计算过程）
+- **闸门结论（数据面）**：①**逐笔成交/逐笔委托不存在于 iFinD 任何已文档化通道**——HTTP 手册 v2.1（43 页关键词 0 命中）+ MCP 55 工具 + SuperMind 数据目录三源独立复核；SuperMind `get_tick` 实为五档快照（同花顺语境 tick=快照）；仅剩 DataFeed Level-2 表单/机构定制两条无文档线下渠道（待商务确认，大概率是十档深度 feed）；**冰山单走 QMT 换源（xtdata l2order/l2transaction/l2orderqueue 已文档化），不做 iFinD 幻想依赖** ②**重大利好：THS_HF 分钟线原生 25 个分档资金流指标列**（主力净流入分时 + 主动/被动×特大/大/中×量/额）——天眼族 Tier A 原生可算无需近似 ③T1 调研「五档」修正为**十档**（THS_SS 历史 + THS_RQ 实时）
+- **三档假设**：Tier A 仅分钟（+25 资金流指标）/ Tier B +十档快照（盘口/平均单笔解锁）/ Tier C 全量逐笔（换源 QMT）
+- **指标目录**：5 族 19 项，逐项公式草案/数据需求/降级路径/量级；**冰山单明确不可降级**（需委托号+撤单标志事件流）；vendor 口径审计方案（六档加总恒等式抽验，湖内留原始列不预聚合）
+- **架构裁决**：湖增 fundflow（月分区）+ snapshots（日分区）dataset；分钟指标落新表 **gold_l2_indicators**（TIMESTAMP 粒度+available_at PIT）；日频衍生**复用 S2 外部指标桥**（source='l2_derived'，零新代码全链）；看板 MVP 分钟轮询（react-query 零新依赖），盘口需求出现升 SSE；全流式不做（iFinD 无推送）
+- **MVP**：Tier A + L2-T1（资金流接入含 **dataVol 计量口径实测**——最大风险项：若按指标×行计，全市场回灌配额当量 5.2 周→>100 周，主线作废）→ L2-T2 指标引擎+scheduler → L2-T3 L2MonitorPage；冰山单独立 QMT 线（L2-T5/T6）不阻塞主线
+- **领域 owner 独立判断**：优先序 天眼>情绪>盘口>冰山；最大风险是 dataVol 口径非逐笔缺失；vendor 口径依赖为长期债（Tier C 自算口径替换，key 不变换来源）
+- **关联**：`docs/plans/2026-12-11-l2-indicator-platform-recon.md` · 前置 T1-A（`ec2ed79`）/ T1 调研 · 用户愿景澄清（2026-12-11）
 
 ---
 

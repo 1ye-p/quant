@@ -37,8 +37,8 @@ def _macd(
         Series of MACD line values.
     """
     close = df[column]
-    ema_fast = close.ewm_mean(span=fast_period, min_periods=fast_period)
-    ema_slow = close.ewm_mean(span=slow_period, min_periods=slow_period)
+    ema_fast = close.ewm_mean(span=fast_period, min_periods=fast_period)  # type: ignore[call-arg]
+    ema_slow = close.ewm_mean(span=slow_period, min_periods=slow_period)  # type: ignore[call-arg]
     return (ema_fast - ema_slow).alias("macd")
 
 
@@ -63,10 +63,10 @@ def _macd_signal(
         Series of MACD signal values.
     """
     close = df[column]
-    ema_fast = close.ewm_mean(span=fast_period, min_periods=fast_period)
-    ema_slow = close.ewm_mean(span=slow_period, min_periods=slow_period)
+    ema_fast = close.ewm_mean(span=fast_period, min_periods=fast_period)  # type: ignore[call-arg]
+    ema_slow = close.ewm_mean(span=slow_period, min_periods=slow_period)  # type: ignore[call-arg]
     macd_line = ema_fast - ema_slow
-    return macd_line.ewm_mean(span=signal_period, min_periods=signal_period).alias("macd_signal")
+    return macd_line.ewm_mean(span=signal_period, min_periods=signal_period).alias("macd_signal")  # type: ignore[call-arg]
 
 
 def _macd_hist(
@@ -86,10 +86,10 @@ def _macd_hist(
         Series of MACD histogram values.
     """
     close = df[column]
-    ema_fast = close.ewm_mean(span=fast_period, min_periods=fast_period)
-    ema_slow = close.ewm_mean(span=slow_period, min_periods=slow_period)
+    ema_fast = close.ewm_mean(span=fast_period, min_periods=fast_period)  # type: ignore[call-arg]
+    ema_slow = close.ewm_mean(span=slow_period, min_periods=slow_period)  # type: ignore[call-arg]
     macd_line = ema_fast - ema_slow
-    signal = macd_line.ewm_mean(span=signal_period, min_periods=signal_period)
+    signal = macd_line.ewm_mean(span=signal_period, min_periods=signal_period)  # type: ignore[call-arg]
     return (macd_line - signal).alias("macd_hist")
 
 
@@ -111,7 +111,6 @@ def _adx(df: pl.DataFrame, *, period: int = 14) -> pl.Series:
     """
     high = df["high"]
     low = df["low"]
-    close = df["close"]
 
     up_move = high - high.shift(1)
     down_move = low.shift(1) - low
@@ -122,8 +121,8 @@ def _adx(df: pl.DataFrame, *, period: int = 14) -> pl.Series:
     tr = true_range(df)
 
     atr = wilder_smooth(tr, period)
-    plus_di = 100.0 * wilder_smooth(plus_dm, period) / atr
-    minus_di = 100.0 * wilder_smooth(minus_dm, period) / atr
+    plus_di = 100.0 * wilder_smooth(plus_dm, period) / atr  # type: ignore[arg-type]
+    minus_di = 100.0 * wilder_smooth(minus_dm, period) / atr  # type: ignore[arg-type]
 
     dx = 100.0 * (plus_di - minus_di).abs() / (plus_di + minus_di)
     adx = wilder_smooth(dx, period)
@@ -146,7 +145,7 @@ def _aroon_up(df: pl.DataFrame, *, period: int = 25) -> pl.Series:
     """
     high = df["high"]
     return (
-        high.rolling_map(
+        high.rolling_map(  # type: ignore[call-arg]
             function=lambda s: (period - list(reversed(list(s))).index(max(s))) / period * 100,
             window_size=period + 1,
             min_periods=period + 1,
@@ -167,7 +166,7 @@ def _aroon_down(df: pl.DataFrame, *, period: int = 25) -> pl.Series:
     """
     low = df["low"]
     return (
-        low.rolling_map(
+        low.rolling_map(  # type: ignore[call-arg]
             function=lambda s: (period - list(reversed(list(s))).index(min(s))) / period * 100,
             window_size=period + 1,
             min_periods=period + 1,
@@ -196,7 +195,7 @@ def _cci(df: pl.DataFrame, *, period: int = 20) -> pl.Series:
     sma_tp = tp.rolling_mean(window_size=period)
 
     # Mean absolute deviation
-    mad = tp.rolling_map(
+    mad = tp.rolling_map(  # type: ignore[call-arg]
         function=lambda s: sum(abs(x - sum(s) / len(s)) for x in s) / len(s),
         window_size=period,
         min_periods=period,
@@ -300,9 +299,9 @@ def _trix(df: pl.DataFrame, *, period: int = 15, column: str = "close") -> pl.Se
         Series of TRIX values.
     """
     s = df[column]
-    ema1 = s.ewm_mean(span=period, min_periods=period)
-    ema2 = ema1.ewm_mean(span=period, min_periods=period)
-    ema3 = ema2.ewm_mean(span=period, min_periods=period)
+    ema1 = s.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
+    ema2 = ema1.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
+    ema3 = ema2.ewm_mean(span=period, min_periods=period)  # type: ignore[call-arg]
     return ((ema3 - ema3.shift(1)) / ema3.shift(1) * 100).alias("trix")
 
 

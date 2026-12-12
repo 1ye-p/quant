@@ -6,8 +6,7 @@ Normalizes to UTF-8 CSV + generates a human-readable column summary as the
 
 from __future__ import annotations
 
-import io
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
@@ -59,7 +58,7 @@ class TabularLoader(DocumentLoader):
             source_type=self.source_type,
             language=request.language,
             content_hash=content_hash,
-            ingested_at=datetime.now(tz=timezone.utc),
+            ingested_at=datetime.now(tz=UTC),
         )
         return LoadedDocument(doc_id=doc_id, source_type=self.source_type,
                               raw_path=raw_path, text=text, meta=meta)
@@ -67,7 +66,7 @@ class TabularLoader(DocumentLoader):
     @staticmethod
     def _load_excel(path: Path) -> pl.DataFrame:
         try:
-            import openpyxl
+            import openpyxl  # noqa: F401  # 可用性探针：read_excel 的 xlsx 引擎，缺失时给出干净 ImportError
             import pandas as pd
             df_pd = pd.read_excel(path)
             return pl.from_pandas(df_pd)

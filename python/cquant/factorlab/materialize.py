@@ -60,11 +60,11 @@ class FactorMaterializer:
         名字都可解析。外部指标（silver_external_indicators 个股级 DISTINCT
         indicator_key → ExternalIndicatorFactor）与内置同名时内置优先。
         """
-        from cquant.factorlab.factors import BUILTIN_FACTORS
         from cquant.factorlab.custom_factor_loader import load_custom_factors
         from cquant.factorlab.external_factor_loader import (
             load_external_indicator_factors,
         )
+        from cquant.factorlab.factors import BUILTIN_FACTORS
 
         for factor in BUILTIN_FACTORS:
             if factor.name not in self._registry:

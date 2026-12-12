@@ -50,8 +50,8 @@ class ClaudeProvider(LLMProvider):
             response = await client.messages.create(
                 model=self.model,
                 max_tokens=max_tokens,
-                system=prompt_system or None,
-                messages=payload,
+                system=prompt_system or None,  # type: ignore[arg-type]
+                messages=payload,  # type: ignore[arg-type]
             )
             return self._parse_response(response)
         except Exception as exc:

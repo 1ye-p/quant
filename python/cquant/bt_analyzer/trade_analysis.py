@@ -179,19 +179,19 @@ class TradeAnalyzer:
         # --- Profit factor ---
         gross_profit = rt_df.filter(pl.col("pnl") > 0)["pnl"].sum()
         gross_loss = abs(rt_df.filter(pl.col("pnl") < 0)["pnl"].sum())
-        profit_factor = gross_profit / gross_loss if gross_loss > 0 else float("inf")
+        profit_factor = gross_profit / gross_loss if gross_loss > 0 else float("inf")  # type: ignore[operator]
 
         # --- Payoff ratio ---
         wins = rt_df.filter(pl.col("pnl") > 0)
         losses = rt_df.filter(pl.col("pnl") < 0)
         avg_win = wins["pnl"].mean() if len(wins) > 0 else 0.0
-        avg_loss = abs(losses["pnl"].mean()) if len(losses) > 0 else 0.0
-        payoff_ratio = avg_win / avg_loss if avg_loss > 0 else float("inf")
+        avg_loss = abs(losses["pnl"].mean()) if len(losses) > 0 else 0.0  # type: ignore[arg-type]
+        payoff_ratio = avg_win / avg_loss if avg_loss > 0 else float("inf")  # type: ignore[operator]
 
         # --- Expectancy ---
         win_rate = len(wins) / total_trades if total_trades > 0 else 0.0
         loss_rate = 1 - win_rate
-        expectancy = (win_rate * avg_win) - (loss_rate * avg_loss)
+        expectancy = (win_rate * avg_win) - (loss_rate * avg_loss)  # type: ignore[operator]
 
         # --- Holding period stats ---
         holding_periods = rt_df["holding_days"].to_list()
@@ -203,8 +203,8 @@ class TradeAnalyzer:
         return TradeAnalysisResult(
             holding_period_stats=hp_stats,
             win_loss_stats=wl_stats,
-            profit_factor=round(profit_factor, 4),
-            payoff_ratio=round(payoff_ratio, 4),
+            profit_factor=round(profit_factor, 4),  # type: ignore[arg-type]
+            payoff_ratio=round(payoff_ratio, 4),  # type: ignore[arg-type]
             expectancy=round(expectancy, 6),
             total_trades=total_trades,
         )
@@ -389,12 +389,12 @@ class TradeAnalyzer:
             winning_trades=len(wins),
             losing_trades=len(losses),
             win_rate=round(win_rate, 4),
-            avg_win=round(avg_win, 4),
-            avg_loss=round(avg_loss, 4),
-            largest_win=round(largest_win, 4),
-            largest_loss=round(largest_loss, 4),
-            avg_win_days=round(avg_win_days, 2),
-            avg_loss_days=round(avg_loss_days, 2),
+            avg_win=round(avg_win, 4),  # type: ignore[arg-type]
+            avg_loss=round(avg_loss, 4),  # type: ignore[arg-type]
+            largest_win=round(largest_win, 4),  # type: ignore[arg-type]
+            largest_loss=round(largest_loss, 4),  # type: ignore[arg-type]
+            avg_win_days=round(avg_win_days, 2),  # type: ignore[arg-type]
+            avg_loss_days=round(avg_loss_days, 2),  # type: ignore[arg-type]
             max_win_streak=max_win_streak,
             max_loss_streak=max_loss_streak,
             win_streaks=_win_streaks,

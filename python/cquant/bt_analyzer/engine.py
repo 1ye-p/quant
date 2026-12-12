@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 import polars as pl
 
 from cquant.backtest_vector.engine import BacktestResult
-
-logger = logging.getLogger(__name__)
 from cquant.bt_analyzer.cpcv import CPCVAnalyzer
 from cquant.bt_analyzer.models import AnalysisReport, AnalysisSpec, OverfitScore, ValidationWindow
 from cquant.bt_analyzer.multiple_testing import MultipleTestingCorrector
@@ -19,6 +19,13 @@ from cquant.bt_analyzer.sharpe import SharpeMetrics
 from cquant.bt_analyzer.stability import StabilityAnalyzer
 from cquant.bt_analyzer.walk_forward import WalkForwardAnalyzer
 from cquant.bt_analyzer.walk_forward_refit import WalkForwardRefit
+
+if TYPE_CHECKING:
+    # Q1: BacktestSpec 仅供注解使用（原引号前向引用触发 F821/name-defined）；
+    # 运行时导入会形成引擎↔分析器循环依赖，故挂在 TYPE_CHECKING 下。
+    from cquant.backtest_vector.engine import BacktestSpec
+
+logger = logging.getLogger(__name__)
 
 
 class AnalysisEngine:
@@ -41,7 +48,7 @@ class AnalysisEngine:
         result: BacktestResult,
         spec: AnalysisSpec | None = None,
         use_refit: bool = False,
-        refit_callback: "Callable[[BacktestSpec, date, date], BacktestSpec] | None" = None,
+        refit_callback: Callable[[BacktestSpec, date, date], BacktestSpec] | None = None,
     ) -> AnalysisReport:
         """Execute all analyzers and return a consolidated AnalysisReport.
 
@@ -187,7 +194,7 @@ class AnalysisEngine:
             tca_summary=tca_summary,
             tca_by_asset=tca_by_asset,
             tca_by_date=tca_by_date,
-            created_at=datetime.now(tz=timezone.utc),
+            created_at=datetime.now(tz=UTC),
         )
 
     # Alias for convenience

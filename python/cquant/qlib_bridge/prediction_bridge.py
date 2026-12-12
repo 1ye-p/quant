@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from cquant.qlib_bridge._compat import QLIB_AVAILABLE, qlib_or_fallback
+from cquant.qlib_bridge._compat import qlib_or_fallback
 
 logger = logging.getLogger(__name__)
 

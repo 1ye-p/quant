@@ -7,7 +7,7 @@ take-profit logic that can be layered on top of raw signals.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import polars as pl
 

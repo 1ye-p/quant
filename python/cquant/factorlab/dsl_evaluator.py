@@ -1,14 +1,18 @@
 """Compile DSL AST into Polars expressions."""
 
 from __future__ import annotations
-from typing import Any
 
 import polars as pl
 
+from cquant.factorlab.dsl_functions import AVAILABLE_COLUMNS, FUNCTIONS
 from cquant.factorlab.dsl_parser import (
-    ASTNode, NumberNode, ColumnNode, BinaryOpNode, UnaryOpNode, FunctionCallNode,
+    ASTNode,
+    BinaryOpNode,
+    ColumnNode,
+    FunctionCallNode,
+    NumberNode,
+    UnaryOpNode,
 )
-from cquant.factorlab.dsl_functions import FUNCTIONS, AVAILABLE_COLUMNS
 
 
 class DSLError(Exception):
@@ -16,7 +20,7 @@ class DSLError(Exception):
 
 
 def _evaluate_func_arg(
-    node: ASTNode, extra_columns: "set[str] | list[str] | None" = None
+    node: ASTNode, extra_columns: set[str] | list[str] | None = None
 ) -> pl.Expr | int | float:
     """Evaluate a function argument — return scalar for NumberNode, Expr otherwise."""
     if isinstance(node, NumberNode):
@@ -25,7 +29,7 @@ def _evaluate_func_arg(
     return evaluate(node, extra_columns)
 
 
-def evaluate(node: ASTNode, extra_columns: "set[str] | list[str] | None" = None) -> pl.Expr:
+def evaluate(node: ASTNode, extra_columns: set[str] | list[str] | None = None) -> pl.Expr:
     """Compile an AST node into a Polars expression.
 
     *extra_columns* extends the module-level ``AVAILABLE_COLUMNS`` whitelist
@@ -53,17 +57,17 @@ def evaluate(node: ASTNode, extra_columns: "set[str] | list[str] | None" = None)
         left = evaluate(node.left, extra_columns)
         right = evaluate(node.right, extra_columns)
         ops = {
-            '+': lambda l, r: l + r,
-            '-': lambda l, r: l - r,
-            '*': lambda l, r: l * r,
-            '/': lambda l, r: l / r,
-            '^': lambda l, r: l ** r,
-            '>': lambda l, r: (l > r).cast(pl.Int8),
-            '<': lambda l, r: (l < r).cast(pl.Int8),
-            '>=': lambda l, r: (l >= r).cast(pl.Int8),
-            '<=': lambda l, r: (l <= r).cast(pl.Int8),
-            '==': lambda l, r: (l == r).cast(pl.Int8),
-            '!=': lambda l, r: (l != r).cast(pl.Int8),
+            '+': lambda lhs, rhs: lhs + rhs,
+            '-': lambda lhs, rhs: lhs - rhs,
+            '*': lambda lhs, rhs: lhs * rhs,
+            '/': lambda lhs, rhs: lhs / rhs,
+            '^': lambda lhs, rhs: lhs ** rhs,
+            '>': lambda lhs, rhs: (lhs > rhs).cast(pl.Int8),
+            '<': lambda lhs, rhs: (lhs < rhs).cast(pl.Int8),
+            '>=': lambda lhs, rhs: (lhs >= rhs).cast(pl.Int8),
+            '<=': lambda lhs, rhs: (lhs <= rhs).cast(pl.Int8),
+            '==': lambda lhs, rhs: (lhs == rhs).cast(pl.Int8),
+            '!=': lambda lhs, rhs: (lhs != rhs).cast(pl.Int8),
         }
         if node.op not in ops:
             raise DSLError(f"Unknown operator: {node.op}")
@@ -85,7 +89,7 @@ def evaluate(node: ASTNode, extra_columns: "set[str] | list[str] | None" = None)
 
 
 def compile_expression(
-    expression: str, extra_columns: "set[str] | list[str] | None" = None
+    expression: str, extra_columns: set[str] | list[str] | None = None
 ) -> pl.Expr:
     """Parse and compile a DSL expression string into a Polars expression.
 

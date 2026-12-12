@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from cquant.scheduler.scheduler_lock import acquire_scheduler_lock, lock_path_from_env
 
@@ -107,8 +108,8 @@ def _with_retry(
 def _job_price_ingest(catalog: Any) -> None:
     """Incremental price ingestion: latest silver date -> today."""
     from cquant.core.enums import Frequency, Market
-    from cquant.datahub.ingest import IngestionSpec, MarketIngestionOrchestrator
     from cquant.datahub.connectors.akshare_connector import AKShareConnector
+    from cquant.datahub.ingest import IngestionSpec, MarketIngestionOrchestrator
 
     latest_df = catalog.query("SELECT MAX(trade_date) as last_date FROM silver_prices_1d")
     if latest_df.is_empty() or latest_df["last_date"][0] is None:
@@ -411,7 +412,8 @@ def _job_minute_ingest(catalog: Any) -> None:
     ``CQUANT_MINUTE_INGEST_BUDGET`` 可调，与回灌任务共享周配额——R5）。
     """
     import os
-    from datetime import date as _date, timedelta as _timedelta
+    from datetime import date as _date
+    from datetime import timedelta as _timedelta
 
     from cquant.datahub.connectors.ifind_http_connector import mock_from_env
     from cquant.datahub.pipelines.minute_ingest import run_minute_ingest
@@ -427,7 +429,7 @@ def _job_minute_ingest(catalog: Any) -> None:
         try:  # best-effort 留痕（与 _record_run 同构）
             catalog.execute(
                 "INSERT INTO _scheduler_runs VALUES (?, ?, ?)",
-                ["minute_ingest", datetime.now(tz=timezone.utc),
+                ["minute_ingest", datetime.now(tz=UTC),
                  "skipped_no_credentials"],
             )
         except Exception:
@@ -522,7 +524,6 @@ class DataScheduler:
 
         from apscheduler.schedulers.blocking import BlockingScheduler
         from apscheduler.triggers.cron import CronTrigger
-        from apscheduler.triggers.interval import IntervalTrigger
 
         sched = BlockingScheduler(timezone=self._tz)
 
@@ -848,7 +849,7 @@ class DataScheduler:
         try:
             self._catalog.execute(
                 "INSERT INTO _scheduler_runs VALUES (?, ?, ?)",
-                [job_id, datetime.now(tz=timezone.utc), status],
+                [job_id, datetime.now(tz=UTC), status],
             )
         except Exception:
             logger.debug("Failed to record scheduler run for %s", job_id, exc_info=True)

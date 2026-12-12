@@ -8,7 +8,6 @@ calendar-aware scheduling.
 from __future__ import annotations
 
 import logging
-from datetime import date
 
 import duckdb
 import polars as pl

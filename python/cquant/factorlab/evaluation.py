@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import polars as pl
 from scipy import stats
-from scipy.stats import pearsonr, spearmanr, t as student_t
+from scipy.stats import pearsonr, spearmanr
+from scipy.stats import t as student_t
 
 
 @dataclass
@@ -79,7 +80,7 @@ class FactorEvaluator:
 
     def mean_ic(self, factors: pl.DataFrame, returns: pl.DataFrame) -> float:
         """Mean IC across all evaluated dates."""
-        return float(self.ic_series(factors, returns)["ic"].mean())
+        return float(self.ic_series(factors, returns)["ic"].mean())  # type: ignore[arg-type]
 
     def net_ic(
         self,
@@ -319,9 +320,13 @@ class FactorEvaluator:
                 break
 
             # Shift factor dates forward by lag
+            # (Q1/B023: lambda 经默认参绑定当轮 date_shift —— map_elements 在同轮
+            # 消费，原写法实际安全，但默认参绑定消除对消费时序的隐式依赖，零行为。)
             shifted = factors.with_columns(
                 pl.col("trade_date")
-                .map_elements(lambda d: date_shift.get(d), return_dtype=pl.Date)
+                .map_elements(
+                    lambda d, _shift=date_shift: _shift.get(d), return_dtype=pl.Date  # type: ignore[misc]
+                )
                 .alias("shifted_date")
             ).drop_nulls("shifted_date")
 
@@ -398,7 +403,7 @@ class FactorEvaluator:
         joined = self._join(factors, returns)
 
         rows: list[dict] = []
-        for dt, group in joined.group_by("trade_date", maintain_order=True):
+        for _dt, group in joined.group_by("trade_date", maintain_order=True):
             n = len(group)
             if n < n_quantiles:
                 continue
@@ -410,7 +415,7 @@ class FactorEvaluator:
                 slice_df = sorted_group.slice(start, end - start)
                 mean_ret = slice_df[self.return_col].mean()
                 if mean_ret is not None:
-                    rows.append({"quantile": q + 1, "mean_return": float(mean_ret)})
+                    rows.append({"quantile": q + 1, "mean_return": float(mean_ret)})  # type: ignore[arg-type]
 
         if not rows:
             return pl.DataFrame({

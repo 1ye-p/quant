@@ -13,8 +13,7 @@ inference.  Alpha360 feature loading is handled transparently when the model's
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -28,12 +27,10 @@ from cquant.ml_lab.base import (
     frame_to_matrix,
     infer_feature_names,
     regression_metrics,
-    target_to_vector,
 )
 from cquant.qlib_bridge._compat import QLIB_AVAILABLE
 
 if TYPE_CHECKING:
-    from cquant.datahub.catalog import Catalog
     from cquant.qlib_bridge.models import ModelInfo
 
 logger = logging.getLogger(__name__)
@@ -64,7 +61,7 @@ class QlibModelTrainer(Trainer):
 
         self.model_name = model_name
         self.model_params = model_params or {}
-        self._model_info: "ModelInfo" = get_model_info(model_name)
+        self._model_info: ModelInfo = get_model_info(model_name)
 
         if self._model_info.engine != "qlib":
             raise ValueError(
@@ -157,7 +154,7 @@ class QlibModelTrainer(Trainer):
         # Generate validation predictions for metrics
         predictions = model.predict(X_valid)
         predictions = np.asarray(predictions, dtype=np.float64).ravel()
-        metrics = regression_metrics(y_valid, predictions)
+        metrics = regression_metrics(y_valid, predictions)  # type: ignore[arg-type]
 
         # Persist the model
         model_id = build_model_id(config, self.name)
@@ -174,7 +171,7 @@ class QlibModelTrainer(Trainer):
             trainer_name=self.name,
             feature_names=feature_names,
             target_name=target_name,
-            trained_at=datetime.now(tz=timezone.utc),
+            trained_at=datetime.now(tz=UTC),
             metrics=metrics,
             model_path=str(model_path),
             metadata={
@@ -204,8 +201,8 @@ class QlibModelTrainer(Trainer):
             ``model_path`` must point to a trusted file. ``pickle.load`` can
             execute arbitrary code if the file has been tampered with.
         """
-        import pickle
         import pathlib
+        import pickle
 
         model_path = pathlib.Path(model_artifact.model_path)
         if not model_path.exists():

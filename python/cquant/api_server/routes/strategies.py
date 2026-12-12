@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -103,7 +103,7 @@ async def list_strategies(catalog: CatalogDep) -> dict:
 @router.post("", status_code=201)
 async def create_strategy(body: StrategyCreateBody, catalog: CatalogDep) -> dict:
     """创建新策略配置，strategy_id 须唯一；已存在时返回 409。"""
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     parsed = _parse_config(body.config_text, body.config_format)
 
     # Reject invalid JSON before persisting
@@ -149,7 +149,7 @@ async def update_strategy(strategy_id: str, body: StrategyUpdateBody, catalog: C
     if existing.is_empty():
         raise HTTPException(status_code=404, detail=f"Strategy '{strategy_id}' not found")
 
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
     parsed = _parse_config(body.config_text, body.config_format)
     if body.config_format == "json" and parsed is None:
         raise HTTPException(status_code=422, detail="config_text is not valid JSON")

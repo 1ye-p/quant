@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +43,7 @@ class KBFilesystem:
         """
         content_hash = hashlib.sha256(content).hexdigest()
         source_slug = _slugify(request.source_name or "unknown")
-        year = datetime.now(tz=timezone.utc).strftime("%Y")
+        year = datetime.now(tz=UTC).strftime("%Y")
         doc_id = f"{source_slug}__{year}__{content_hash[:8]}"
         source_type = request.extra.get("source_type", _guess_source_type(request.uri))
 
@@ -64,7 +63,7 @@ class KBFilesystem:
                 "logical_type": request.logical_type,
                 "language": request.language,
                 "uri": request.uri,
-                "ingested_at": datetime.now(tz=timezone.utc).isoformat(),
+                "ingested_at": datetime.now(tz=UTC).isoformat(),
             }
             meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 

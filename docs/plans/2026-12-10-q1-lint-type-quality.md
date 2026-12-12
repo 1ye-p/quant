@@ -50,12 +50,12 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 钉版本后三方一致（本地装好同版本，CI 声明同版本）
-- [ ] `ruff check python/cquant` exit 0（或仅存带理由的显式豁免）
-- [ ] `mypy python/cquant` exit 0（或显式基线 + 移交清单）
-- [ ] 全量单测 0 红（含 401 两文件的定性结论）
-- [ ] 处置报告：分桶统计 + 修/豁免/移交三类清单 + 理由
-- [ ] CI 保持绿（如本地无法验证 CI，报告注明）
+- [x] 钉版本后三方一致（本地装好同版本，CI 声明同版本）— ruff==0.17.6 / mypy==2.4.1（environment.yml 钉死 + pyproject dev 组同步 + cQuanty 本地已装；environment.yml 变更使 CI micromamba cache-environment 缓存失效，CI 将按钉版重建）
+- [x] `ruff check python/cquant` exit 0（或仅存带理由的显式豁免）— All checks passed（1706→0；config 级 9 条带理由 ignore + 冻结区 per-file-ignores + 9 处带理由 noqa）
+- [x] `mypy python/cquant` exit 0（或显式基线 + 移交清单）— Success: no issues found in 387 source files（732→0；disallow_untyped_defs 显式基线化 + 无 stubs 三方 per-module overrides + 199 处带码 type: ignore + 移交清单见变更报告）
+- [x] 全量单测 0 红（含 401 两文件的定性结论）— 401 根因：worktree 嵌套主仓目录，app.py load_dotenv() 向上扫到主仓 .env 的 CQUANT_API_KEY；已在 python/tests/conftest.py 会话级置空隔离（test_auth_strict 的 monkeypatch 不受影响）
+- [x] 处置报告：分桶统计 + 修/豁免/移交三类清单 + 理由（见变更报告）
+- [x] CI 保持绿（如本地无法验证 CI，报告注明）— 定性修正：main CI 在本批之前已连红 ≥4 次（run 279-282，python job 败于 Ruff lint 步骤；rust job 另有 maturin build 预存失败，不在本卡范围）；本地 ruff/mypy 全绿后 python job 可恢复，rust job 需另行处理
 
 ## 约束
 

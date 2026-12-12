@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
@@ -66,7 +66,7 @@ async def create_share(body: ShareRequest, catalog: CatalogDep) -> dict:
     _ensure_share_table(catalog)
 
     share_id = uuid4().hex[:12]
-    now = datetime.now(tz=timezone.utc).isoformat()
+    now = datetime.now(tz=UTC).isoformat()
 
     try:
         catalog.execute(
@@ -74,7 +74,7 @@ async def create_share(body: ShareRequest, catalog: CatalogDep) -> dict:
             "VALUES (?, ?, ?, ?, ?)",
             [share_id, body.content_type, body.content_id, body.created_by or None, now],
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Failed to create share link")
         raise HTTPException(status_code=500, detail="Failed to create share link")
 
@@ -96,7 +96,7 @@ async def get_share(share_id: str, catalog: CatalogDep) -> dict:
             "FROM shares WHERE share_id = ?",
             [share_id],
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Failed to query share %s", share_id)
         raise HTTPException(status_code=500, detail="Failed to retrieve share")
 
@@ -110,8 +110,8 @@ async def get_share(share_id: str, catalog: CatalogDep) -> dict:
         try:
             expires_at = datetime.fromisoformat(str(row["expires_at"]))
             if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
-            if datetime.now(tz=timezone.utc) > expires_at:
+                expires_at = expires_at.replace(tzinfo=UTC)
+            if datetime.now(tz=UTC) > expires_at:
                 raise HTTPException(status_code=404, detail="Share link has expired")
         except HTTPException:
             raise

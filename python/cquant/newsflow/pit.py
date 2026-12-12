@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import polars as pl
 
@@ -25,8 +25,8 @@ class PITGate:
             raise SchemaValidationError(
                 "PITGate.filter() requires an 'available_at' column in the DataFrame"
             )
-        utc = as_of_ts if as_of_ts.tzinfo else as_of_ts.replace(tzinfo=timezone.utc)
-        utc = utc.astimezone(timezone.utc)
+        utc = as_of_ts if as_of_ts.tzinfo else as_of_ts.replace(tzinfo=UTC)
+        utc = utc.astimezone(UTC)
         return frame.filter(
             pl.col("available_at")
             <= pl.lit(utc, dtype=pl.Datetime(time_unit="us", time_zone="UTC"))

@@ -1,5 +1,6 @@
 """cquant.core — Shared domain types, enums, errors, event bus, clock, and config."""
 
+from cquant.core.config import settings
 from cquant.core.enums import (
     AdjMethod,
     AssetClass,
@@ -21,7 +22,6 @@ from cquant.core.errors import (
     PluginError,
     RiskDecisionError,
 )
-from cquant.core.config import settings
 from cquant.core.types import (
     Asset,
     Bar,

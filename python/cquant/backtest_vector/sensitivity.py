@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import itertools
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import numpy as np
 import polars as pl
 
 from cquant.backtest_vector.engine import BacktestResult, BacktestSpec, VectorBacktestEngine
-from cquant.backtest_vector.metrics import BacktestMetrics
 from cquant.core.jobs import JobCancelledError
 
 logger = logging.getLogger(__name__)
@@ -72,9 +71,9 @@ class SensitivityResult:
             "best_params": self.best_params,
             "best_metric_value": self.best_metric_value,
             "robustness_score": self.robustness_score,
-            "metric_std": float(self.results_df["primary_metric"].std()) if not self.results_df.is_empty() else 0.0,
+            "metric_std": float(self.results_df["primary_metric"].std()) if not self.results_df.is_empty() else 0.0,  # type: ignore[arg-type]
             "metric_range": float(
-                self.results_df["primary_metric"].max() - self.results_df["primary_metric"].min()
+                self.results_df["primary_metric"].max() - self.results_df["primary_metric"].min()  # type: ignore[arg-type,operator]
             ) if not self.results_df.is_empty() else 0.0,
         }
 

@@ -9,10 +9,10 @@ Usage::
     results = kb.search(SearchQuery(text="AI stocks momentum"))
 """
 
-from cquant.knowledge_base.service import KnowledgeBaseService
-from cquant.knowledge_base.schemas.document import IngestRequest, IngestResult, LoadedDocument
-from cquant.knowledge_base.schemas.search import SearchQuery, SearchResponse, SearchHit
 from cquant.knowledge_base.process.embedder import EmbeddingProvider, NullEmbeddingProvider
+from cquant.knowledge_base.schemas.document import IngestRequest, IngestResult, LoadedDocument
+from cquant.knowledge_base.schemas.search import SearchHit, SearchQuery, SearchResponse
+from cquant.knowledge_base.service import KnowledgeBaseService
 
 __all__ = [
     "KnowledgeBaseService",

@@ -91,6 +91,7 @@ def cmd_ingest(args: argparse.Namespace) -> None:
             print(f"Ingestion complete: version_id={version_id}")
         elif args.source in ("akshare", "tushare", "yfinance"):
             import os
+
             from cquant.core.enums import Frequency, Market
             from cquant.datahub.ingest import IngestionSpec
 
@@ -110,9 +111,9 @@ def cmd_ingest(args: argparse.Namespace) -> None:
             elif args.source == "tushare":
                 from cquant.datahub.connectors.tushare_connector import TushareConnector
                 token = args.token or os.environ.get("TUSHARE_TOKEN", "")
-                connector = TushareConnector(token=token)
+                connector = TushareConnector(token=token)  # type: ignore[assignment]
             else:  # yfinance
-                from cquant.datahub.connectors.yfinance_connector import YFinanceConnector
+                from cquant.datahub.connectors.yfinance_connector import YFinanceConnector  # type: ignore[attr-defined]
                 connector = YFinanceConnector()
 
             orchestrator = MarketIngestionOrchestrator(catalog, [connector])
@@ -205,7 +206,7 @@ def cmd_factors(args: argparse.Namespace) -> None:
     """Handle 'factors' command."""
     from cquant.factorlab.factor import FactorRegistry
     from cquant.factorlab.factors import BUILTIN_FACTORS
-    from cquant.factorlab.materialize import FactorMaterializer, FactorMaterializationSpec
+    from cquant.factorlab.materialize import FactorMaterializationSpec, FactorMaterializer
 
     with _open_catalog(args.catalog, "factors") as catalog:
 
@@ -295,10 +296,8 @@ def cmd_backtest(args: argparse.Namespace) -> None:
 
 def cmd_analyze(args: argparse.Namespace) -> None:
     """Handle 'analyze' command."""
-    from cquant.backtest_vector.engine import BacktestResult
-    from cquant.bt_analyzer.run import AnalysisRunner, AnalysisRunSpec
 
-    with _open_catalog(args.catalog, "analyze") as catalog:
+    with _open_catalog(args.catalog, "analyze"):
 
         # Load backtest result (simplified - in real usage, load from persisted data)
         print("Analysis command requires a BacktestResult object")
@@ -308,8 +307,8 @@ def cmd_analyze(args: argparse.Namespace) -> None:
 
 def cmd_tca(args: argparse.Namespace) -> None:
     """Handle 'tca' command."""
+
     from cquant.backtest_vector.tca import TransactionCostAnalyzer
-    import polars as pl
 
     with _open_catalog(args.catalog, "tca") as catalog:
         _ensure_schema(catalog)
@@ -351,7 +350,6 @@ def cmd_tca(args: argparse.Namespace) -> None:
 
 def cmd_positions(args: argparse.Namespace) -> None:
     """Handle 'positions' command."""
-    import json
 
     with _open_catalog(args.catalog, "positions") as catalog:
         _ensure_schema(catalog)
@@ -571,6 +569,7 @@ def _detect_exchange(symbol: str) -> str:
 def cmd_trade_buy(args: argparse.Namespace) -> None:
     """Handle 'trade buy' command."""
     import uuid
+
     from cquant.execution.broker import Order
 
     broker = _get_broker(args.broker)
@@ -583,7 +582,7 @@ def cmd_trade_buy(args: argparse.Namespace) -> None:
         print(f"Cannot get price for {args.symbol}, use --limit", file=sys.stderr)
         sys.exit(1)
 
-    price = args.limit or quotes[args.symbol].price
+    # (Q1/F841: price 未被消费，删除 —— 上方 581 行守卫保证不触发 KeyError。)
     exchange = _detect_exchange(args.symbol)
     order = Order(
         order_id=str(uuid.uuid4())[:8],
@@ -605,6 +604,7 @@ def cmd_trade_buy(args: argparse.Namespace) -> None:
 def cmd_trade_sell(args: argparse.Namespace) -> None:
     """Handle 'trade sell' command."""
     import uuid
+
     from cquant.execution.broker import Order
 
     broker = _get_broker(args.broker)

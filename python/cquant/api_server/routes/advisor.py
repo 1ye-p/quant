@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 
 from cquant.ai_advisor import (
+    AdvisorOrchestrator,
     AdvisorSession,
     ClaudeProvider,
     FallbackProvider,
@@ -27,6 +28,7 @@ from cquant.ai_advisor.agents import (
 from cquant.ai_advisor.agents.base import AgentTurn
 from cquant.ai_advisor.context import RAGContext
 from cquant.ai_advisor.orchestrator import _debate_ctx, _fallback_md, _writer_ctx
+from cquant.ai_advisor.session_store import SessionStore
 from cquant.ai_advisor.tools import (
     AlertStatusTool,
     AnalysisReportTool,
@@ -46,7 +48,6 @@ from cquant.api_server.schemas.advisor import (
     AdvisorReportRequest,
     AdvisorReportResponse,
 )
-from cquant.ai_advisor.session_store import SessionStore
 from cquant.core.config import settings
 from cquant.knowledge_base.store.vector_lance import LanceVectorStore
 
@@ -124,7 +125,7 @@ def _get_orchestrator(catalog: CatalogDep, kb: KBServiceDep):
     )
 
 
-OrchestratorDep = Annotated[object, Depends(_get_orchestrator)]
+OrchestratorDep = Annotated[AdvisorOrchestrator, Depends(_get_orchestrator)]
 
 
 @router.post("/chat", response_model=AdvisorChatResponse)

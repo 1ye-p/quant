@@ -8,7 +8,7 @@ from datetime import datetime
 try:
     import akshare as ak  # noqa: F401
 except ImportError:
-    ak = None  # type: ignore[assignment]
+    ak = None
 
 
 def get_stock_history(

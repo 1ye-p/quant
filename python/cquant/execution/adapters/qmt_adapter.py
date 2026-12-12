@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from cquant.execution.adapter import BrokerAdapter, BrokerInfo
@@ -61,7 +61,8 @@ class QMTAdapter(BrokerAdapter):
     def connect(self) -> None:
         """Connect to QMT mini terminal."""
         try:
-            from xtquant import xttrader, xtdata  # type: ignore[import-untyped]
+            # xtdata 为可用性探针（本体未直接使用，xttrader 为使用项）
+            from xtquant import xtdata, xttrader  # noqa: F401
         except ImportError:
             raise RuntimeError(
                 "xtquant is not installed. "
@@ -76,14 +77,14 @@ class QMTAdapter(BrokerAdapter):
             )
 
             # Connect
-            result = self._xt_trader.connect()
+            result = self._xt_trader.connect()  # type: ignore[attr-defined]
             if result == 0:
                 self._connected = True
                 logger.info("Connected to QMT at %s:%s", self._host, self._port)
 
                 # Subscribe to account updates
                 if self._account_id:
-                    self._xt_trader.subscribe(self._account_id)
+                    self._xt_trader.subscribe(self._account_id)  # type: ignore[attr-defined]
             else:
                 logger.error("Failed to connect to QMT: result=%s", result)
 
@@ -123,13 +124,13 @@ class QMTAdapter(BrokerAdapter):
         if not self._connected or not self._xt_trader:
             order.status = OrderStatus.REJECTED
             order.reject_reason = "Not connected to QMT"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             self._fire_reject(order)
             return order
 
         try:
-            from xtquant.xttype import StockAccount  # type: ignore[import-untyped]
+            from xtquant.xttype import StockAccount
 
             # Parse asset_id (SSE:600036 -> 600036.SH)
             symbol = self._parse_asset_id(order.asset_id)
@@ -154,7 +155,7 @@ class QMTAdapter(BrokerAdapter):
             )
 
             order.status = OrderStatus.SUBMITTED
-            order.submitted_at = datetime.now(tz=timezone.utc)
+            order.submitted_at = datetime.now(tz=UTC)
             order.metadata["xt_order_id"] = xt_order_id
             self._orders[order.order_id] = order
 
@@ -163,7 +164,7 @@ class QMTAdapter(BrokerAdapter):
         except Exception as exc:
             order.status = OrderStatus.REJECTED
             order.reject_reason = str(exc)
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             self._fire_reject(order)
             logger.error("QMT order failed: %s", exc)
@@ -187,7 +188,7 @@ class QMTAdapter(BrokerAdapter):
                 account = self._account_id
                 self._xt_trader.cancel_order_stock(account, xt_order_id)
                 order.status = OrderStatus.CANCELLED
-                order.cancelled_at = datetime.now(tz=timezone.utc)
+                order.cancelled_at = datetime.now(tz=UTC)
                 self._fire_cancel(order)
         except Exception as exc:
             logger.error("QMT cancel failed: %s", exc)

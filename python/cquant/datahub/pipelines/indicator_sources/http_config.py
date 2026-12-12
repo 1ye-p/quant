@@ -101,7 +101,7 @@ class CustomHTTPConfig(BaseModel):
     max_bytes: int = 10485760  # 10 MiB default, hard cap 50 MiB
 
     @model_validator(mode="after")
-    def _validate(self) -> "CustomHTTPConfig":
+    def _validate(self) -> CustomHTTPConfig:
         self._validate_scheme()
         self._validate_date_placeholder()
         self._clamp_limits()

@@ -6,12 +6,12 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 
-from cquant.api_server.deps import CatalogDep, KBServiceDep
+from cquant.api_server.deps import KBServiceDep
 from cquant.api_server.schemas.knowledge import (
     IngestRequestBody,
     IngestResponseBody,
-    QAResponseBody,
     QARequestBody,
+    QAResponseBody,
     QASourceBody,
     SearchHitBody,
     SearchRequestBody,

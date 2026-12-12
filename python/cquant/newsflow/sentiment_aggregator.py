@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 
@@ -36,7 +36,7 @@ def aggregate_daily_sentiment(
 
     cutoff = datetime(
         as_of_date.year, as_of_date.month, as_of_date.day,
-        tzinfo=timezone.utc,
+        tzinfo=UTC,
     )
     start_dt = cutoff - timedelta(days=lookback_days)
 

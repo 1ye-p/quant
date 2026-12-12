@@ -27,11 +27,11 @@ class ToolContext:
 
     kb_service: KnowledgeBaseService
     catalog: Catalog
-    safety: "SafetyPolicy"
+    safety: SafetyPolicy
     vector_store: VectorStore | None = None
     session_id: str = ""
 
-    async def call(self, tool: "AdvisorTool", args: dict[str, Any]) -> ToolResult:
+    async def call(self, tool: AdvisorTool, args: dict[str, Any]) -> ToolResult:
         """Authorize and invoke *tool* with *args*."""
         allowed, reason = self.safety.authorize(tool.name, args)
         if not allowed:

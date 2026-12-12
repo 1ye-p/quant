@@ -165,7 +165,7 @@ class IntentRouter:
     def _llm_classify(self, text: str) -> list[str]:
         """Synchronous LLM classification fallback."""
         try:
-            from cquant.ai_advisor.providers.base import Message, LLMProvider
+            from cquant.ai_advisor.providers.base import LLMProvider, Message
 
             if not isinstance(self._llm, LLMProvider):
                 return []
@@ -180,7 +180,7 @@ class IntentRouter:
     async def _llm_classify_async(self, text: str) -> list[str]:
         """Async LLM classification fallback."""
         try:
-            from cquant.ai_advisor.providers.base import Message, LLMProvider
+            from cquant.ai_advisor.providers.base import LLMProvider, Message
 
             if not isinstance(self._llm, LLMProvider):
                 return []

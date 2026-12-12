@@ -8,7 +8,7 @@ AKShare docs: https://akshare.akfamily.xyz/
 from __future__ import annotations
 
 import logging
-from typing import Dict, Iterable, Tuple, Union
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
@@ -20,8 +20,8 @@ if QLIB_AVAILABLE:
         CalendarStorage,
         CalVT,
         FeatureStorage,
-        InstrumentStorage,
         InstKT,
+        InstrumentStorage,
         InstVT,
     )
 
@@ -152,7 +152,7 @@ if QLIB_AVAILABLE:
         def __delitem__(self, i) -> None:
             raise NotImplementedError("AKShareCalendarStorage is read-only")
 
-        def __getitem__(self, i) -> Union[CalVT, list[CalVT]]:
+        def __getitem__(self, i) -> CalVT | list[CalVT]:
             return self._load_calendar()[i]
 
         def __len__(self) -> int:
@@ -367,11 +367,11 @@ if QLIB_AVAILABLE:
         def write(self, data_array, index=None):
             raise NotImplementedError("AKShareFeatureStorage is read-only")
 
-        def __getitem__(self, i) -> Union[Tuple[int, float], pd.Series]:
+        def __getitem__(self, i) -> tuple[int, float] | pd.Series:
             s = self._load_data()
             if s.empty:
                 if isinstance(i, int):
-                    return (None, None)
+                    return (None, None)  # type: ignore[return-value]
                 return pd.Series(dtype=np.float32)
             return s[i]
 

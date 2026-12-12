@@ -6,14 +6,14 @@ falls back to cQuant's native WalkForwardValidator-based implementation.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from datetime import date, timedelta
+from dataclasses import dataclass
+from datetime import date
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import polars as pl
 
-from cquant.qlib_bridge._compat import QLIB_AVAILABLE, qlib_or_fallback
+from cquant.qlib_bridge._compat import qlib_or_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -164,9 +164,9 @@ def _qlib_rolling_splits(
 
 
 def ensemble_fold_predictions(
-    predictions: "pl.DataFrame",
+    predictions: pl.DataFrame,
     model_id_prefix: str,
-) -> "pl.DataFrame":
+) -> pl.DataFrame:
     """Deduplicate overlapping predictions from multiple walk-forward folds.
 
     Uses Qlib's RollingEnsemble when available, falls back to keep-latest logic.

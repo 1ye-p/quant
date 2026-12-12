@@ -16,9 +16,8 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
-import polars as pl
 from pydantic import ValidationError
 
 from cquant.datahub.catalog import Catalog
@@ -131,7 +130,7 @@ def resolve_source(
         if adapter is not None and source_ready(pinned):
             return adapter
 
-    reg = BUILTIN_BY_KEY.get(key)
+    reg = BUILTIN_BY_KEY.get(key)  # type: ignore[arg-type]
     if reg is None:
         raise NoSourceReadyError(
             f"{key!r}: not in builtin registry — P2 refresh only covers builtin rows"
@@ -208,7 +207,7 @@ def run_external_indicator_refresh(
       （max(trade_date)−4 .. 锚定日，5 日重叠吃近端修订；无数据自动转回填）。
     - 逐指标独立 try；同源指标间 ``inter_source_delay`` 串行间隔。
     """
-    started = datetime.now(timezone.utc)
+    started = datetime.now(UTC)
     summary = RefreshSummary(trigger=trigger, started_at=started)
     if adapters is None:
         adapters = {
@@ -229,7 +228,7 @@ def run_external_indicator_refresh(
     if keys is not None:
         targets = [k for k in keys]
     else:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         targets = [
             r["indicator_key"]
             for r in rows_by_key.values()
@@ -309,7 +308,7 @@ def run_external_indicator_refresh(
             _finish_error(catalog, run_id, key, result, exc)
         summary.results.append(result)
 
-    summary.finished_at = datetime.now(timezone.utc)
+    summary.finished_at = datetime.now(UTC)
     return summary
 
 
@@ -326,7 +325,7 @@ def _is_due(row: dict, now: datetime) -> bool:
     if isinstance(lr, str):
         lr = datetime.fromisoformat(lr)
     if lr.tzinfo is None:
-        lr = lr.replace(tzinfo=timezone.utc)
+        lr = lr.replace(tzinfo=UTC)
     return (now - lr).days >= _DUE_DAYS.get(freq, 0)
 
 

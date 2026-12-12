@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import importlib
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -58,7 +58,7 @@ class RustRiskBridge:
         self._last_snapshot = snapshot
         if self.available:
             try:
-                raw = self._state_machine.pre_trade_check(intent, self._to_rust_snapshot(snapshot), ctx)
+                raw = self._state_machine.pre_trade_check(intent, self._to_rust_snapshot(snapshot), ctx)  # type: ignore[union-attr]
                 return self._coerce_decision(raw, intent)
             except Exception as exc:
                 logger.warning("Rust pre_trade_check failed, using Python fallback: %s", exc)
@@ -67,7 +67,7 @@ class RustRiskBridge:
     def apply_fill(self, fill: OrderFill) -> RiskSnapshot:
         if self.available:
             try:
-                raw = self._state_machine.apply_fill(fill)
+                raw = self._state_machine.apply_fill(fill)  # type: ignore[union-attr]
                 self._last_snapshot = self._coerce_snapshot(raw)
                 return self._last_snapshot
             except Exception as exc:
@@ -78,7 +78,7 @@ class RustRiskBridge:
     def snapshot(self) -> RiskSnapshot:
         if self.available:
             try:
-                raw = self._state_machine.snapshot()
+                raw = self._state_machine.snapshot()  # type: ignore[union-attr]
                 self._last_snapshot = self._coerce_snapshot(raw)
                 return self._last_snapshot
             except Exception as exc:
@@ -167,7 +167,7 @@ class RustRiskBridge:
         if isinstance(raw, dict):
             return RiskSnapshot(**raw)
         return RiskSnapshot(
-            snapshot_ts=datetime.now(tz=timezone.utc),
+            snapshot_ts=datetime.now(tz=UTC),
             strategy_id="",
             gross_leverage=getattr(raw, "gross_leverage", 0.0),
             net_leverage=getattr(raw, "net_leverage", 0.0),
@@ -196,9 +196,9 @@ class RustRiskBridge:
 
     def _py_apply_fill(self, fill: OrderFill) -> RiskSnapshot:
         base = self._last_snapshot or self._empty_snapshot()
-        ts = fill.filled_at or datetime.now(tz=timezone.utc)
+        ts = fill.filled_at or datetime.now(tz=UTC)
         return base.model_copy(update={"snapshot_ts": ts})
 
     @staticmethod
     def _empty_snapshot() -> RiskSnapshot:
-        return RiskSnapshot(snapshot_ts=datetime.now(tz=timezone.utc), strategy_id="")
+        return RiskSnapshot(snapshot_ts=datetime.now(tz=UTC), strategy_id="")

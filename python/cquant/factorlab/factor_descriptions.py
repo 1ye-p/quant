@@ -119,7 +119,7 @@ class FactorDescriptionManager:
 
     def count(self) -> int:
         """返回因子描述总数。"""
-        return self.conn.execute(
+        return self.conn.execute(  # type: ignore[index]
             "SELECT count(*) FROM meta_factor_descriptions"
         ).fetchone()[0]
 

@@ -215,7 +215,7 @@ class GlobalStopPolicy(ForcedExitPolicy):
         entry = fired_tiers.get(asset_id)
         if isinstance(entry, dict) and "sl" in entry:
             return entry
-        migrated = {"sl": set(), "tp": set()}
+        migrated = {"sl": set(), "tp": set()}  # type: ignore[var-annotated]
         if isinstance(entry, set):
             migrated["sl"] = entry
         fired_tiers[asset_id] = migrated

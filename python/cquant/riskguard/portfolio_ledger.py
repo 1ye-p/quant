@@ -8,11 +8,8 @@ can be audited and reconciled.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
-
-import polars as pl
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +205,7 @@ class PortfolioLedger:
     def get_nav(self, prices: dict[str, float]) -> float:
         """Get current NAV."""
         market_value = sum(
-            qty * prices.get(asset_id, pos.avg_cost)
+            pos.qty * prices.get(asset_id, pos.avg_cost)
             for asset_id, pos in self._positions.items()
         )
         return self._cash + market_value

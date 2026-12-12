@@ -8,9 +8,9 @@ from cquant.knowledge_base.schemas.document import (
     LoadedDocument,
 )
 from cquant.knowledge_base.schemas.search import (
+    SearchHit,
     SearchQuery,
     SearchResponse,
-    SearchHit,
 )
 
 __all__ = [

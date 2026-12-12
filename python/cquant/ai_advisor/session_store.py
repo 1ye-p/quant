@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ class SessionStore:
 
     def save(self, session) -> None:
         """Persist *session* (INSERT or UPDATE)."""
-        now = datetime.now(tz=timezone.utc).isoformat()
+        now = datetime.now(tz=UTC).isoformat()
         history_json = self._serialize_history(session.history)
         with sqlite3.connect(self._db_path, timeout=10) as conn:
             existing = conn.execute(

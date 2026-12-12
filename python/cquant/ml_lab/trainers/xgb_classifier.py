@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from cquant.datahub.catalog import Catalog
+    pass
 
-import numpy as np
 import polars as pl
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 
@@ -89,7 +88,7 @@ class XGBClassifierTrainer(Trainer):
             trainer_name=self.name,
             feature_names=feature_names,
             target_name=target_name,
-            trained_at=datetime.now(tz=timezone.utc),
+            trained_at=datetime.now(tz=UTC),
             metrics=metrics,
             model_path=str(model_path),
             metadata={

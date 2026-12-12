@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from cquant.core.errors import IngestError
@@ -19,7 +18,7 @@ if TYPE_CHECKING:
     from cquant.knowledge_base.process.chunking import TextChunker
     from cquant.knowledge_base.process.embedder import EmbeddingProvider
     from cquant.knowledge_base.store.catalog import KBCatalog
-    from cquant.knowledge_base.store.vector_base import VectorStore, VectorRow
+    from cquant.knowledge_base.store.vector_base import VectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +39,10 @@ class IngestOrchestrator:
 
     def __init__(
         self,
-        catalog: "KBCatalog",
-        vector_store: "VectorStore",
-        chunker: "TextChunker",
-        embedder: "EmbeddingProvider",
+        catalog: KBCatalog,
+        vector_store: VectorStore,
+        chunker: TextChunker,
+        embedder: EmbeddingProvider,
         loaders: list[DocumentLoader] | None = None,
     ) -> None:
         self._catalog = catalog
@@ -107,7 +106,7 @@ class IngestOrchestrator:
             "Supported: .pdf, .md, .txt, .csv, .xlsx, http://, https://"
         )
 
-    def _embed_and_store(self, chunks) -> None:  # type: ignore[no-untyped-def]
+    def _embed_and_store(self, chunks) -> None:
         from cquant.knowledge_base.store.vector_base import VectorRow
         texts = [c.text for c in chunks]
         try:

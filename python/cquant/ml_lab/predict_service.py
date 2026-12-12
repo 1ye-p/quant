@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -122,15 +123,16 @@ def run_online_prediction(
 
     # Persist all predictions to gold_predictions
     try:
-        from cquant.ml_lab.base import persist_predictions, ModelArtifact
-        from datetime import datetime, timezone
+        from datetime import datetime
+
+        from cquant.ml_lab.base import ModelArtifact, persist_predictions
 
         artifact = ModelArtifact(
             model_id=model_version,
             trainer_name=trainer_name,
             feature_names=feature_names,
             target_name=target_name,
-            trained_at=datetime.now(tz=timezone.utc),
+            trained_at=datetime.now(tz=UTC),
             metrics={},
             model_path=artifact_path,
         )

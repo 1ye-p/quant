@@ -12,7 +12,8 @@ regime 段不在本层执行：BacktestRunner 装配 RegimeStateMachine（B1 接
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 import polars as pl
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -64,7 +64,7 @@ class BronzeWriter:
 
         # 4. Persist metadata
         row_count = data.shape[0]
-        fetched_at = datetime.now(tz=timezone.utc).isoformat()
+        fetched_at = datetime.now(tz=UTC).isoformat()
         storage_uri = str(parquet_path)
 
         self._catalog.execute(

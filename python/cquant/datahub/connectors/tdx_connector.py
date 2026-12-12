@@ -7,14 +7,13 @@ No external API calls — fastest path to 20+ years of CN market data.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timezone
-from typing import Iterable
+from collections.abc import Iterable
+from datetime import UTC, date, datetime
 
 import duckdb
 import polars as pl
 
 from cquant.core.enums import Frequency, Market
-from cquant.core.errors import IngestError
 from cquant.datahub.connectors.base import DataConnector, DataSpec, RawBatch
 
 logger = logging.getLogger(__name__)
@@ -54,7 +53,7 @@ class TdxDuckDBConnector(DataConnector):
         return [Frequency.D1]
 
     def fetch(self, spec: DataSpec) -> Iterable[RawBatch]:
-        fetched_at = datetime.now(tz=timezone.utc).isoformat()
+        fetched_at = datetime.now(tz=UTC).isoformat()
         tdx_symbols = [_to_tdx_symbol(s) for s in spec.symbols]
 
         # Chunk by symbol groups to avoid loading everything into memory
@@ -82,7 +81,7 @@ class TdxDuckDBConnector(DataConnector):
         Yields one RawBatch per date chunk, containing all symbols for that period.
         This avoids loading 21M+ rows into memory at once.
         """
-        fetched_at = datetime.now(tz=timezone.utc).isoformat()
+        fetched_at = datetime.now(tz=UTC).isoformat()
         current = start_date
 
         while current <= end_date:

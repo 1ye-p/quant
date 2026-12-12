@@ -207,8 +207,9 @@ def compute_contribution(
     }
 
 
-def is_meaningful_scale_history(scales: list[float]) -> bool:
+def is_meaningful_scale_history(scales: list[float | None]) -> bool:
     """A run 'has regime' when scale history exists and is not constant 1.0."""
+    # (Q1: 注解修正 —— 函数体本就做 None 判断（parquet 列可空）；零行为。)
     if not scales:
         return False
     return any(s is not None and not math.isclose(float(s), 1.0, abs_tol=1e-9) for s in scales)

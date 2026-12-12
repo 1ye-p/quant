@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from cquant.qlib_bridge._compat import QLIB_AVAILABLE, qlib_or_fallback
+from cquant.qlib_bridge._compat import QLIB_AVAILABLE
 
 if TYPE_CHECKING:
     from cquant.datahub.catalog import Catalog
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 def compute_factors_qlib(
     prices: pl.DataFrame,
     factors: list[str] | None = None,
-    catalog: "Catalog | None" = None,
+    catalog: Catalog | None = None,
     use_qlib: bool | None = None,
 ) -> pl.DataFrame:
     """Compute factors using Qlib's ExpressionEngine or native Polars.
@@ -71,8 +71,6 @@ def _compute_factors_qlib(prices: pl.DataFrame, factors: list[str]) -> pl.DataFr
     them using ``qlib.data.dataset``.
     """
     try:
-        import qlib
-        from qlib.data import D
 
         # Convert Polars DataFrame to Qlib-compatible format
         # Qlib expects data in its internal format; we use the expression engine

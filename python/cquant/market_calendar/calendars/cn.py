@@ -90,12 +90,6 @@ class CNCalendar(TradingCalendar):
     def exchange(self) -> Exchange:
         return self._exchange
 
-    def is_trading_day(self, d: date) -> bool:
-        """Return True if *d* is a weekday and not a CN public holiday."""
-        if d.weekday() >= 5:   # Saturday=5, Sunday=6
-            return False
-        return d not in self._holidays
-
     def load_from_tushare(self, trade_cal: list[date]) -> None:
         """Replace the built-in holiday set with authoritative Tushare data.
 
@@ -165,7 +159,10 @@ class CNCalendar(TradingCalendar):
             )
         return days[idx]
 
-    def is_trading_day(self, d: date) -> bool:  # type: ignore[override]
+    def is_trading_day(self, d: date) -> bool:
+        # Q1: 类内首个 is_trading_day 定义（原 line 93）为死代码已移除（F811）；
+        # 本定义为运行时生效版本（缓存感知），`# type: ignore[override]` 经
+        # mypy 2.4.1 验证为 unused 已删除。
         if hasattr(self, "_use_cache") and self._use_cache:
             return d in self._trading_days_cache
         if d.weekday() >= 5:

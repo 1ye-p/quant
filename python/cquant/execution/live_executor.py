@@ -67,7 +67,7 @@ class LiveExecutor:
         # Check if today is a trading day
         if not self._is_trading_day(today):
             logger.info("Not a trading day (%s), skipping execution", today)
-            summary["skipped"] += 1
+            summary["skipped"] += 1  # type: ignore[operator]
             return summary
 
         # Load active strategies
@@ -82,12 +82,12 @@ class LiveExecutor:
 
             try:
                 self._execute_strategy(deployment, today)
-                summary["executed"] += 1
+                summary["executed"] += 1  # type: ignore[operator]
                 logger.info("Executed strategy %s (live_id=%s)", strategy_id, live_id)
             except Exception as exc:
                 error_msg = f"Failed to execute {strategy_id}: {exc}"
                 logger.error(error_msg, exc_info=True)
-                summary["errors"].append(error_msg)
+                summary["errors"].append(error_msg)  # type: ignore[attr-defined]
 
         return summary
 
@@ -198,8 +198,8 @@ class LiveExecutor:
     def _is_trading_day(self, d: date) -> bool:
         """Check if a date is a trading day using the market calendar."""
         try:
-            from cquant.market_calendar import MarketCalendarService
             from cquant.core.enums import Exchange
+            from cquant.market_calendar import MarketCalendarService
 
             service = MarketCalendarService()
             return service.is_trading_day(d, Exchange.SSE)

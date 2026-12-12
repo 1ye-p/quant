@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from cquant.vibe_bridge._compat import VIBE_AVAILABLE, vibe_or_fallback, require_vibe
+from cquant.vibe_bridge._compat import VIBE_AVAILABLE, require_vibe, vibe_or_fallback
 
 
 def __getattr__(name: str):

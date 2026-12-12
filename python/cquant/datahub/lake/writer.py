@@ -230,8 +230,8 @@ class LakeWriter:
             file_path=str(dest.relative_to(self._lake_root)),
             row_count=merged.height,
             asset_count=merged["asset_id"].n_unique(),
-            min_ts=min_ts,
-            max_ts=max_ts,
+            min_ts=min_ts,  # type: ignore[arg-type]
+            max_ts=max_ts,  # type: ignore[arg-type]
             trade_dates=int(trade_dates or 0),
             content_hash=content_hash,
             written_rows=df.height,

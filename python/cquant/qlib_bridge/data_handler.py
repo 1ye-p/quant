@@ -47,12 +47,12 @@ class CQuantDataHandler:
     @classmethod
     def from_catalog(
         cls,
-        catalog: "Catalog",
+        catalog: Catalog,
         dataset_version: str,
         start: date,
         end: date,
         feature_set_version: str = "",
-    ) -> "CQuantDataHandler":
+    ) -> CQuantDataHandler:
         """从 DuckDB 加载价格（和可选因子）数据，构建 CQuantDataHandler。
 
         Parameters

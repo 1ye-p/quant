@@ -7,8 +7,7 @@ Orders are filled at the current market price with configurable costs.
 from __future__ import annotations
 
 import logging
-import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from cquant.backtest_vector.costs import CostModel
@@ -38,7 +37,7 @@ class PaperBroker(Broker):
         self,
         initial_cash: float = 1_000_000,
         cost_model: CostModel | None = None,
-        risk_policies: list["RiskPolicy"] | None = None,
+        risk_policies: list[RiskPolicy] | None = None,
         max_volume_pct: float = 0.0,
     ) -> None:
         self._cash = initial_cash
@@ -48,7 +47,7 @@ class PaperBroker(Broker):
         self._orders: dict[str, Order] = {}
         self._prices: dict[str, float] = {}
         self._realized_pnl = 0.0
-        self._risk_policies: list["RiskPolicy"] = risk_policies or []
+        self._risk_policies: list[RiskPolicy] = risk_policies or []
         self._volumes: dict[str, float] = {}
         self._max_volume_pct = max_volume_pct
 
@@ -63,23 +62,25 @@ class PaperBroker(Broker):
             return None
 
         from datetime import date as _date
-        from decimal import Decimal as _D
+        from decimal import Decimal as _Decimal
+
         import polars as pl
+
+        from cquant.core.enums import OrderSide, RiskDecisionType
         from cquant.core.types import OrderIntent, RiskSnapshot
-        from cquant.core.enums import RiskDecisionType, OrderSide, OrderType
         from cquant.riskguard.models import RiskContext
 
         nav = self._get_nav()
         candidate = OrderIntent(
             asset_id=order.asset_id,
             side=OrderSide(order.side),
-            requested_qty=_D(str(order.qty)),
-            limit_price=_D(str(order.limit_price)) if order.limit_price is not None else None,
+            requested_qty=_Decimal(str(order.qty)),
+            limit_price=_Decimal(str(order.limit_price)) if order.limit_price is not None else None,
             strategy_id=order.strategy_id or "paper_broker",
         )
 
         snapshot = RiskSnapshot(
-            snapshot_ts=datetime.now(tz=timezone.utc),
+            snapshot_ts=datetime.now(tz=UTC),
             strategy_id="paper_broker",
             gross_leverage=1.0,
             net_leverage=1.0,
@@ -92,7 +93,7 @@ class PaperBroker(Broker):
         )
         ctx = RiskContext(
             as_of_date=_date.today(),
-            portfolio_nav=_D(str(max(nav, 0.01))),
+            portfolio_nav=_Decimal(str(max(nav, 0.01))),
             current_positions=pl.DataFrame(),
         )
 
@@ -112,7 +113,7 @@ class PaperBroker(Broker):
         if order.qty <= 0:
             order.status = OrderStatus.REJECTED
             order.reject_reason = f"Invalid qty: {order.qty}"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
@@ -120,14 +121,14 @@ class PaperBroker(Broker):
         if order.order_type != "market":
             order.status = OrderStatus.REJECTED
             order.reject_reason = "PaperBroker currently supports market orders only"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
         if order.status != OrderStatus.PENDING:
             order.status = OrderStatus.REJECTED
             order.reject_reason = f"Invalid order status: {order.status}"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
@@ -136,7 +137,7 @@ class PaperBroker(Broker):
         if rejection_reason:
             order.status = OrderStatus.REJECTED
             order.reject_reason = rejection_reason
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
@@ -145,7 +146,7 @@ class PaperBroker(Broker):
         if price <= 0:
             order.status = OrderStatus.REJECTED
             order.reject_reason = f"No price available for {order.asset_id}"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
@@ -157,7 +158,7 @@ class PaperBroker(Broker):
         else:
             order.status = OrderStatus.REJECTED
             order.reject_reason = f"Invalid side: {order.side}"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
@@ -169,7 +170,7 @@ class PaperBroker(Broker):
 
         if order.status in (OrderStatus.PENDING, OrderStatus.SUBMITTED):
             order.status = OrderStatus.CANCELLED
-            order.cancelled_at = datetime.now(tz=timezone.utc)
+            order.cancelled_at = datetime.now(tz=UTC)
         else:
             logger.warning("Cannot cancel order %s with status %s", order_id, order.status)
 
@@ -250,7 +251,7 @@ class PaperBroker(Broker):
         if required > self._cash:
             order.status = OrderStatus.REJECTED
             order.reject_reason = f"Insufficient cash: need {required:.2f}, have {self._cash:.2f}"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
@@ -263,7 +264,7 @@ class PaperBroker(Broker):
         order.slippage = slippage
         order.total_cost = total_cost
         order.status = OrderStatus.FILLED
-        order.filled_at = datetime.now(tz=timezone.utc)
+        order.filled_at = datetime.now(tz=UTC)
 
         # Update position
         if order.asset_id in self._positions:
@@ -291,7 +292,7 @@ class PaperBroker(Broker):
         if pos is None or pos.qty <= 0:
             order.status = OrderStatus.REJECTED
             order.reject_reason = f"No position to sell: {order.asset_id}"
-            order.rejected_at = datetime.now(tz=timezone.utc)
+            order.rejected_at = datetime.now(tz=UTC)
             self._orders[order.order_id] = order
             return order
 
@@ -322,7 +323,7 @@ class PaperBroker(Broker):
         order.slippage = slippage
         order.total_cost = total_cost
         order.status = OrderStatus.FILLED
-        order.filled_at = datetime.now(tz=timezone.utc)
+        order.filled_at = datetime.now(tz=UTC)
 
         # Calculate realized PnL (including fees)
         realized = (price - pos.avg_cost) * sell_qty - total_cost

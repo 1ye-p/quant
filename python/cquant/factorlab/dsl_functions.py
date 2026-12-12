@@ -1,8 +1,10 @@
 """DSL function registry — maps function names to Polars expressions."""
 
 from __future__ import annotations
+
 import math
-from typing import Callable
+from collections.abc import Callable
+
 import polars as pl
 
 

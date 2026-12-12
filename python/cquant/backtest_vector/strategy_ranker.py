@@ -7,7 +7,7 @@ performance dimensions with configurable weights.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -251,7 +251,6 @@ class StrategyRanker:
         Returns:
             Nested dict: dimension -> strategy_id -> normalized_score.
         """
-        n = len(strategies)
         strategy_ids = [s.strategy_id for s in strategies]
 
         # Extract raw values for each dimension
@@ -398,7 +397,7 @@ class StrategyRanker:
         for run_id, metrics in results:
             strategy_id = metrics.get("strategy_id", run_id)
             strategies.append(StrategyMetrics(
-                strategy_id=strategy_id,
+                strategy_id=strategy_id,  # type: ignore[arg-type]
                 run_id=run_id,
                 sharpe_ratio=metrics.get("sharpe_ratio", 0.0),
                 max_drawdown=metrics.get("max_drawdown", 0.0),

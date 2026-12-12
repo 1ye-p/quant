@@ -14,16 +14,20 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from cquant.qlib_bridge._compat import QLIB_AVAILABLE, require_qlib
+from cquant.qlib_bridge._compat import require_qlib
 
 if TYPE_CHECKING:
+    # Q1: qlib 为可选依赖（QLIB_AVAILABLE 守卫），运行时不可直接导入；
+    # StorageFactory 仅出现在 provider 包装器的注解中，挂 TYPE_CHECKING。
+    from qlib.data.storage import StorageFactory
+
     from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
 
 def init_qlib_with_quantdb(
-    catalog: "Catalog | None" = None,
+    catalog: Catalog | None = None,
     region: str = "cn",
     data_source: str | None = None,
     tushare_token: str | None = None,
@@ -129,7 +133,7 @@ def init_qlib_with_quantdb(
 class _CalendarProvider:
     """Provider that creates CalendarStorage via StorageFactory."""
 
-    def __init__(self, factory: "StorageFactory") -> None:
+    def __init__(self, factory: StorageFactory) -> None:
         self._factory = factory
 
     def __call__(self, freq: str = "day", future: bool = False, **kwargs):
@@ -139,7 +143,7 @@ class _CalendarProvider:
 class _InstrumentProvider:
     """Provider that creates InstrumentStorage via StorageFactory."""
 
-    def __init__(self, factory: "StorageFactory") -> None:
+    def __init__(self, factory: StorageFactory) -> None:
         self._factory = factory
 
     def __call__(self, market: str = "all", freq: str = "day", **kwargs):
@@ -149,7 +153,7 @@ class _InstrumentProvider:
 class _FeatureProvider:
     """Provider that creates FeatureStorage via StorageFactory."""
 
-    def __init__(self, factory: "StorageFactory") -> None:
+    def __init__(self, factory: StorageFactory) -> None:
         self._factory = factory
 
     def __call__(self, instrument: str = "", field: str = "", freq: str = "day", **kwargs):

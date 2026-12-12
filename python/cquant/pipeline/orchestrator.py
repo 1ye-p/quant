@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import asdict
-from datetime import date, datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import polars as pl
@@ -61,7 +61,7 @@ class PipelineOrchestrator:
             ``finished_at``, and per-stage results.
         """
         run_id = uuid.uuid4().hex[:12]
-        started_at = datetime.now(tz=timezone.utc)
+        started_at = datetime.now(tz=UTC)
         cfg = self._config
         stages: dict[str, Any] = {}
         status = "success"
@@ -85,12 +85,12 @@ class PipelineOrchestrator:
         stages["promotion"] = self._stage_promotion(run_id)
 
         # Check for failures
-        for name, result in stages.items():
+        for _name, result in stages.items():
             if isinstance(result, dict) and result.get("status") == "error":
                 status = "partial_failure"
                 break
 
-        finished_at = datetime.now(tz=timezone.utc)
+        finished_at = datetime.now(tz=UTC)
         self._last_run = {
             "run_id": run_id,
             "config": asdict(cfg),
@@ -109,7 +109,7 @@ class PipelineOrchestrator:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _load_prices(self, asset_ids: list[str]) -> "pl.DataFrame":
+    def _load_prices(self, asset_ids: list[str]) -> pl.DataFrame:
         """Load price data from catalog for the configured date range."""
         if not asset_ids:
             return pl.DataFrame()
@@ -142,8 +142,8 @@ class PipelineOrchestrator:
         """Stage 1: Materialise factor values."""
         logger.info("[%s] Stage 1/5: factor materialisation", run_id)
         try:
-            from cquant.factorlab.materialize import FactorMaterializer, FactorMaterializationSpec
             from cquant.factorlab.factor import FactorRegistry
+            from cquant.factorlab.materialize import FactorMaterializationSpec, FactorMaterializer
 
             registry = FactorRegistry()
             mat = FactorMaterializer(self._catalog, registry)
@@ -172,11 +172,11 @@ class PipelineOrchestrator:
         """Stage 2: Walk-forward ML training."""
         logger.info("[%s] Stage 2/5: ML training (models=%s)", run_id, self._config.model_types)
         try:
-            from cquant.ml_lab.pipeline import run_ml_prediction_pipeline
             from cquant.ml_lab.datasets import MLDataset
+            from cquant.ml_lab.pipeline import run_ml_prediction_pipeline
 
             # Use feature_set_version from factors stage result
-            factors_result = self._last_run.get("stages", {}).get("factors", {})
+            factors_result = self._last_run.get("stages", {}).get("factors", {})  # type: ignore[union-attr]
             feature_set_version = factors_result.get("feature_set_version")
             if not feature_set_version:
                 return {"status": "error", "error": "No feature_set_version from factors stage"}
@@ -211,11 +211,11 @@ class PipelineOrchestrator:
         """Stage 3: Vectorised backtest on OOS predictions."""
         logger.info("[%s] Stage 3/5: backtest", run_id)
         try:
-            from cquant.backtest_vector.engine import VectorBacktestEngine, BacktestSpec
+            from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
             from cquant.backtest_vector.strategies.ml_strategy import MLModelStrategy
 
             # Get model_ids from ML stage
-            model_ids = self._last_run.get("stages", {}).get("ml", {}).get("model_ids", [])
+            model_ids = self._last_run.get("stages", {}).get("ml", {}).get("model_ids", [])  # type: ignore[union-attr]
             if not model_ids:
                 return {"status": "error", "error": "No model_ids from ML stage"}
 
@@ -240,7 +240,7 @@ class PipelineOrchestrator:
                 prices=prices,
                 start_date=self._config.start_date,
                 end_date=self._config.end_date,
-                initial_cash=self._config.initial_cash,
+                initial_cash=self._config.initial_cash,  # type: ignore[arg-type]
             )
             result = engine.run(spec)
             return {"status": "success", "run_id": result.run_id}
@@ -252,7 +252,7 @@ class PipelineOrchestrator:
         """Stage 4: Compute performance metrics."""
         logger.info("[%s] Stage 4/5: analysis", run_id)
         try:
-            bt_run_id = self._last_run.get("stages", {}).get("backtest", {}).get("run_id", "")
+            bt_run_id = self._last_run.get("stages", {}).get("backtest", {}).get("run_id", "")  # type: ignore[union-attr]
             if not bt_run_id:
                 return {"status": "skipped", "reason": "No backtest run_id available"}
 
@@ -275,7 +275,7 @@ class PipelineOrchestrator:
         """Stage 5: Promote model to production if threshold met."""
         logger.info("[%s] Stage 5/5: promotion", run_id)
         try:
-            analysis = self._last_run.get("stages", {}).get("analysis", {})
+            analysis = self._last_run.get("stages", {}).get("analysis", {})  # type: ignore[union-attr]
             sharpe = analysis.get("sharpe", 0)
             threshold = self._config.promotion_threshold
 
@@ -291,12 +291,12 @@ class PipelineOrchestrator:
             from cquant.ml_lab.model_registry import ModelRegistry
 
             registry = ModelRegistry(self._catalog)
-            ml_stage = self._last_run.get("stages", {}).get("ml", {})
+            ml_stage = self._last_run.get("stages", {}).get("ml", {})  # type: ignore[union-attr]
             model_ids = ml_stage.get("model_ids", [])
 
             promoted = []
             for mid in model_ids:
-                registry.promote(mid, stage="production")
+                registry.promote(mid, stage="production")  # type: ignore[call-arg]
                 promoted.append(mid)
 
             return {"status": "success", "promoted_models": promoted}

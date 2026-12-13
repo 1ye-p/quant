@@ -19,6 +19,16 @@
 
 ---
 
+## [2026-12-14] CI-MyPy 修复：9 个硬 import 未声明依赖补声明（类型: fix，Lead 夜班执行）
+
+- **执行**：Team Lead（夜间自主模式；诊断-修复一体的小型运维修复，未派 worker）
+- **根因诊断**（本地破案，无需 CI 日志）：全环境模拟两度失败（网络中断+llvmlite macOS 编译坑）后改用**mypy 包视角 diff** 脚本——扫描 `python/cquant` 全部顶层 import × 本地可导入性 × environment.yml 声明 × pyproject mypy overrides，命中 9 个「本地已装（历史累积）/硬 import 无守卫/environment.yml 未声明/不在 overrides」的包：python-dotenv（app.py 入口）/fastmcp（mcp_server）/slowapi（限流）/prometheus_client（middleware+metrics）/anthropic（ai_advisor providers）/psycopg（postgres backend）/weasyprint（PDF 路由）/jinja2/starlette（显式化）。CI 全新环境（environment.yml 变更使 micromamba cache-environment 缓存键失效后重建）缺包 → mypy `Cannot find implementation` → run 292/293 Python job MyPy 步骤红而本地恒绿——**Q1 pyyaml 同类病（依赖不诚实），同修法：声明**
+- **变更**：environment.yml pip 段 +9 包（每条带 import 位置注释，本地版本作下界参考）
+- **验证**：本地 mypy 389 文件 exit 0 不变；CI 实证观察中——首观察 run（`9bae098`）双 job 均红但含环境性疑点（actions 被强制 Node 24 + Rust submodule 初始化这类基础步骤也失败，且 rust 指针确认未动 `2da4843..HEAD` 零变更）→ 本条目提交重触发干净 run 复核；若仍红则待用户（admin）贴 MyPy 步骤日志终审
+- **关联**：Q1（pyyaml 先例）· run 292/293 · 监控命令链存 `/tmp/ci_watch.log`
+
+---
+
 ## [2026-12-12] R3-P1：ctx 构建单遍化（逐日 filter → 全帧一次 group_by）——冻结区位级等价重构（类型: perf）【merge 由 Lead 排序置顶】
 
 - **执行**：backtest-engineer（worktree agent-aa8836b941ae00120）· 依据 R3 报告 §2.5/§6.2 P1（5.9× 对照）

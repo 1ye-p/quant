@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-12] L2-T2：L2 指标引擎 v1——gold_l2_indicators + 首批 S/M/D 指标 + D4 日聚合 S2 桥（类型: feature）【双 worker 顶段冲突先例——Lead 合并时解序】
+
+- **执行**：data-engineer（worktree agent-a28330c891a79d448；合成湖先行，真实数据复验凭证后补）· 依据侦察 §2/§3.2/§5.1 L2-T2 行
+- **变更**（4 改 + 2 新，+~2200 行）：①**DDL** `sql/duckdb/gold.sql`——`gold_l2_indicators`（PK (indicator_key, asset_id, ts)，`available_at TIMESTAMPTZ` PIT 列，市场级 `__MARKET__` 哨兵）+ `gold_l2_indicator_catalog`（元数据注册表，M 族标 `source='ifind_vendor'`——侦察 V4 vendor 口径审计链落点）；管道侧 `ensure_l2_tables` 同源防御性补建（S2-T3 tags 迁移教训：存量库不依赖下次 initialize）②**指标引擎** 新 `datahub/pipelines/l2_indicators.py`（~1100 行）：`L2_INDICATOR_REGISTRY` 一处定义三处消费（计算/元数据/审计）；首批 11 个分钟指标——S 族 `ad_ratio`/`limit_bust_rate`/`amt_hhi`/`vol_percentile`（市场级，纯 prices 派生零配额）、M 族 `main_net_inflow_1m`（vendor 分时 1:1 透传）/`main_net_ratio_1m`/`flow_zscore_1m`/`main_price_divergence_1m`/`active_buy_sell_ratio_1m`、衍生 `main_buy_amt_share_1m`/`sentiment_flow_composite_1m`；主入口 `run_l2_indicator_refresh(catalog, start, end)`（读 `silver_prices_1min`/`silver_fundflow_1min` 视图 → warmup lookback → 计算 → R3-P0 Arrow 快路径 UPSERT）；PIT 消费闸门 `load_l2_indicator_series`（`available_at <= as_of`，同 external_loader 硬约束模式）③**D4 日聚合 S2 桥（零桥侧新代码）**：`l2_main_net_inflow_1d`/`l2_main_buy_share_1d`（个股级）+ `l2_ad_ratio_1d`（`__MARKET__`）→ `silver_external_indicators(source='l2_derived', rule B)` + catalog 注册 → identity factor 自动装配 → `/factors/available` status='external' → sort_factor/StaticTopN 全链④**调度** `l2_indicator_refresh` job 日 19:00（排 fundflow_ingest 18:50 后；纯湖内派生无凭证前置；湖空 skipped 留痕、对账失败 G5 显式上抛记 failure）
+- **行数对账（G5 执法）**：每指标 `expected(输入覆盖恒等式) == written + skipped_structural + skipped_null`，失衡抛 `L2IndicatorReconciliationError`；计算函数统一返回 (输出帧, 被跳过键帧)，skip 帧过滤到输出窗口后计数——warmup 日/M4 窗口 warmup/M5 零分母/S2 无触板分钟/S1/S4 无前史日全部显式进桶，任何静默丢行（含 join 孤儿、null 值）必然打破恒等式报错；对账明细逐指标写入报告（合成湖 3 股×2 日×4 bar 样例：11 指标 expected 8/8/8/8/24/24/24/24/22/24/8 全平，rows_written=165）
+- **公式偏离声明（4 条，均同步进指标元数据 description）**：①S1 纯涨日分母地板 1（DOUBLE 存不了 inf）②M5 主动买卖比 = 跨 特大+大+中 档加总（侦察写"原生两列"，湖 25 列契约只有分档列，口径等价实现自加）③D3 等权 1/3 + 日内 expanding z（草案未给权重/窗口；expanding 防分钟面日内未来泄漏）④M4 输出 0/1 告警序列、窗口未满不产出
+- **开发期真 bug 修复 2 个（测试黄金值抓出）**：①`vol_percentile` 平均秩比较方向反了（数"前史>今日"而非"前史<今日"——tie 用例漏检、非 tie 用例即翻）②M4 滚窗 `.over()` 表达式在 filter 之后求值（过滤后组内 <W 行窗口永不满 → corr 全 null → 告警恒 0）——over 表达式必须先算后滤
+- **验收（40 新测试 + 3 桥侧扩展全绿）**：黄金值逐指标手算断言（S1 [1,2,2,3]/S2 [1.0,0.5,0.5]/S3 =350000/810000/S4 平均秩 [0,0,0.75,0.5]/M1 透传/M2 1/3·2.0·0.6/M3 statistics 独立复算/M4 corr=−1 纯函数/M5 3.0+零分母 skip/D1 0.5·1.5·0.3/D3 expanding z 逐 bar）；**PIT**——整批 available_at=刷新时刻非数据 ts/造未来行 as_of 截断/回补后写胜出/桥侧 03-08 行 available_date=03-11>end 被排除；**__MARKET__ 边界**——S 族+D3 全哨兵、M 族无哨兵、`l2_ad_ratio_1d` 数据在但 identity factor 装配排除（D1-A）；**S2 桥 e2e（L2-T1 mock 摄取合成湖）**——物化值==湖内日终 timeline（3 股×4 日 12 行）、`/factors/available` 含 `l2_main_net_inflow_1d`（status='external'+is_external+materialized+source_type='l2_derived'）、StaticTopN sort_factor Top2 与湖内排名一致（long/strength>0 非零信号）；G1：ruff check（repo 配置含 I 规则）改动文件全绿 + mypy 2.4.1 管道/调度模块 exit 0；全量 unit exit 0（lastfailed 空，coverage 67.77% ≥ 60% 门禁）
+- **诚实例行**：①邻域两文件（data_scheduler.py/test_external_identity_factor.py）HEAD 存在 ruff format 债与 1 处 I001——本卡只做纯增量改动 + 修 I001 一行，不顺手重排存量（CI 只执法 `ruff check python/cquant`；格式债留独立卡）②防御 DDL 与 gold.sql 列同源但不含索引（索引是性能非正确性，存量库走 initialize 补）③`vol_percentile` 前史 join 是 O(分钟×N)——生产全市场 2 年量级的优化是 L2-T3 看板卡的事
+- **凭证后补验收（不阻塞）**：真实 fundflow 湖上指标快照复验；vendor 口径六档加总恒等式（V4）抽验
+- **关联**：`docs/plans/2026-12-12-l2-t2-indicator-engine.md`（验收全勾）· 前置 L2-T1（`2c70132`）· S2 桥（S2-T1/T2/T3）· 后续 L2-T3 看板（`/l2/*` 端点 + L2MonitorPage）
+
+---
+
 ## [2026-12-12] R3-P1：ctx 构建单遍化（逐日 filter → 全帧一次 group_by）——冻结区位级等价重构（类型: perf）【merge 由 Lead 排序置顶】
 
 - **执行**：backtest-engineer（worktree agent-aa8836b941ae00120）· 依据 R3 报告 §2.5/§6.2 P1（5.9× 对照）

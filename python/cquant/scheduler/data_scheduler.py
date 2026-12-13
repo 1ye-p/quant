@@ -15,6 +15,8 @@ Runs recurring jobs (all times CST):
   12. ext_indicator_refresh    — daily at 18:15 (builtin external indicators)
   16. minute_ingest            — daily at 18:40 (T1-A minute bars → parquet lake)
   17. fundflow_ingest          — daily at 18:50 (L2-T1 THS_HF 资金流 → fundflow 湖)
+  18. l2_indicator_refresh     — daily at 19:00 (L2-T2 指标引擎 → gold_l2_indicators
+                                 + D4 日聚合 S2 桥；排在 fundflow_ingest 之后)
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ _HOST_JOB_IDS = (
     "catalog_backup",
     "minute_ingest",
     "fundflow_ingest",
+    "l2_indicator_refresh",
 )
 
 # Jobs only this host registers (the api host covers the ingest/refresh pair):
@@ -516,6 +519,46 @@ def _job_fundflow_ingest(catalog: Any) -> None:
     )
 
 
+def _job_l2_indicator_refresh(catalog: Any) -> None:
+    """L2-T2: L2 指标刷新（读本地湖 → gold_l2_indicators + D4 日聚合 S2 桥）。
+
+    纯湖内派生——无 API 凭证前置（与 minute/fundflow ingest 不同）。湖内
+    无 prices/fundflow 分区 → skipped 留痕（合法前置态）；**对账失败等异常
+    显式上抛（G5），由 runner 记 failure**——指标面静默丢行比报错更危险。
+    窗口：近 7 天（lookback 由管道内部处理）；湖锚前移后幂等重跑（UPSERT
+    后写胜出）。
+    """
+    from datetime import date as _date
+    from datetime import timedelta as _timedelta
+
+    from cquant.datahub.pipelines.l2_indicators import run_l2_indicator_refresh
+
+    report = run_l2_indicator_refresh(
+        catalog,
+        start=_date.today() - _timedelta(days=7),
+        end=_date.today(),
+    )
+    status = report.get("status")
+    if status == "skipped_lake_empty":
+        try:  # best-effort 留痕（与 _record_run 同构）
+            catalog.execute(
+                "INSERT INTO _scheduler_runs VALUES (?, ?, ?)",
+                ["l2_indicator_refresh", datetime.now(tz=UTC), "skipped_lake_empty"],
+            )
+        except Exception:
+            logger.debug("Failed to record l2_indicator_refresh skip", exc_info=True)
+    for w in report.get("warnings", []):
+        logger.warning("DataScheduler: l2 indicator refresh — %s", w)
+    logger.info(
+        "DataScheduler: l2 indicator refresh %s — %s~%s rows=%s daily=%s",
+        status,
+        report.get("window", {}).get("start"),
+        report.get("window", {}).get("end"),
+        report.get("rows_written"),
+        report.get("daily_bridge"),
+    )
+
+
 def _job_weekly_retrain(catalog: Any) -> None:
     """Weekly retrain: run the full automated ML pipeline."""
     logger.info("DataScheduler: weekly retrain started")
@@ -714,6 +757,17 @@ class DataScheduler:
             replace_existing=True,
         )
 
+        # 18. L2 indicator refresh — daily at 19:00 (L2-T2：读湖派生分钟指标
+        #     + D4 日聚合 S2 桥；排在 fundflow_ingest 18:50 之后。湖空 →
+        #     skipped 留痕；对账失败 G5 显式，见 _job_l2_indicator_refresh)
+        sched.add_job(
+            self._run_l2_indicator_refresh,
+            CronTrigger(hour=19, minute=0, timezone=self._tz),
+            id="l2_indicator_refresh",
+            name="L2 Indicator Refresh",
+            replace_existing=True,
+        )
+
         self._scheduler = sched
         self._running = True
         logger.info("DataScheduler started with %d jobs (tz=%s)", len(sched.get_jobs()), self._tz)
@@ -770,6 +824,7 @@ class DataScheduler:
             "ext-ind-refresh": self._run_ext_indicator_refresh,
             "minute-ingest": self._run_minute_ingest,
             "fundflow-ingest": self._run_fundflow_ingest,
+            "l2-indicator-refresh": self._run_l2_indicator_refresh,
         }
         fn = dispatch.get(task_name)
         if fn is None:
@@ -929,6 +984,16 @@ class DataScheduler:
         except Exception as exc:
             logger.error("Fundflow ingest failed after retries: %s", exc)
             self._record_run("fundflow_ingest", "failure")
+
+    def _run_l2_indicator_refresh(self) -> None:
+        """L2-T2 指标刷新（_job_l2_indicator_refresh 内处理 skipped 留痕）。"""
+        logger.info("Running L2 indicator refresh ...")
+        try:
+            _with_retry(_job_l2_indicator_refresh, self._catalog, max_retries=2)
+            self._record_run("l2_indicator_refresh")
+        except Exception as exc:
+            logger.error("L2 indicator refresh failed after retries: %s", exc)
+            self._record_run("l2_indicator_refresh", "failure")
 
     def _record_run(self, job_id: str, status: str = "success") -> None:
         """Persist last-run metadata into the catalog (best-effort)."""

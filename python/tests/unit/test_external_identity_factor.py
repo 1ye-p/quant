@@ -23,7 +23,7 @@ from cquant.datahub.catalog import Catalog
 from cquant.factorlab.external_factor_loader import load_external_indicator_factors
 from cquant.factorlab.factor import FactorContext, FactorRegistry
 from cquant.factorlab.factors._external import ExternalIndicatorFactor
-from cquant.factorlab.materialize import FactorMaterializer, FactorMaterializationSpec
+from cquant.factorlab.materialize import FactorMaterializationSpec, FactorMaterializer
 
 # Resolve repo root relative to this test file (worktree-safe, S0 教训：
 # 不断言仓库目录名)：
@@ -457,3 +457,103 @@ class TestFactorsAvailableVisibility:
         assert item["status"] == "external"
         assert item["is_external"] is True
         assert item["materialized"] is True
+# ── 8. L2-T2 l2_derived 源共存（D4 日聚合桥侧扩展断言）────────────────────
+
+
+class TestL2DerivedSourceCohabitation:
+    """L2 指标引擎 D4 写入 ``source='l2_derived'`` 行后与 CSV 源共存：
+    identity factor 装配 / 徽标信息 / 可见性与 csv 源同权——桥侧零新代码
+    （L2-T2 任务卡 §3 的零改动通路验证）。
+    """
+
+    def _seed_l2_derived(self, cat: Catalog) -> None:
+        from cquant.datahub.pipelines.indicator_catalog import (
+            CatalogEntryInput,
+            upsert_catalog_entry,
+        )
+
+        rows = [
+            # (source, indicator_key, asset_id, trade_date, value, available_date)
+            (
+                "l2_derived",
+                "l2_main_net_inflow_1d",
+                "SSE:600036",
+                date(2025, 1, 6),
+                1_234.0,
+                date(2025, 1, 7),
+            ),
+            (
+                "l2_derived",
+                "l2_main_net_inflow_1d",
+                "SZSE:000002",
+                date(2025, 1, 6),
+                4_321.0,
+                date(2025, 1, 7),
+            ),
+            # 市场级日聚合：__MARKET__ 哨兵——不得装配 identity factor
+            ("l2_derived", "l2_ad_ratio_1d", "__MARKET__", date(2025, 1, 6), 1.5, date(2025, 1, 7)),
+        ]
+        cat._get_conn().executemany(
+            """
+            INSERT INTO silver_external_indicators
+                (source, indicator_key, asset_id, trade_date, value, available_date)
+            VALUES (?, ?, ?, ?::DATE, ?, ?::DATE)
+            """,
+            rows,
+        )
+        for key in ("l2_main_net_inflow_1d", "l2_ad_ratio_1d"):
+            upsert_catalog_entry(
+                cat,
+                CatalogEntryInput(
+                    indicator_key=key,
+                    source_type="l2_derived",
+                    source_name="l2_indicators",
+                    available_date_rule="B",
+                    frequency="daily",
+                ),
+            )
+
+    def test_l2_derived_key_assembles_alongside_csv(self, catalog: Catalog) -> None:
+        self._seed_l2_derived(catalog)
+        names = {f.name for f in load_external_indicator_factors(catalog)}
+        assert {"compass_active_cap", "l2_main_net_inflow_1d"} <= names
+        assert "l2_ad_ratio_1d" not in names, (
+            "__MARKET__ 市场级 L2 日聚合不得装配 identity factor（D1-A）"
+        )
+
+    def test_external_info_carries_l2_source_type(self, catalog: Catalog) -> None:
+        import asyncio
+
+        from cquant.api_server.routes import factors as factors_routes
+
+        self._seed_l2_derived(catalog)
+        info = factors_routes._get_external_factor_info(catalog)
+        assert info["l2_main_net_inflow_1d"]["source_type"] == "l2_derived"
+        assert info["l2_main_net_inflow_1d"]["source_name"] == "l2_indicators"
+        # 可见性与 csv 源同权（status='external' 徽标语义不变）
+        result = asyncio.run(factors_routes.list_available_factors(catalog=catalog))
+        item = next(f for f in result["factors"] if f["name"] == "l2_main_net_inflow_1d")
+        assert item["status"] == "external"
+        assert item["is_external"] is True
+        assert item["source_type"] == "l2_derived"
+        assert "l2_ad_ratio_1d" not in {f["name"] for f in result["factors"]}
+
+    def test_l2_derived_daily_rows_are_pit_gated_like_csv(self, catalog: Catalog) -> None:
+        """available_date 闸门对 l2_derived 行同样生效（规则 B：T+1 可见）。"""
+        from cquant.datahub.external_loader import load_external_series
+
+        self._seed_l2_derived(catalog)
+        visible = load_external_series(
+            catalog,
+            "l2_main_net_inflow_1d",
+            as_of_date=date(2025, 1, 7),
+            asset_id="SSE:600036",
+        )
+        assert visible.height == 1
+        future = load_external_series(
+            catalog,
+            "l2_main_net_inflow_1d",
+            as_of_date=date(2025, 1, 6),
+            asset_id="SSE:600036",
+        )
+        assert future.is_empty(), "available_date > as_of 的 l2_derived 行泄漏"

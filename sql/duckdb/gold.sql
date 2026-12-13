@@ -213,6 +213,42 @@ CREATE TABLE IF NOT EXISTS gold_positions (
 CREATE INDEX IF NOT EXISTS idx_gold_positions_run
     ON gold_positions (run_id, trade_date);
 
+-- ── L2 minute indicators (L2-T2, recon 2026-12-11 §3.2) ──────────────────────
+-- Minute-granularity L2 indicator mart (sentiment S1-S4 / vendor fundflow
+-- M1-M5 / derived D1/D3). Market-level rows use the '__MARKET__' sentinel
+-- (S2 convention) and NEVER enter the per-stock factor plane (D1-A).
+-- PIT contract: available_at is the *computation* timestamp, not the data
+-- ts — backfilled history carries available_at = backfill moment; consumers
+-- must gate on available_at <= as_of (load_l2_indicator_series).
+-- DDL duplicated in datahub/pipelines/l2_indicators.py:_GOLD_L2_DDL for
+-- defensive creation on catalogs initialized before this file (S2-T3 tags
+-- migration lesson) — keep the two in sync.
+CREATE TABLE IF NOT EXISTS gold_l2_indicators (
+    indicator_key VARCHAR NOT NULL,   -- 'ad_ratio' / 'main_net_inflow_1m' / ...
+    asset_id      VARCHAR NOT NULL,   -- 市场级 '__MARKET__'（S2 哨兵惯例）
+    ts            TIMESTAMP NOT NULL, -- 分钟粒度（与 silver_external_indicators 的 DATE 分野）
+    value         DOUBLE NOT NULL,
+    available_at  TIMESTAMPTZ NOT NULL,  -- PIT：计算完成时刻（回补=回补时刻，非数据 ts）
+    PRIMARY KEY (indicator_key, asset_id, ts)
+);
+
+CREATE INDEX IF NOT EXISTS idx_gold_l2_indicators_key_ts
+    ON gold_l2_indicators (indicator_key, ts);
+
+-- Indicator metadata registry (recon §3.2: key / formula ref / dependencies /
+-- refresh mode). vendor-discipline: M-family carries source='ifind_vendor'
+-- (thresholds are undocumented THS-internal buckets, recon V4).
+CREATE TABLE IF NOT EXISTS gold_l2_indicator_catalog (
+    indicator_key VARCHAR PRIMARY KEY,
+    family        VARCHAR NOT NULL,     -- 'S' | 'M' | 'D'
+    source        VARCHAR NOT NULL,     -- 'derived' | 'ifind_vendor' | 'derived+ifind_vendor'
+    description   VARCHAR,
+    requires      VARCHAR,              -- 依赖 dataset，逗号分隔：'prices,fundflow'
+    refresh_mode  VARCHAR NOT NULL DEFAULT 'minute_refresh',
+    unit          VARCHAR,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ── Per-run signal details (B2) ───────────────────────────────────────────────
 -- Per-run signal detail (score / rank / per-factor weighted scores), optional
 -- capability exposed by MultiFactor / DSL strategies via

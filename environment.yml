@@ -56,6 +56,19 @@ dependencies:
       # Q1: yaml 被 strategy_dsl/market_calendar 直接 import，此前靠传递依赖兜底（未声明）
       - pyyaml>=6
 
+      # 2026-12-14 CI mypy 修复：以下包被 python/cquant 硬 import 但未声明
+      # （CI 全新环境缺失 → mypy "Cannot find implementation" → CI 红/本地绿；
+      #   Q1 pyyaml 同类病。本地版本作参考下界）
+      - python-dotenv>=1.0        # api_server/app.py load_dotenv
+      - fastmcp>=2.6              # mcp_server/server.py
+      - slowapi>=0.1.9            # api_server/app.py 限流
+      - prometheus_client>=0.20   # api_server middleware/metrics
+      - anthropic>=0.40           # ai_advisor/providers/claude.py
+      - psycopg[binary]>=3.2      # datahub postgres backend
+      - weasyprint>=62            # api_server PDF 报告路由
+      - jinja2>=3.1               # 模板（显式声明，勿依赖传递）
+      - starlette>=0.40           # 显式声明（fastapi 传递存在，mypy 直查）
+
       # Testing
       - pytest-snapshot>=0.9
 

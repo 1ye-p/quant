@@ -265,8 +265,12 @@ def run_production_capture(
     # semantics (per-day frames in rebalance-call order) are unchanged.
     orig = VectorBacktestEngine._generate_day_signals
 
-    def _wrap(self, spec, prices, td, ctx_dates, day_ctx=None):
-        ctx, signals = orig(self, spec, prices, td, ctx_dates, day_ctx=day_ctx)
+    # R3-P2: **kwargs passthrough — the engine now also passes features_ctx
+    # (per-day features partitions); the wrapper stays signature-agnostic so
+    # future cache params don't break the capture point.
+    def _wrap(self, spec, prices, td, ctx_dates, day_ctx=None, **kwargs):
+        ctx, signals = orig(
+            self, spec, prices, td, ctx_dates, day_ctx=day_ctx, **kwargs)
         out = ctx.tradability
         if out is None:
             captured["none_days"].append(str(td))

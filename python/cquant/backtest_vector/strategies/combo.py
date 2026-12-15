@@ -30,6 +30,14 @@ class CompositeStrategy(Strategy):
         self._strategies = strategies
         self._method = method
         self._strategy_weights = strategy_weights or {}
+        # R3-P2 wiring completeness: sub-strategies receive this composite's
+        # ctx unchanged, so any features-partition consumer among them must
+        # opt the whole spec in — otherwise the engine skips the precompute
+        # and the sub-strategy silently keeps the per-day filter path
+        # (correct but slow). Instance attribute overrides the ABC default.
+        self.uses_features_by_date = any(
+            getattr(s, "uses_features_by_date", False) for s in strategies
+        )
 
     @property
     def strategy_id(self) -> str:

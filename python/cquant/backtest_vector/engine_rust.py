@@ -349,6 +349,15 @@ def try_rust_engine(
         else None
     )
 
+    # R3-P2: per-day features partitions for opt-in strategies (bit-identical
+    # to the per-day benchmark strip + day filter — see engine.FeaturesCtxCache).
+    features_ctx = (
+        engine._precompute_features_ctx(spec.features, spec.benchmark_asset_id)
+        if spec.features is not None
+        and getattr(spec.strategy, "uses_features_by_date", False)
+        else None
+    )
+
     # --- signal precompute (per rebalance day, state-free) ---
     _emit_stage(spec, "signals")
     sig_assets: list[str] = []
@@ -361,7 +370,7 @@ def try_rust_engine(
 
     for td in rebalance_days:
         _ctx, signals = engine._generate_day_signals(
-            spec, prices, td, ctx_dates, day_ctx=day_ctx
+            spec, prices, td, ctx_dates, day_ctx=day_ctx, features_ctx=features_ctx
         )
         # B2 read-after-clear capture (verbatim oracle block)
         detail = getattr(spec.strategy, "last_score_detail", None)

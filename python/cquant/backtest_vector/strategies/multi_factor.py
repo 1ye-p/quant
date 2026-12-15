@@ -37,7 +37,15 @@ class MultiFactorStrategy(Strategy):
     Optional capability (B2, engine-detected via getattr — not on the ABC):
     ``last_score_detail`` / ``missing_factors`` are reset at the start of
     every ``generate_signals`` call and populated only on the success path.
+
+    R3-P2: opts into the engine's per-day features partitions
+    (``ctx.features_by_date``) — the day cross-section comes from an O(1)
+    dict lookup instead of a per-day full-frame ``filter``. Standalone
+    callers without the precompute keep the filter path; both produce
+    bit-identical signals (gated by test_mf_features_precompute_equivalence).
     """
+
+    uses_features_by_date = True
 
     #: Per-call score detail: columns [asset_id, score, rank, _w_{factor}...].
     #: The `_w_` prefix is kept as-is; consumers strip it if needed.
@@ -80,6 +88,14 @@ class MultiFactorStrategy(Strategy):
         -------
         pl.DataFrame
             DataFrame with missing values handled according to strategy.
+
+        R3-P2: the fill branches apply their per-column expressions in ONE
+        ``with_columns`` call instead of one call per factor. Each output
+        column depends only on its own input column / scalar fill value, so
+        batched and sequential application are bit-identical (gated by
+        test_mf_features_precompute_equivalence across all four modes);
+        the per-column warning / missing-factor notes keep the legacy
+        factor_weights iteration order.
         """
         if self._missing_factor_strategy == "exclude":
             # Only drop on columns that exist; missing ones are filtered later
@@ -91,34 +107,36 @@ class MultiFactorStrategy(Strategy):
             return day_features
 
         elif self._missing_factor_strategy == "fill_median":
+            exprs = []
             for col in factor_weights:
                 if col in day_features.columns:
                     median_val = day_features[col].median()
                     fill_val = median_val if median_val is not None else 0.0
-                    day_features = day_features.with_columns(
+                    exprs.append(
                         pl.when(pl.col(col).is_null())
                         .then(fill_val)
                         .otherwise(pl.col(col))
                         .alias(col)
                     )
-            return day_features
+            return day_features.with_columns(exprs) if exprs else day_features
 
         else:  # fill_0
             if self._missing_factor_strategy != "fill_0":
                 logger.warning("Unrecognized missing_factor_strategy=%r, defaulting to fill_0", self._missing_factor_strategy)
+            exprs = []
             for col in factor_weights:
                 if col not in day_features.columns:
                     logger.warning("Factor %r not in features, filling with 0.0", col)
                     self._note_missing_factor(col)
-                    day_features = day_features.with_columns(pl.lit(0.0).alias(col))
+                    exprs.append(pl.lit(0.0).alias(col))
                 else:
-                    day_features = day_features.with_columns(
+                    exprs.append(
                         pl.when(pl.col(col).is_null())
                         .then(0.0)
                         .otherwise(pl.col(col))
                         .alias(col)
                     )
-            return day_features
+            return day_features.with_columns(exprs) if exprs else day_features
 
     # ------------------------------------------------------------------
     def _note_missing_factor(self, name: str) -> None:
@@ -138,9 +156,22 @@ class MultiFactorStrategy(Strategy):
         if ctx.features is None or ctx.features.is_empty():
             return empty
 
-        day_features = ctx.features.filter(pl.col("trade_date") == ctx.as_of_date)
-        if day_features.is_empty():
-            return empty
+        # R3-P2: prefer the engine's precomputed per-day partition (O(1)
+        # dict lookup) over the per-day full-frame filter. A date with no
+        # rows reads back None — the legacy path's empty-day short-circuit.
+        # Bit-identical slices (gated: test_mf_features_precompute_equivalence).
+        # getattr: ctx is a duck-typed protocol — the R0-G2 S30 gates pass a
+        # _StaticCtx double without the optional field (same pattern as the
+        # B2 last_score_detail getattr below).
+        features_by_date = getattr(ctx, "features_by_date", None)
+        if features_by_date is not None:
+            day_features = features_by_date.get(ctx.as_of_date)
+            if day_features is None:
+                return empty
+        else:
+            day_features = ctx.features.filter(pl.col("trade_date") == ctx.as_of_date)
+            if day_features.is_empty():
+                return empty
 
         # Handle missing factors (fill_0 may add missing columns)
         day_features = self._handle_missing_factors(day_features, self._factor_weights)

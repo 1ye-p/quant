@@ -24,6 +24,12 @@ rust kernel / 持久化）以**真实 BacktestRunner.run 装配**（非代理路
     python scripts/benchmark_backtest_rust.py                 # 默认 500x250 + 5000x500
     python scripts/benchmark_backtest_rust.py --dims 500x250 --no-gate
     python scripts/benchmark_backtest_rust.py --tag r3p4_refresh   # 刷新基线候选
+    python scripts/benchmark_backtest_rust.py --strategy MultiFactor --mf-factors 5
+
+R3-P2：``--strategy MultiFactor`` 增设 MF 专项口径（canonical 门禁仍以
+StaticTopN 为准，MF 模式只测量不判定）。分段增补 ``strategy_pure``
+（MultiFactorStrategy.generate_signals 全调用累计——报告 §2.2「策略纯
+计算」列口径）与 ``features_precompute``（R3-P2 预计算段，存在时）。
 
 刷新锚点：全量跑后把 JSON 覆盖 canonical 文件并提交（同 backtest_det）。
 """
@@ -116,6 +122,28 @@ def _build_synthetic_factors(prices: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def _build_synthetic_mf_factors(prices: pl.DataFrame, n_factors: int) -> pl.DataFrame:
+    """多因子长表（种子 43+k）——MultiFactor 打分信号面（R3-P2 专项口径）。
+
+    因子列 ``factor_0..factor_{n-1}`` 各自独立种子，保证确定性。与
+    StaticTopN 生成器互不影响（canonical 基线数据面零改动）。
+    """
+    parts = []
+    for k in range(n_factors):
+        rng = np.random.default_rng(43 + k)
+        wide = prices.select(
+            "asset_id", "trade_date",
+            pl.Series(f"factor_{k}", rng.normal(0.0, 1.0, prices.height)),
+        )
+        parts.append(
+            wide.unpivot(
+                index=["asset_id", "trade_date"], on=[f"factor_{k}"],
+                variable_name="factor_name", value_name="value",
+            )
+        )
+    return pl.concat(parts)
+
+
 def _make_catalog(tmp_dir: Path, n_assets: int, n_days: int,
                   prices: pl.DataFrame, factors: pl.DataFrame) -> object:
     """临时 on-disk catalog：DDL + Arrow 批量载入价格与因子（每维度独立库）。"""
@@ -159,7 +187,10 @@ class _StageClock:
         self.totals: dict[str, float] = {}
 
     def wrap(self, obj: object, attr: str, stage: str) -> None:
+        import inspect
+
         orig = getattr(obj, attr)
+        is_static = isinstance(inspect.getattr_static(obj, attr), staticmethod)
         clock = self
 
         def wrapper(*a: object, **kw: object) -> object:
@@ -169,15 +200,28 @@ class _StageClock:
             finally:
                 clock.totals[stage] = clock.totals.get(stage, 0.0) + time.perf_counter() - t0
 
-        setattr(obj, attr, wrapper)
+        # staticmethod 经类访问得到裸函数；setattr 普通函数会被实例绑定
+        # 多传一个 self —— 用 staticmethod 包装保持调用形状（R3-P2：
+        # _precompute_features_ctx 是 staticmethod）。
+        setattr(obj, attr, staticmethod(wrapper) if is_static else wrapper)
 
 
-def benchmark_dim(n_assets: int, n_days: int, tmp_dir: Path) -> dict:
+def benchmark_dim(
+    n_assets: int, n_days: int, tmp_dir: Path,
+    strategy: str = "StaticTopN", mf_factors: int = 5,
+) -> dict:
     """真实装配跑一维：rust 强制，分段计时，返回指标字典。"""
     from cquant.backtest_vector.engine_rust import last_dispatch_status
 
     prices = _build_synthetic_prices(n_assets, n_days)
-    factors = _build_synthetic_factors(prices)
+    if strategy == "MultiFactor":
+        factors = _build_synthetic_mf_factors(prices, mf_factors)
+        factor_weights = {f"factor_{k}": round(0.1 + 0.15 * k, 2) for k in range(mf_factors)}
+        strategy_id = f"bench_rust_det_mf{mf_factors}_top{TOP_N}"
+    else:
+        factors = _build_synthetic_factors(prices)
+        factor_weights = None
+        strategy_id = f"bench_rust_det_top{TOP_N}"
     cat = _make_catalog(tmp_dir, n_assets, n_days, prices, factors)
     runner = BacktestRunner(cat)
 
@@ -191,14 +235,32 @@ def benchmark_dim(n_assets: int, n_days: int, tmp_dir: Path) -> dict:
     orig_sig = VectorBacktestEngine._generate_day_signals
     clock.wrap(cquant_py, "engine_loop", "rust_kernel")
     clock.wrap(VectorBacktestEngine, "_generate_day_signals", "signal_ctx")
+    # R3-P2 MF 专项分段：策略纯计算（generate_signals 全调用累计）与
+    # features 预计算段（方法存在时——改造前后同一脚本可跑）。
+    orig_pure = None
+    if strategy == "MultiFactor":
+        from cquant.backtest_vector.strategies.multi_factor import MultiFactorStrategy
+
+        orig_pure = MultiFactorStrategy.generate_signals
+        clock.wrap(MultiFactorStrategy, "generate_signals", "strategy_pure")
+    orig_fpre = getattr_static_fpre = None
+    import inspect as _inspect
+
+    if hasattr(VectorBacktestEngine, "_precompute_features_ctx"):
+        orig_fpre = VectorBacktestEngine._precompute_features_ctx
+        getattr_static_fpre = _inspect.getattr_static(
+            VectorBacktestEngine, "_precompute_features_ctx")
+        clock.wrap(
+            VectorBacktestEngine, "_precompute_features_ctx", "features_precompute")
 
     spec = BacktestRunSpec(
         dataset_version="v1",
-        strategy_id="bench_rust_det_top50",
-        strategy_type="StaticTopN",
+        strategy_id=strategy_id,
+        strategy_type=strategy,
         feature_set_version=FEATURE_SET_VERSION,
         sort_factor="ret_20d",
         top_n=TOP_N,
+        factor_weights=factor_weights,
         start_date=prices["trade_date"].min(),
         end_date=prices["trade_date"].max(),
         initial_cash=INITIAL_CASH,
@@ -211,6 +273,14 @@ def benchmark_dim(n_assets: int, n_days: int, tmp_dir: Path) -> dict:
     finally:
         cquant_py.engine_loop = orig_loop
         VectorBacktestEngine._generate_day_signals = orig_sig
+        if orig_pure is not None:
+            from cquant.backtest_vector.strategies.multi_factor import MultiFactorStrategy
+
+            MultiFactorStrategy.generate_signals = orig_pure
+        if orig_fpre is not None:
+            # staticmethod 还原：getattr 得到的是裸函数，直接 setattr 会
+            # 变成实例方法（多绑一个 self）——按原描述符类型还原。
+            VectorBacktestEngine._precompute_features_ctx = getattr_static_fpre
 
     dispatch = last_dispatch_status()
     if dispatch != "rust":  # G5：rust 基线不许被 python 静默回退污染
@@ -226,18 +296,26 @@ def benchmark_dim(n_assets: int, n_days: int, tmp_dir: Path) -> dict:
     cat.close()
 
     persist_total = sum(v for k, v in clock.totals.items() if k.startswith("persist::"))
+    stages = {
+        "load_prices": round(clock.totals.get("load_prices", 0.0), 4),
+        "signal_ctx": round(clock.totals.get("signal_ctx", 0.0), 4),
+        "rust_kernel": round(clock.totals.get("rust_kernel", 0.0), 4),
+        "persist_total": round(persist_total, 4),
+    }
+    if strategy == "MultiFactor":
+        stages["strategy_pure"] = round(clock.totals.get("strategy_pure", 0.0), 4)
+    if orig_fpre is not None:
+        stages["features_precompute"] = round(
+            clock.totals.get("features_precompute", 0.0), 4)
     return {
         "universe_size": n_assets,
         "n_days": n_days,
+        "strategy": strategy,
+        "mf_factors": mf_factors if strategy == "MultiFactor" else None,
         "run_id": run_id,
         "wall_s": round(wall, 4),
         "dispatch": dispatch,
-        "stages_s": {
-            "load_prices": round(clock.totals.get("load_prices", 0.0), 4),
-            "signal_ctx": round(clock.totals.get("signal_ctx", 0.0), 4),
-            "rust_kernel": round(clock.totals.get("rust_kernel", 0.0), 4),
-            "persist_total": round(persist_total, 4),
-        },
+        "stages_s": stages,
         "persist_breakdown_s": {
             k.split("::")[1]: round(v, 4)
             for k, v in sorted(clock.totals.items()) if k.startswith("persist::")
@@ -266,7 +344,18 @@ def main(argv: list[str] | None = None) -> int:
         help=f"wall 回归拦截阈值百分比（默认 {DEFAULT_THRESHOLD_PCT:.0f}%）。",
     )
     parser.add_argument("--no-gate", action="store_true", help="只测量不判定。")
+    parser.add_argument(
+        "--strategy", default="StaticTopN", choices=["StaticTopN", "MultiFactor"],
+        help="基准策略（默认 StaticTopN=canonical 门禁口径；MultiFactor=R3-P2 "
+             "专项测量，不判定）。",
+    )
+    parser.add_argument(
+        "--mf-factors", type=int, default=5,
+        help="MultiFactor 合成因子数（默认 5，仅 --strategy MultiFactor 生效）。",
+    )
     args = parser.parse_args(argv)
+    if args.strategy != "StaticTopN" and args.tag == "rust_det":
+        args.tag = f"rust_det_mf{args.mf_factors}"
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
@@ -277,6 +366,11 @@ def main(argv: list[str] | None = None) -> int:
             u, d = tok.lower().split("x", 1)
             parsed.append((int(u), int(d)))
         dims = parsed
+
+    if args.strategy != "StaticTopN" and not args.no_gate:
+        print("[GATE] 非 canonical 策略模式（%s）——只测量，跳过基线判定。"
+              % args.strategy)
+        args.no_gate = True
 
     baseline_path = None
     if not args.no_gate:
@@ -292,13 +386,21 @@ def main(argv: list[str] | None = None) -> int:
         tmp_dir = Path(td)
         for n_assets, n_days in dims:
             print(f"  → {n_assets}x{n_days} ...", flush=True)
-            res = benchmark_dim(n_assets, n_days, tmp_dir)
+            res = benchmark_dim(
+                n_assets, n_days, tmp_dir,
+                strategy=args.strategy, mf_factors=args.mf_factors,
+            )
             results.append(res)
             s = res["stages_s"]
+            extra = ""
+            if "strategy_pure" in s:
+                extra += f" pure={s['strategy_pure']:.3f}s"
+            if "features_precompute" in s:
+                extra += f" fpre={s['features_precompute']:.3f}s"
             print(
                 f"      wall={res['wall_s']:.3f}s load={s['load_prices']:.3f}s "
                 f"signal_ctx={s['signal_ctx']:.3f}s kernel={s['rust_kernel']:.3f}s "
-                f"persist={s['persist_total']:.3f}s "
+                f"persist={s['persist_total']:.3f}s{extra} "
                 f"(fills={res['row_counts']['gold_fills']} "
                 f"signals={res['row_counts']['gold_signals']})"
             )
@@ -315,6 +417,8 @@ def main(argv: list[str] | None = None) -> int:
                 "description": "rust 引擎路径 det 基准（真实装配分段计时，R3-P4）",
                 "top_n": TOP_N,
                 "seed": 42,
+                "strategy": args.strategy,
+                "mf_factors": args.mf_factors if args.strategy == "MultiFactor" else None,
                 "results": results,
             },
             indent=2,

@@ -151,6 +151,37 @@ class DayCtxCache:
         self.suspended_by_date = suspended_by_date
 
 
+class FeaturesCtxCache:
+    """R3-P2 per-day features partition precompute.
+
+    Built once per run by ``VectorBacktestEngine._precompute_features_ctx``
+    when the spec's strategy opts in (``Strategy.uses_features_by_date``) and
+    consumed per rebalance day by ``_generate_day_signals`` — replaces the
+    strategies' per-rebalance-day ``filter(trade_date == td)`` full-frame
+    rescans over the features table with O(1) dict lookups.
+
+    Bit-level contract (gated by test_mf_features_precompute_equivalence):
+    ``frame`` is the benchmark-stripped features frame — ``.equals()``-identical
+    to the per-day ``filter(asset_id != benchmark)`` result the legacy path
+    computed inside ``_generate_day_signals`` (row-local predicate; filter
+    preserves row order) — and every ``by_date[d]`` slice is
+    ``.equals()``-identical to ``frame.filter(trade_date == d)``
+    (``partition_by`` preserves the source row order within each date, same
+    as ``filter``). Dates without rows are absent from ``by_date`` and read
+    back ``None`` — matching the per-day filter's empty-day short-circuit.
+    """
+
+    __slots__ = ("frame", "by_date")
+
+    def __init__(
+        self,
+        frame: pl.DataFrame,
+        by_date: dict[date, pl.DataFrame],
+    ) -> None:
+        self.frame = frame
+        self.by_date = by_date
+
+
 @dataclass
 class BacktestSpec:
     """Full specification for a vectorized backtest run."""
@@ -638,6 +669,7 @@ class VectorBacktestEngine:
         td: date,
         ctx_dates: pl.Series,
         day_ctx: DayCtxCache | None = None,
+        features_ctx: FeaturesCtxCache | None = None,
     ) -> tuple[StrategyContext, pl.DataFrame]:
         """Build the rebalance-day StrategyContext and generate signals.
 
@@ -656,6 +688,14 @@ class VectorBacktestEngine:
         without a cache keep the on-the-fly path; both are bit-identical
         (gated by test_day_ctx_precompute_equivalence). The day fed to
         strategies/engine is unchanged bit-for-bit.
+
+        R3-P2: when the caller supplies *features_ctx* (the engine's
+        per-day features partitions), ctx.features is the precomputed
+        benchmark-stripped frame — replacing the per-day full-frame
+        benchmark filter — and ctx.features_by_date carries the per-day
+        slices for opt-in strategies. Standalone callers keep the
+        on-the-fly path; both are bit-identical (gated by
+        test_mf_features_precompute_equivalence).
 
         Returns ``(ctx, signals)``; the cooldown filter (S39) stays in
         the caller — it depends on engine state, not on the context.
@@ -695,15 +735,23 @@ class VectorBacktestEngine:
         # S1-T2: universe 与基准分离——基准行（S1-T2 由 _load_prices
         # 追查并入 prices，供 metrics/benchmark NAV 消费）绝不进入
         # 选股候选：从策略上下文的 prices 与 features 两侧剔除。
-        features_for_ctx = spec.features
+        # R3-P2: features 侧的基准剔除 + 按日分区由 features_ctx 一次
+        # 预计算（位级等价——行局部谓词，filter 保序）；prices 侧仍是
+        # 逐日 filter（本卡不动）。
         if spec.benchmark_asset_id:
             prices_for_ctx = prices_for_ctx.filter(
                 pl.col("asset_id") != spec.benchmark_asset_id
             )
-            if features_for_ctx is not None and not features_for_ctx.is_empty():
-                features_for_ctx = features_for_ctx.filter(
-                    pl.col("asset_id") != spec.benchmark_asset_id
-                )
+        features_for_ctx: pl.DataFrame | None
+        if features_ctx is not None:
+            features_for_ctx = features_ctx.frame
+        else:
+            features_for_ctx = spec.features
+            if spec.benchmark_asset_id:
+                if features_for_ctx is not None and not features_for_ctx.is_empty():
+                    features_for_ctx = features_for_ctx.filter(
+                        pl.col("asset_id") != spec.benchmark_asset_id
+                    )
 
         ctx = StrategyContext(
             as_of_date=td,
@@ -711,6 +759,9 @@ class VectorBacktestEngine:
             features=features_for_ctx,
             prices=prices_for_ctx,
             tradability=trad_today,
+            features_by_date=(
+                features_ctx.by_date if features_ctx is not None else None
+            ),
             extra=spec.extra,
         )
         signals = spec.strategy.generate_signals(ctx)
@@ -843,6 +894,18 @@ class VectorBacktestEngine:
             if "is_suspended" in prices.columns
             else None
         )
+        # R3-P2: per-day features partitions, only when the strategy opted
+        # in (non-consuming strategies never pay the one-time partition_by).
+        # Bit-identical to the per-day benchmark strip + day filter it
+        # replaces — see FeaturesCtxCache.
+        features_ctx = (
+            self._precompute_features_ctx(
+                spec.features, spec.benchmark_asset_id
+            )
+            if spec.features is not None
+            and getattr(spec.strategy, "uses_features_by_date", False)
+            else None
+        )
 
         # P5 staged progress: data is loaded, entering the signal/fill loop.
         _emit_stage(spec, "signals")
@@ -859,7 +922,8 @@ class VectorBacktestEngine:
                 rebalance_dates.append(td)
 
                 _ctx, signals = self._generate_day_signals(
-                    spec, prices, td, ctx_dates, day_ctx=day_ctx
+                    spec, prices, td, ctx_dates, day_ctx=day_ctx,
+                    features_ctx=features_ctx,
                 )
                 # B2 read-after-clear capture: snapshot the strategy's optional
                 # last_score_detail / missing_factors IMMEDIATELY after the
@@ -1826,6 +1890,42 @@ class VectorBacktestEngine:
             for d, aids in grouped.iter_rows():
                 suspended_by_date[d] = aids
         return DayCtxCache(tradability_by_date, suspended_by_date)
+
+    @staticmethod
+    def _precompute_features_ctx(
+        features: pl.DataFrame | None,
+        benchmark_asset_id: str = "",
+    ) -> FeaturesCtxCache | None:
+        """Partition the features frame by trade_date in one pass (R3-P2).
+
+        Replaces the per-rebalance-day full-frame rescans over *features*
+        (the S1-T2 benchmark strip inside ``_generate_day_signals`` plus the
+        opt-in strategies' ``filter(trade_date == td)`` day slice) with a
+        one-time strip + ``partition_by`` (O(rebalance days × total rows) →
+        O(total rows) on the strategy side).
+
+        Equivalence rests on two properties, gated bit-for-bit by
+        test_mf_features_precompute_equivalence: the benchmark strip is
+        row-local (stripping once over the frame yields the same rows in the
+        same order as the per-day strip), and ``partition_by`` /
+        ``filter`` both preserve the source frame's row order within a
+        date, so each day's slice matches ``filter(trade_date == d)``
+        row-for-row.
+
+        Returns ``None`` when *features* is ``None``/empty — the caller
+        keeps the legacy on-the-fly path (ctx.features = spec.features,
+        no partitions), matching the legacy pass-through of empty frames.
+        """
+        if features is None or features.is_empty():
+            return None
+        frame = features
+        if benchmark_asset_id:
+            frame = frame.filter(pl.col("asset_id") != benchmark_asset_id)
+        parts = frame.partition_by("trade_date", maintain_order=True, as_dict=True)
+        # polars as_dict keys are 1-tuples of the group value — normalise
+        # to the scalar date so lookups use the caller's td directly.
+        by_date = {k[0]: v for k, v in parts.items()}
+        return FeaturesCtxCache(frame, by_date)
 
     @staticmethod
     def _execute_forced_exit(

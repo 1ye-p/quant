@@ -25,6 +25,15 @@ class StrategyContext:
     features: pl.DataFrame | None = None    # Gold factor values for the universe
     prices: pl.DataFrame | None = None      # Silver OHLCV
     tradability: pl.DataFrame | None = None  # [trade_date, asset_id, is_suspended, is_limit_up, is_limit_down]
+    # R3-P2: per-day partitions of ``features`` (post benchmark-strip), keyed
+    # by trade_date — built once per run by the engine when the strategy opts
+    # in (``Strategy.uses_features_by_date``). ``None`` for standalone callers
+    # / non-opting strategies (the legacy per-day filter path). Contract: for
+    # every date *d* present in ``features``, ``features_by_date.get(d)`` is
+    # ``.equals()``-identical to ``features.filter(trade_date == d)`` and
+    # dates without rows read back ``None`` (gated bit-for-bit by
+    # test_mf_features_precompute_equivalence).
+    features_by_date: dict[date, pl.DataFrame] | None = None
     extra: dict = field(default_factory=dict)
 
 
@@ -47,6 +56,15 @@ class Strategy(ABC):
     """
 
     required_history_days: int = 0
+
+    # R3-P2: declare that ``generate_signals`` slices ``ctx.features`` by
+    # trade_date and may consume the engine's precomputed per-day partitions
+    # (``ctx.features_by_date``) instead of a per-day full-frame filter. The
+    # engine builds the partition only when the spec's strategy opts in, so
+    # non-consuming strategies never pay the one-time ``partition_by`` cost.
+    # Opting-in strategies MUST keep a filter fallback for standalone
+    # callers that build a StrategyContext without the precompute.
+    uses_features_by_date: bool = False
 
     @property
     @abstractmethod

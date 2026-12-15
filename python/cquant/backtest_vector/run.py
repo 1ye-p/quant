@@ -368,7 +368,13 @@ class StaticTopNStrategy(Strategy):
 
     Each rebalance date, ranks assets by `sort_factor` descending,
     takes the top `n` assets, and assigns equal signal strength.
+
+    R3-P2: opts into the engine's per-day features partitions
+    (``ctx.features_by_date``); standalone callers keep the filter path —
+    both bit-identical (test_mf_features_precompute_equivalence).
     """
+
+    uses_features_by_date = True
 
     def __init__(self, strategy_id: str, top_n: int = 10, sort_factor: str = "ret_20d") -> None:
         self._strategy_id = strategy_id
@@ -382,19 +388,28 @@ class StaticTopNStrategy(Strategy):
     def generate_signals(self, ctx: StrategyContext) -> SignalFrame:
         import polars as pl
 
-        if ctx.features is None or ctx.features.is_empty():
-            return pl.DataFrame(
-                schema={"asset_id": pl.Utf8, "signal_date": pl.Date,
-                        "direction": pl.Utf8, "strength": pl.Float64, "confidence": pl.Float64}
-            )
+        empty = pl.DataFrame(
+            schema={"asset_id": pl.Utf8, "signal_date": pl.Date,
+                    "direction": pl.Utf8, "strength": pl.Float64, "confidence": pl.Float64}
+        )
 
-        # Get the latest factor values for this date
-        day_features = ctx.features.filter(pl.col("trade_date") == ctx.as_of_date)
-        if day_features.is_empty():
-            return pl.DataFrame(
-                schema={"asset_id": pl.Utf8, "signal_date": pl.Date,
-                        "direction": pl.Utf8, "strength": pl.Float64, "confidence": pl.Float64}
-            )
+        if ctx.features is None or ctx.features.is_empty():
+            return empty
+
+        # R3-P2: prefer the engine's precomputed per-day partition (O(1)
+        # dict lookup) over the per-day full-frame filter; a date with no
+        # rows reads back None — the legacy empty-day short-circuit.
+        # getattr: ctx is a duck-typed protocol (test doubles may omit the
+        # optional field — see MultiFactorStrategy's S30 note).
+        features_by_date = getattr(ctx, "features_by_date", None)
+        if features_by_date is not None:
+            day_features = features_by_date.get(ctx.as_of_date)
+            if day_features is None:
+                return empty
+        else:
+            day_features = ctx.features.filter(pl.col("trade_date") == ctx.as_of_date)
+            if day_features.is_empty():
+                return empty
 
         if self._sort_factor not in day_features.columns:
             return pl.DataFrame(

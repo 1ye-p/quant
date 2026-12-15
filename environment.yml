@@ -7,11 +7,15 @@ dependencies:
   - pip
 
   # Data & numeric
+  # 2026-12-15 CI mypy 修复续：duckdb/polars 钉死到开发验证版本——
+  # fresh 解析拿到 2.x 大版本（.pl()/CatNameSpace.get_categories 等 API/stub
+  # 移除面）导致 CI mypy 21 错（本地恒绿因 cQuanty 停在 1.x）；全部等价
+  # 闸门/2600+ 测试/R3 bench 均在 1.5.3/1.40.1 上验证。升级须独立卡+全量回归
+  - duckdb==1.5.3
+  - polars==1.40.1
   - numpy>=1.26
   - pandas>=2.0
-  - polars>=1.0
   - pyarrow>=17.0
-  - duckdb>=1.1
 
   # Quantitative research
   - networkx>=3.3
@@ -68,6 +72,7 @@ dependencies:
       - weasyprint>=62            # api_server PDF 报告路由
       - jinja2>=3.1               # 模板（显式声明，勿依赖传递）
       - starlette>=0.40           # 显式声明（fastapi 传递存在，mypy 直查）
+      - openai>=2.30              # knowledge_base/ai_advisor 直接 import（勿依赖 langchain-openai 传递）
 
       # Testing
       - pytest-snapshot>=0.9

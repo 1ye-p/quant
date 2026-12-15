@@ -28,6 +28,27 @@ jobs:
             python -m pip install --no-deps -e .
           else
             echo "Skipping editable install: python/cquant not yet scaffolded."
+
+      # 2026-12-15：python job 必须构建 cquant_py——rust parity 套件自设
+      # CQUANT_RUST_ENGINE/FILL=1 且 G5 守卫拒绝静默回退，无扩展即 RuntimeError
+      # （run 300 实证 ~32 例连坐；此前 B2 只给 rust job 接了 maturin 硬门禁）。
+      # 无 rust-cache（简单优先；构建约 2-4 分钟）。
+      - name: Set up Rust toolchain (for cquant_py)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Initialize Rust submodule
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule sync --recursive
+          git submodule update --init --recursive rust
+          test -f rust/Cargo.toml
+
+      - name: Build cquant_py extension
+        shell: bash -el {0}
+        run: |
+          maturin develop --release --manifest-path rust/crates/cquant-py/Cargo.toml
+          python -c "import cquant_py; print('cquant_py importable:', cquant_py.__name__)"
           fi
 
       - name: Ruff lint

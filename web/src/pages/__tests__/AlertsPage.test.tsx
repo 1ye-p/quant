@@ -248,4 +248,33 @@ describe('AlertsPage', () => {
       expect(screen.getByText('page.alerts.no_history')).toBeInTheDocument()
     })
   })
+
+  it('renders deep_link as an in-app link for l2_divergence history items', async () => {
+    const { alertsApi } = await import('@/lib/api')
+    vi.mocked(alertsApi.history).mockResolvedValue({
+      items: [
+        {
+          alert_id: 'a-l2',
+          rule_id: 'r-l2',
+          rule_type: 'l2_divergence',
+          severity: 'warning',
+          message: 'SSE:600519 主力资金与价格背离（30 分钟窗口）',
+          triggered_at: '2026-12-14T10:30:00Z',
+          read: false,
+          deep_link: '/l2-monitor?asset=SSE:600519',
+        },
+      ],
+      unread_count: 1,
+    })
+
+    const user = userEvent.setup()
+    renderWithProviders(<AlertsPage />)
+
+    await user.click(screen.getByText('page.alerts.tabs.history'))
+    await waitFor(() => {
+      const link = screen.getByText('SSE:600519 主力资金与价格背离（30 分钟窗口）').closest('a')
+      expect(link).not.toBeNull()
+      expect(link).toHaveAttribute('href', '/l2-monitor?asset=SSE:600519')
+    })
+  })
 })

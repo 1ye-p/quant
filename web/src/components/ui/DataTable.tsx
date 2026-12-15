@@ -223,6 +223,21 @@ export function DataTable<T extends Record<string, unknown>>({
                   key={typeof rowKey === 'function' ? rowKey(row) : String(row[rowKey])}
                   className={`table-row ${onRowClick ? 'cursor-pointer' : ''} ${rowClassName?.(row) ?? ''}`}
                   onClick={() => onRowClick?.(row)}
+                  tabIndex={onRowClick ? 0 : undefined}
+                  onKeyDown={
+                    onRowClick
+                      ? e => {
+                          // Keyboard equivalent of onRowClick (design §8.2-5):
+                          // rows with click activation must be Tab-focusable
+                          // and Enter/Space-activable (a11y primary path for
+                          // the L2 flow ranking stock picker).
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            onRowClick(row)
+                          }
+                        }
+                      : undefined
+                  }
                 >
                   {columns.map(col => (
                     <td key={col.key} className="table-td">

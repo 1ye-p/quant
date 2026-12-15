@@ -55,7 +55,8 @@
       "tasks": "任务管理",
       "alerts": "告警中心",
       "pipeline": "自动化管道",
-      "data_browser": "数据浏览器"
+      "data_browser": "数据浏览器",
+      "l2_monitor": "L2 监控"
     },
     "risk_policy": {
       "position_limit": "仓位限制",
@@ -1374,7 +1375,8 @@
       },
       "data_state": {
         "empty_text": "暂无数据",
-        "load_failed_title": "加载失败"
+        "load_failed_title": "加载失败",
+        "stale_text": "数据可能已过期（超过 5 分钟未更新）。"
       }
     },
     "charts": {
@@ -1488,6 +1490,11 @@
         "series_sell": "卖出",
         "legend_buy": "买入",
         "legend_sell": "卖出"
+      },
+      "l2": {
+        "tooltip_net_inflow": "主力净流入",
+        "tooltip_net_ratio": "大单净额占比",
+        "tooltip_pct": "涨跌幅"
       }
     },
     "factors": {
@@ -2778,7 +2785,9 @@
       "factor_ic_low": "因子 IC 过低",
       "pnl_drawdown": "净值回撤",
       "risk_breach": "风控违规",
-      "news_sentiment": "新闻情绪"
+      "news_sentiment": "新闻情绪",
+      "l2_divergence": "L2 主力-价格背离",
+      "l2_divergence_message": "{{asset}} 主力资金与价格背离（{{window}} 分钟窗口）"
     },
     "market": {
       "cn": "A股",
@@ -3235,7 +3244,7 @@
             "required": "必填项",
             "method": "请求方法",
             "url_template": "URL 模板",
-            "url_template_hint": "用 {date} 占位，如 https://api.example.com/v1/data?d={date}",
+            "url_template_hint": "用 {{date}} 占位，如 https://api.example.com/v1/data?d={{date}}",
             "headers": "请求头（Headers）",
             "params": "查询参数（Params）",
             "kv_hint": "值支持 ${ENV_VAR} 环境变量引用（服务端渲染，不存明文）",
@@ -4033,6 +4042,66 @@
       "error_empty": "请输入 API Key",
       "hint_generate": "在服务器上运行以下命令生成 Key，并写入 .env 的 CQUANT_API_KEY：",
       "note_trading": "提示：服务端配置 Key 后，交易中心等所有功能都需要认证；SSE 连接（实时行情 / AI 助手）会自动通过 URL 参数传递 Key。"
+    },
+    "l2_monitor": {
+      "title": "L2 主力资金监控",
+      "subtitle": "市场情绪 · 资金榜 · 个股三联（分钟级，60 秒刷新）",
+      "live": {
+        "updated_at": "数据截至 {{time}}",
+        "closed": "已收盘 · {{date}} 收盘快照",
+        "stale_banner": "数据截至 {{time}}，已超过 5 分钟未更新。引擎批次可能停更，可点击立即刷新或检查调度。",
+        "refresh_now": "立即刷新"
+      },
+      "watchlist": {
+        "label": "监视池"
+      },
+      "zone": {
+        "sentiment": "情绪总览",
+        "ranking": "资金榜",
+        "stock": "个股三联"
+      },
+      "s": {
+        "ad_ratio": "涨跌家数比",
+        "limit_bust_rate": "涨停开板率",
+        "amt_hhi": "成交额集中度",
+        "vol_percentile": "量能分位",
+        "vol_percentile_threshold": "告警阈值 P80",
+        "composite": "情绪-资金温度计",
+        "composite_alert": "情绪-资金温度计偏离（|z|≥2）"
+      },
+      "ranking": {
+        "mode": {
+          "ranking": "净流入排名",
+          "momentum": "异动榜"
+        },
+        "col": {
+          "rank_delta": "排名变动",
+          "asset": "代码",
+          "zscore": "资金强度 z",
+          "net_inflow": "主力净流入",
+          "net_ratio": "大单净额占比",
+          "divergence": "背离"
+        },
+        "empty_no_members": "监视池为空。去数据集页添加成员后，资金榜才会出现数据。",
+        "empty_no_data": "监视池成员今日无资金流数据（回灌未覆盖或非交易日）。",
+        "go_datasets": "去数据集页添加"
+      },
+      "sentiment": {
+        "empty_no_trade": "今日无分钟数据：非交易日。",
+        "empty_no_batch": "今日无分钟数据：盘后指标批次（l2_indicator_refresh）尚未运行。"
+      },
+      "stock": {
+        "select_prompt": "未选择个股。点击左侧资金榜行，或搜索资产代码。",
+        "search_placeholder": "搜索监视池资产代码…",
+        "empty_no_data": "该股今日无 L2 序列（回灌未覆盖或非交易日）。",
+        "stat": {
+          "active_ratio": "主动买卖比（内外盘）"
+        },
+        "toggle_d1": "主力买入额占比",
+        "warmup_note": "背离检测预热中（前 {{window}} 分钟不产出信号）"
+      },
+      "divergence_badge": "背离",
+      "vendor_note": "主力资金口径：同花顺（iFinD）"
     }
   }
 }

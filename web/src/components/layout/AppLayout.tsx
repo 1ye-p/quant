@@ -24,6 +24,7 @@ const NAV_ICONS: Record<string, string> = {
   '/risk':       '🛡',
   '/scoring':    '🎯',
   '/live':       '📡',
+  '/l2-monitor': '🩸',
   '/trading':    '💹',
   '/news':       '📰',
   '/datasets':   '🗄️',
@@ -55,6 +56,7 @@ function useNavGroups() {
       label: t('common.nav.data_monitor', '数据 & 监控'),
       items: [
         { to: '/live',     label: t('common.nav.live', '实盘监控') },
+        { to: '/l2-monitor', label: t('common.nav.l2_monitor', 'L2 监控') },
         { to: '/trading',  label: t('common.nav.trading') },
         { to: '/news',     label: t('common.nav.news', '消息面') },
         { to: '/datasets', label: t('common.nav.datasets', '数据集') },

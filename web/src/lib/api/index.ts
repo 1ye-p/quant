@@ -115,6 +115,19 @@ export type { LiveDeployment, LiveStrategy, LiveExecution } from './live'
 export { alertsApi } from './alerts'
 export type { AlertRule, AlertHistory, NotificationChannel, SilenceRule } from './alerts'
 
+export { l2Api } from './l2'
+export type {
+  L2SeriesPoint,
+  L2IndicatorBlock,
+  L2MarketStatus,
+  L2SentimentOverview,
+  L2RankingRow,
+  L2FlowsRanking,
+  L2PricePoint,
+  L2StockFlows,
+  WatchlistInfo,
+} from './l2'
+
 export { tradingApi } from './trading'
 export type {
   TradeOrder,

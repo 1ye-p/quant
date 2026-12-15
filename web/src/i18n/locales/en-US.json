@@ -55,7 +55,8 @@
       "tasks": "Task Manager",
       "alerts": "Alert Center",
       "pipeline": "Automation Pipeline",
-      "data_browser": "Data Browser"
+      "data_browser": "Data Browser",
+      "l2_monitor": "L2 Monitor"
     },
     "risk_policy": {
       "position_limit": "Position Limit",
@@ -1374,7 +1375,8 @@
       },
       "data_state": {
         "empty_text": "No data",
-        "load_failed_title": "Load failed"
+        "load_failed_title": "Load failed",
+        "stale_text": "Data may be stale (no update for over 5 minutes)."
       }
     },
     "charts": {
@@ -1488,6 +1490,11 @@
         "series_sell": "Sell",
         "legend_buy": "Buy",
         "legend_sell": "Sell"
+      },
+      "l2": {
+        "tooltip_net_inflow": "Main net inflow",
+        "tooltip_net_ratio": "Large-order net ratio",
+        "tooltip_pct": "Change %"
       }
     },
     "factors": {
@@ -2778,7 +2785,9 @@
       "factor_ic_low": "Factor IC Low",
       "pnl_drawdown": "P&L Drawdown",
       "risk_breach": "Risk Breach",
-      "news_sentiment": "News Sentiment"
+      "news_sentiment": "News Sentiment",
+      "l2_divergence": "L2 Flow-Price Divergence",
+      "l2_divergence_message": "{{asset}}: main-flow vs price divergence ({{window}}-min window)"
     },
     "market": {
       "cn": "A-Share",
@@ -3235,7 +3244,7 @@
             "required": "Required",
             "method": "Method",
             "url_template": "URL template",
-            "url_template_hint": "Use a {date} placeholder, e.g. https://api.example.com/v1/data?d={date}",
+            "url_template_hint": "Use a {{date}} placeholder, e.g. https://api.example.com/v1/data?d={{date}}",
             "headers": "Headers",
             "params": "Query params",
             "kv_hint": "Values may reference server-side env vars as ${ENV_VAR}",
@@ -4033,6 +4042,66 @@
       "error_empty": "Please enter an API key",
       "hint_generate": "Generate a key on the server with the command below, then set it as CQUANT_API_KEY in .env:",
       "note_trading": "Note: once the server has a key configured, all features (including the trading center) require authentication; SSE connections (realtime quotes / AI advisor) pass the key via URL parameter automatically."
+    },
+    "l2_monitor": {
+      "title": "L2 Main-Flow Monitor",
+      "subtitle": "Market sentiment · flow ranking · stock tri-panel (minute-level, 60s refresh)",
+      "live": {
+        "updated_at": "Data as of {{time}}",
+        "closed": "Market closed · {{date}} closing snapshot",
+        "stale_banner": "Data as of {{time}}, no update for over 5 minutes. The indicator job may have stalled — refresh now or check the scheduler.",
+        "refresh_now": "Refresh now"
+      },
+      "watchlist": {
+        "label": "Watchlist"
+      },
+      "zone": {
+        "sentiment": "Sentiment Overview",
+        "ranking": "Flow Ranking",
+        "stock": "Stock Tri-Panel"
+      },
+      "s": {
+        "ad_ratio": "Advance/Decline Ratio",
+        "limit_bust_rate": "Limit-Up Bust Rate",
+        "amt_hhi": "Turnover Concentration (HHI)",
+        "vol_percentile": "Volume Percentile",
+        "vol_percentile_threshold": "Alert threshold P80",
+        "composite": "Sentiment-Flow Composite",
+        "composite_alert": "Composite deviation (|z|≥2)"
+      },
+      "ranking": {
+        "mode": {
+          "ranking": "Net Inflow Ranking",
+          "momentum": "Momentum Board"
+        },
+        "col": {
+          "rank_delta": "Rank Δ",
+          "asset": "Code",
+          "zscore": "Flow z-Score",
+          "net_inflow": "Main Net Inflow",
+          "net_ratio": "Large-Order Net Ratio",
+          "divergence": "Divergence"
+        },
+        "empty_no_members": "Watchlist is empty. Add members on the Datasets page to populate the ranking.",
+        "empty_no_data": "No fund-flow data today for watchlist members (backfill not covered, or non-trading day).",
+        "go_datasets": "Manage in Datasets"
+      },
+      "sentiment": {
+        "empty_no_trade": "No minute data today: market closed.",
+        "empty_no_batch": "No minute data today: the indicator job (l2_indicator_refresh) has not run yet."
+      },
+      "stock": {
+        "select_prompt": "No stock selected. Click a ranking row or search an asset code.",
+        "search_placeholder": "Search watchlist asset code…",
+        "empty_no_data": "No L2 series today for this stock (backfill not covered, or non-trading day).",
+        "stat": {
+          "active_ratio": "Active Buy/Sell Ratio"
+        },
+        "toggle_d1": "Main Buy Amount Share",
+        "warmup_note": "Divergence detection warming up (no signal in the first {{window}} minutes)"
+      },
+      "divergence_badge": "Divergence",
+      "vendor_note": "Main-flow definition: THS (iFinD) vendor"
     }
   }
 }

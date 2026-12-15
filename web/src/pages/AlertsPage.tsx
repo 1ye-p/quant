@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { alertsApi, type AlertRule, type NotificationChannel } from '@/lib/api'
@@ -120,6 +121,10 @@ export function AlertsPage() {
       },
     ],
     risk_breach: [],
+    l2_divergence: [
+      { key: 'asset_id', label: '资产 ID（留空 = 监视池全量）', placeholder: 'SSE:600519', defaultVal: '' },
+      { key: 'watchlist', label: '监视池', placeholder: 'default', defaultVal: 'default' },
+    ],
   }
 
   const paramFields = PARAM_FORMS[newRuleType] ?? []
@@ -297,7 +302,15 @@ export function AlertsPage() {
                     <div className="flex items-start gap-2">
                       {!a.read && <span className="w-2 h-2 rounded-full bg-amber-500 inline-block mt-1.5 flex-shrink-0" />}
                       {severityBadge(a.severity, t)}
-                      <span className="text-gray-700">{a.message}</span>
+                      {/* deep_link (L2-T3b): jump back to the alert's context
+                          (e.g. the l2-monitor tri-panel for divergences) */}
+                      {a.deep_link ? (
+                        <Link to={a.deep_link} className="text-gray-700 hover:text-brand-600 hover:underline">
+                          {a.message}
+                        </Link>
+                      ) : (
+                        <span className="text-gray-700">{a.message}</span>
+                      )}
                     </div>
                     <span className="text-xs text-gray-400 ml-3 flex-shrink-0">
                       {a.triggered_at.slice(0, 16).replace('T', ' ')}

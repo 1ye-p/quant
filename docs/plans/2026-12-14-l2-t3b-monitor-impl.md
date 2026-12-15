@@ -38,13 +38,13 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 端点契约快照测试全绿（含空态/限幅/PIT）
-- [ ] 页面 e2e（mock 数据）三区渲染 + 轮询 60s 无泄漏（内存/句柄）
-- [ ] 设计规范符合度自查（对照 T3a 文档逐面板勾选）
-- [ ] 告警条目进 AlertsPage
-- [ ] **G2 质量链**（>30 行变更）：verify-change + verify-quality
-- [ ] i18n 双语同步；明暗双主题截图级验证（或 DOM class 断言）
-- [ ] G1 双门禁 + 全量 0 红（ps 错峰纪律）
+- [x] 端点契约快照测试全绿（含空态/限幅/PIT）——`python/tests/unit/test_l2_routes.py` 16 测试：契约快照黄金值（overview 五键/ranking 三股名次/flows 六键+price 昨收基准）、空态完整外层 HTTP 200、limit 截断在名次之后、PIT 三端点造未来行排除、口径语义锁断言（M1 累计单调 / M2 bar 级恒 1/3）、is_stale 历史日期恒 False
+- [x] 页面 e2e（mock 数据）三区渲染 + 轮询 60s 无泄漏（内存/句柄）——`web/src/pages/__tests__/L2MonitorPage.test.tsx` 11 测试：三区 testid + S 卡值 + D3 条带 / fake-timers 推进 60s 恰一次静默 refetch / unmount 后 3 分钟零调用（interval 清理）
+- [x] 设计规范符合度自查（对照 T3a 文档逐面板勾选）——见 CHANGE.md L2-T3b 条目「设计符合度」段；偏离 4 处已声明
+- [x] 告警条目进 AlertsPage——后端 `l2_divergence` 规则类型 + `deep_link` 列（含 ALTER 迁移）+ 同日去重；前端 history 条目 message 渲染为 Link（`AlertsPage.test.tsx` 断言 href=/l2-monitor?asset=…）
+- [x] **G2 质量链**（>30 行变更）：verify-change + verify-quality——本环境无 skill 工具，按清单语义自查记录于变更报告（见 worktree 汇报）
+- [x] i18n 双语同步；明暗双主题截图级验证（或 DOM class 断言）——zh/en 3033=3033 键全平齐（新增 45：设计 44 + DataState stale 兜底 1）；DOM 断言：`.dark` 下 S4 告警卡 `border-warning`、ad_ratio 值 `text-price-up tabular-nums`（CSS var 令牌双主题同源）
+- [x] G1 双门禁 + 全量 0 红（ps 错峰纪律）——后端 ruff check/mypy（2 文件 Success）+ test_l2_routes 16 + test_alert_enhancement 23 全绿；前端 tsc --noEmit 0 错 + vitest 全量 45 文件 269 测试全绿 + `npm run build` 通过（chunk 警告为 HEAD 既有）
 
 ## 约束
 

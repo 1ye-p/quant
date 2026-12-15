@@ -6,7 +6,7 @@ interface SparkLineProps {
   height?: number
 }
 
-export function SparkLine({ data, color = '#4f63d2', height = 40 }: SparkLineProps) {
+export function SparkLine({ data, color = 'var(--brand-500)', height = 40 }: SparkLineProps) {
   if (!data.length) return null
   const chartData = data.map((v, i) => ({ i, v }))
   return (

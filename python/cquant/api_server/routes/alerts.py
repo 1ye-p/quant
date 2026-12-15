@@ -94,7 +94,7 @@ async def list_alert_history(catalog: CatalogDep, unread_only: bool = False, lim
     _ensure_tables(catalog)
     where = "WHERE read = FALSE" if unread_only else "WHERE 1=1"
     df = catalog.query(
-        f"SELECT alert_id, rule_id, rule_type, severity, message, triggered_at, read "
+        f"SELECT alert_id, rule_id, rule_type, severity, message, triggered_at, read, deep_link "
         f"FROM meta_alert_history {where} ORDER BY triggered_at DESC LIMIT ?",
         [limit],
     )

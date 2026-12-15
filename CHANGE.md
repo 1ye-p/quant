@@ -48,6 +48,17 @@
 
 ---
 
+## [2026-12-16] CI 全绿战役收官：双 Job 首次全绿——六层洋葱逐层剥除（类型: fix，Lead 主导 + platform-engineer CI-T1）
+
+- **终态**：run on `270a32e`（2026-12-16）**Python Lint and Test + Rust Lint and Test 双 Job 全步骤绿**——数周连红清零
+- **六层洋葱**（每层 run 实证）：①ruff 434 错（Q1 清）②mypy 1706/732（Q1 钉版清）③**maturin build**：virtual workspace manifest 传给 maturin 的出生缺陷（`2da4843` 修，run 293 Rust 首绿）④**依赖不诚实**：9+1 包硬 import 未声明（`9bae098`/`ff18622`，第 10 个 openai）⑤**大版本漂移**：duckdb 2.0.1/polars 2.2.0（`ff18622` 钉 1.5.3/1.40.1，MyPy 首绿）+ jsonpath_ng 等 6 包（`2103c1d`，Unit Tests 收集层 34 连坐解除）⑥**平台差异 17 例**（CI-T1 `58f7c19`：pandas 3.1.2/scipy 1.18/starlette 1.10 三案——2 真 bug 修代码 + 拓扑适配 + qlib skipif 化）+ **rust parity 32 例**（python job 缺 cquant_py，`09a7826` 补构建步骤）
+- **环境栈终局**（`270a32e`）：pip 段精确钉 numpy 2.5.5/pandas 2.3.3/pyarrow 17.0.0/fastapi 0.115.12/starlette 0.46.2 + scipy==1.18.1（**1.15.2×numpy 2.5.5 为元数据非法组合**——本地历史分层共存属走运，全新联合求解 conda/pip 双拒，runs c3e580e/b465247 实证）；**方法论沉淀：本地 pip 共存栈不可作为 conda 精确钉源；环境漂移四连病根除，升级一律独立卡**
+- **过程事故（诚实记录）**：①Lead 误诊 quant-rust 为私有仓（实为交互式凭据提示假象）②Lead 编辑 ci.yml 时游离 `fi` 错位致一 run 假红（`225dead` 修）③精确钉→上界→pip 段三连试错
+- **CI-T1 执行**：platform-engineer（worktree；429 限额与网络中断各一次，SendMessage 复活续跑）；ci-sim 复刻环境（pandas 3.1.2 等）为诊断资产保留
+- **关联**：runs 279-282→300→`270a32e` · `docs/plans/2026-12-15-ci-t1-platform-diff.md` · 前置 Q1（`7eaac7e`）
+
+---
+
 ## [2026-12-14] CI-MyPy 修复：9 个硬 import 未声明依赖补声明（类型: fix，Lead 夜班执行）
 
 - **执行**：Team Lead（夜间自主模式；诊断-修复一体的小型运维修复，未派 worker）

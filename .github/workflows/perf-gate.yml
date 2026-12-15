@@ -86,7 +86,12 @@ jobs:
       # kernel/persist；dispatch 非 rust 直接 fail——防 python 静默回退）。
       # 只门禁 5000x500：500x250 档 wall ~3-4s，共享 runner 抖动即 ±30%
       # 误报（nightly 全维度记录，亚秒分段有 0.3s 门禁下限保护）。
+      # 2026-12-16 临时非阻断：基线为本地机（i7-9750H）冷启动锚，CI runner
+      # 机型差 >30% 阈值恒红（P0 起从未在 CI 通过——nightly run 66 即此因）。
+      # 标定后移除 continue-on-error（晨间事项：CI 触发一次 record 并回填
+      # 基线，或设 repo var CQUANT_BENCH_THRESHOLD）。
       - name: Rust engine det benchmark (wall gate)
+        continue-on-error: true
         shell: bash -el {0}
         env:
           CQUANT_BENCH_THRESHOLD: ${{ vars.CQUANT_BENCH_THRESHOLD || '30' }}

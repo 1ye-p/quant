@@ -9,9 +9,14 @@ class TestQlibAvailability:
         from cquant.qlib_bridge._compat import QLIB_AVAILABLE
         assert isinstance(QLIB_AVAILABLE, bool)
 
-    def test_qlib_available_is_true_when_installed(self) -> None:
+    def test_qlib_available_reflects_install_state(self) -> None:
+        """双向一致性（CI-T1/A 组）：QLIB_AVAILABLE 必须如实反映 qlib 是否
+        可导入。CI 不装 qlib → False 与本地装了 → True 都是正确状态；
+        错的是标志与实际状态脱钩（qlib 在却报 False，或反之）。"""
+        import importlib.util
+
         from cquant.qlib_bridge._compat import QLIB_AVAILABLE
-        assert QLIB_AVAILABLE is True
+        assert QLIB_AVAILABLE is (importlib.util.find_spec("qlib") is not None)
 
     def test_require_qlib_passes_when_available(self) -> None:
         from cquant.qlib_bridge._compat import QLIB_AVAILABLE, require_qlib

@@ -54,8 +54,15 @@ class FactorEvaluator:
         corr = self._corr_fn()
         results: list[dict] = []
         for dt, group in joined.group_by("trade_date", maintain_order=True):
-            fv = group[self.factor_col].to_numpy()
-            ret = group[self.return_col].to_numpy()
+            # CI-T1/B2：silver OHLCV 是 DECIMAL(18,6)（精确货币存储），
+            # duckdb→polars 保 Decimal 精度，to_numpy() 会产出 object 数组
+            # （Python Decimal 元素）。scipy<=1.15 的 spearmanr 先 rankdata
+            # 转 float 故侥幸可用；scipy>=1.18 直接 np.corrcoef，object
+            # 数组触发 numpy average 的 float.shape AttributeError。相关性
+            # 本就是浮点计算——在 numpy 边界显式落 Float64（因子/收益两侧
+            # 都挡：silver gold 表任一侧都可能携带 Decimal 列）。
+            fv = group[self.factor_col].cast(pl.Float64).to_numpy()
+            ret = group[self.return_col].cast(pl.Float64).to_numpy()
             if len(fv) < 3:
                 continue
             r, _ = corr(fv, ret)
@@ -339,8 +346,8 @@ class FactorEvaluator:
             if joined.is_empty() or len(joined) < 3:
                 continue
 
-            fv = joined[self.factor_col].to_numpy()
-            ret = joined[self.return_col].to_numpy()
+            fv = joined[self.factor_col].cast(pl.Float64).to_numpy()
+            ret = joined[self.return_col].cast(pl.Float64).to_numpy()
             r, _ = corr(fv, ret)
             if not np.isnan(r):
                 results.append({"lag": lag, "ic": float(r)})

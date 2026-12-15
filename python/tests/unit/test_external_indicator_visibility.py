@@ -17,6 +17,7 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
+import polars as pl
 import pytest
 
 from cquant.api_server.routes import factors as factors_routes
@@ -265,6 +266,41 @@ def test_ic_compute_external_factor(catalog: Catalog) -> None:
         [_PER_STOCK_KEY],
     )
     assert not lb.is_empty(), "外部指标 IC 应落 gold_factor_ic_summary"
+
+
+def test_ic_evaluator_accepts_decimal_typed_columns() -> None:
+    """Regression (CI-T1/B2)：FactorEvaluator 必须接受 Decimal 类型列。
+
+    silver OHLCV 全列 DECIMAL(18,6)（精确货币存储），duckdb→polars 保 Decimal
+    精度，to_numpy() 产出 object 数组（Python Decimal 元素）——scipy<=1.15 的
+    spearmanr 先 rankdata 转 float 侥幸可用；scipy>=1.18（CI fresh resolve
+    `scipy>=1.11`）直接 np.corrcoef，object 数组在 numpy average 内报
+    `'float' object has no attribute 'shape'`（run 300 实录）。修复：评估器
+    numpy 边界显式 cast Float64。本用例在 scipy>=1.18 + 修复前必红。
+    """
+    from decimal import Decimal as D
+
+    from cquant.factorlab.evaluation import FactorEvaluator
+
+    n = 6
+    factors = pl.DataFrame({
+        "trade_date": ["2025-01-02"] * n,
+        "asset_id": [f"SSE:60000{i}" for i in range(n)],
+        "value": pl.Series(
+            [D(i) * D(1_000_000) for i in range(n)], dtype=pl.Decimal(18, 6)
+        ),
+    })
+    returns = pl.DataFrame({
+        "trade_date": ["2025-01-02"] * n,
+        "asset_id": [f"SSE:60000{i}" for i in range(n)],
+        "ret_1d": pl.Series(
+            [D(i) * D("0.004") for i in range(n)], dtype=pl.Decimal(18, 6)
+        ),
+    })
+    ev = FactorEvaluator(factor_col="value", return_col="ret_1d", method="rank")
+    ic_df = ev.ic_series(factors, returns)
+    assert ic_df.height == 1
+    assert ic_df["ic"][0] == pytest.approx(1.0)
 
 
 # ── 3. 数据总览端点（Task 3）────────────────────────────────────────────────

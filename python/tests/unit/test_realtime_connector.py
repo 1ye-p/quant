@@ -284,6 +284,48 @@ class TestEdgeCases:
         assert q.volume == 0
 
     @patch("akshare.stock_zh_a_spot_em")
+    def test_nan_fields_use_defaults(self, mock_ak):
+        """Regression (CI-T1/B3): NaN 是 pandas 缺失值的浮点形态，必须与
+        None/'-' 同样回落默认值。
+
+        pandas 3 默认 str-dtype 推断下，含中文列名的混合行经 iterrows()
+        取出的缺失值是 NaN 而非 None（本地 pandas 2.3 可用
+        pd.set_option('future.infer_string', True) 复现）；真实 akshare
+        数据中停牌股同样产出 NaN。修复前 _safe_float 仅挡 None/'-'，
+        float(nan) 穿透 → Quote.price=nan 毒化下游。
+        """
+        df = pd.DataFrame([{
+            "代码": "600036",
+            "名称": "招商银行",
+            "最新价": float("nan"),
+            "今开": float("nan"),
+            "最高": float("nan"),
+            "最低": float("nan"),
+            "昨收": float("nan"),
+            "成交量": float("nan"),
+            "成交额": float("nan"),
+            "买一价": float("nan"),
+            "卖一价": float("nan"),
+            "买一量": float("nan"),
+            "卖一量": float("nan"),
+            "涨跌额": float("nan"),
+            "涨跌幅": float("nan"),
+        }])
+        mock_ak.return_value = df
+        feed = QuoteFeed()
+        quotes = feed.get_quotes(["600036"])
+        q = quotes["600036"]
+
+        assert q.price == 0.0
+        assert q.open == 0.0
+        assert q.high == 0.0
+        assert q.prev_close == 0.0
+        assert q.volume == 0
+        assert q.amount == 0.0
+        assert q.change == 0.0
+        assert q.change_pct == 0.0
+
+    @patch("akshare.stock_zh_a_spot_em")
     def test_empty_dataframe(self, mock_ak):
         mock_ak.return_value = pd.DataFrame()
         feed = QuoteFeed()

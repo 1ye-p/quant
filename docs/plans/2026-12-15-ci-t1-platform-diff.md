@@ -38,11 +38,11 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] A 组：qlib 缺席时 skipif 带原因；本地（qlib 在）实质断言全绿
-- [ ] B 组三案：根因结论 + 修复（或「确属平台不可复现」的论证 + 防御性修复）+ 回归用例
-- [ ] 全量单测 0 红（本地）+ ruff/mypy（Q1 钉版）绿
-- [ ] 跑全量前 ps 查并发错峰
-- [ ] 报告含：每案根因链 / 修改 diff 摘要 / CI 预期（哪些失败消失）
+- [x] A 组：qlib 缺席时 skipif 带原因；本地（qlib 在）实质断言全绿（49 例；ci-sim 无 qlib 环境 26 skip 带因 0 红）
+- [x] B 组三案：根因结论 + 修复（或「确属平台不可复现」的论证 + 防御性修复）+ 回归用例（三案全部本地复刻环境坐实根因：B1 fastapi 0.168/starlette 1.10 `_IncludedRouter` 拓扑、B2 silver DECIMAL 列→scipy 1.18 object 路径、B3 pandas 3.1.2 str-dtype nan；详见 CHANGE.md 2026-12-16 条目）
+- [x] 全量单测 0 红（本地，evaluation.py 改后终跑：exit 0 / lastfailed 空 / coverage 68.09% ≥ 60）+ ruff/mypy（Q1 钉版，全树同 CI 口径：391 文件 Success）绿
+- [x] 跑全量前 ps 查并发错峰
+- [x] 报告含：每案根因链 / 修改 diff 摘要 / CI 预期（哪些失败消失）
 
 ## 约束
 

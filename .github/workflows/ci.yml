@@ -28,6 +28,7 @@ jobs:
             python -m pip install --no-deps -e .
           else
             echo "Skipping editable install: python/cquant not yet scaffolded."
+          fi
 
       # 2026-12-15：python job 必须构建 cquant_py——rust parity 套件自设
       # CQUANT_RUST_ENGINE/FILL=1 且 G5 守卫拒绝静默回退，无扩展即 RuntimeError
@@ -49,7 +50,6 @@ jobs:
         run: |
           maturin develop --release --manifest-path rust/crates/cquant-py/Cargo.toml
           python -c "import cquant_py; print('cquant_py importable:', cquant_py.__name__)"
-          fi
 
       - name: Ruff lint
         shell: bash -el {0}

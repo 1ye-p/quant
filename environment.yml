@@ -76,11 +76,15 @@ dependencies:
       - jinja2>=3.1               # 模板（显式声明，勿依赖传递）
       - starlette>=0.40           # 显式声明（fastapi 传递存在，mypy 直查）
       - openai>=2.30              # knowledge_base/ai_advisor 直接 import（勿依赖 langchain-openai 传递）
-      # 2026-12-16 终局：核心栈精确复刻本地验证版本（= cQuanty pip 覆盖层）
+      # 2026-12-16 终局：核心栈精确复刻本地验证版本（= cQuanty pip 覆盖层）。
+      # 例外 scipy==1.18.1：本地 1.15.2 的元数据钉 numpy<2.5，与 numpy==2.5.5
+      # 为元数据非法组合（本地历史分层共存属走运，全新联合求解 conda/pip 双拒
+      # ——runs c3e580e/b465247 实证）；1.18.1 与 numpy 2.5.5 合法配对，且为
+      # CI-T1 ci-sim 复刻环境的验证版本（B2 修复即在其上验证）
       - numpy==2.5.5
       - pandas==2.3.3
       - pyarrow==17.0.0
-      - scipy==1.15.2
+      - scipy==1.18.1
       - fastapi==0.115.12
       - starlette==0.46.2
       # 2026-12-15 终扫：mypy overrides 曾掩盖运行时缺依赖（jsonpath_ng 致 CI 34 文件收集连坐）

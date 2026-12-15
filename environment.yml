@@ -73,6 +73,13 @@ dependencies:
       - jinja2>=3.1               # 模板（显式声明，勿依赖传递）
       - starlette>=0.40           # 显式声明（fastapi 传递存在，mypy 直查）
       - openai>=2.30              # knowledge_base/ai_advisor 直接 import（勿依赖 langchain-openai 传递）
+      # 2026-12-15 终扫：mypy overrides 曾掩盖运行时缺依赖（jsonpath_ng 致 CI 34 文件收集连坐）
+      - jsonpath-ng>=1.6          # indicator_sources/http_guard.py 硬 import（CI Unit Tests 杀手）
+      - apscheduler>=3.10         # scheduler（pyproject 声明过但 CI --no-deps 不装 pyproject 依赖）
+      - scipy>=1.11               # 显式声明（sklearn 传递存在，勿依赖）
+      - openpyxl>=3.1             # excel 导入导出
+      - lancedb>=0.15             # knowledge_base 向量库
+      - pymupdf>=1.24             # knowledge_base pdf_loader（import fitz，惰性带 fallback）
 
       # Testing
       - pytest-snapshot>=0.9

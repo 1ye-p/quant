@@ -90,14 +90,14 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-
       # B2: hard gate — the submodule must actually initialize. The pinned
       # URLs use SSH; rewrite to HTTPS so anonymous fetch works for the
       # public repos (quant-rust verified fetchable via HTTPS).
+      # 2026-12-15 顺序修复：submodule init 必须在 rust-cache 之前——
+      # cache 先跑会在 restore 时向 rust/ 写入内容（workspace 模式），
+      # 导致 git submodule clone 报 "destination path already exists and
+      # is not empty"（run 299/300 实证）；标准用法即 checkout(submodule)
+      # → rust-cache。
       - name: Initialize Rust submodule
         shell: bash
         run: |
@@ -105,6 +105,12 @@ jobs:
           git submodule sync --recursive
           git submodule update --init --recursive rust
           test -f rust/Cargo.toml
+
+      # 2026-12-15：cache 移至 submodule init 之后（见上注）
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
 
       # B2: hard gate — proves the pyo3 extension module builds and installs
       # (catches build-script / ABI breakage cargo test alone can miss).

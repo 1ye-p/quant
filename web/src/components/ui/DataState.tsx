@@ -11,6 +11,13 @@ interface DataStateProps {
   loadingFallback?: ReactNode
   /** Custom error component */
   errorFallback?: (error: unknown) => ReactNode
+  /**
+   * Stale-data banner (L2-T3b, design §8.2-2): renders a warning-toned
+   * banner ABOVE the children — old data stays visible (banner overlays,
+   * never clears). Orthogonal to isLoading/error/isEmpty.
+   */
+  isStale?: boolean
+  staleText?: string
 }
 
 function DefaultSkeleton() {
@@ -51,11 +58,27 @@ export function DataState({
   children,
   loadingFallback,
   errorFallback,
+  isStale = false,
+  staleText,
 }: DataStateProps) {
   const { t } = useTranslation()
   const resolvedEmptyText = emptyText ?? t('component.ui.data_state.empty_text')
+  const resolvedStaleText = staleText ?? t('component.ui.data_state.stale_text')
   if (isLoading) return <>{loadingFallback ?? <DefaultSkeleton />}</>
   if (error) return <>{errorFallback ? errorFallback(error) : <DefaultError error={error} />}</>
   if (isEmpty) return <DefaultEmpty text={resolvedEmptyText} />
+  if (isStale) {
+    return (
+      <div>
+        <div
+          role="alert"
+          className="mb-3 rounded-lg border border-warning bg-warning/10 px-4 py-2 text-sm text-text-primary"
+        >
+          {resolvedStaleText}
+        </div>
+        {children}
+      </div>
+    )
+  }
   return <>{children}</>
 }

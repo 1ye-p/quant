@@ -56,7 +56,9 @@ class TestRuleTypes:
 
     def test_all_expected_types_present(self):
         from cquant.api_server.alert_checker import RULE_TYPES
-        expected = {"data_stale", "factor_ic_low", "pnl_drawdown", "risk_breach", "news_sentiment"}
+        # l2_divergence（L2-T3b）：M4 背离告警进 AlertsPage 通道
+        expected = {"data_stale", "factor_ic_low", "pnl_drawdown", "risk_breach",
+                    "news_sentiment", "l2_divergence"}
         assert set(RULE_TYPES.keys()) == expected
 
 

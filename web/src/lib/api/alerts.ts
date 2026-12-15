@@ -23,6 +23,8 @@ export interface AlertHistory {
   message: string
   triggered_at: string
   read: boolean
+  /** Optional in-app jump target (L2-T3b: l2_divergence → /l2-monitor?asset=…) */
+  deep_link?: string | null
 }
 
 export interface NotificationChannel {

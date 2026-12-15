@@ -48,6 +48,7 @@ const OptimizePage  = named(() => import('@/pages/OptimizePage'), 'OptimizePage'
 const RiskPage      = named(() => import('@/pages/RiskPage'), 'RiskPage')
 const ScoringPage   = named(() => import('@/pages/ScoringPage'), 'ScoringPage')
 const AlertsPage    = named(() => import('@/pages/AlertsPage'), 'AlertsPage')
+const L2MonitorPage = named(() => import('@/pages/L2MonitorPage'), 'L2MonitorPage')
 const TasksPage     = named(() => import('@/pages/TasksPage'), 'TasksPage')
 const PipelinePage  = named(() => import('@/pages/PipelinePage'), 'PipelinePage')
 const SharePage     = named(() => import('@/pages/SharePage'), 'SharePage')
@@ -99,6 +100,7 @@ export const router = createBrowserRouter([
         ],
       },
       { path: 'live',       element: <LivePage /> },
+      { path: 'l2-monitor', element: <L2MonitorPage /> },
       { path: 'trading',    element: <TradingPage /> },
       { path: 'news',       element: <NewsPage /> },
       { path: 'optimize',   element: <OptimizePage /> },

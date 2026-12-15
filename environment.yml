@@ -13,14 +13,14 @@ dependencies:
   # 闸门/2600+ 测试/R3 bench 均在 1.5.3/1.40.1 上验证。升级须独立卡+全量回归
   - duckdb==1.5.3
   - polars==1.40.1
-  # 2026-12-16 CI-T1 终扫：其余漂移口全钉（conda-forge 实证 fresh resolve
-  # 拿 pandas 3.1.2/scipy 1.18/pyarrow 26/fastapi 0.168+starlette 1.10，
-  # 触发 nan 毒化/IC object 数组/路由拓扑三案——CI-T1 修复虽两态兼容，
-  # 钉版消除下一轮同类漂移；升级一律独立卡+全量回归）
-  - numpy==2.5.5
-  - pandas==2.3.3
-  - pyarrow==17.0.0
-  - scipy==1.15.2
+  # 2026-12-16 CI-T1 终扫：上界防漂移（conda-forge 实证 fresh resolve 拿
+  # pandas 3.1.2/scipy 1.18/pyarrow 26/fastapi 0.168+starlette 1.10，触发
+  # CI-T1 三案）。精确钉 conda 段会因求解器约束冲突无解（本地 pip 共存栈
+  # 不受 conda 运行时约束检查——run c3e580e 实证），故用上界；升级独立卡
+  - numpy>=1.26,<2.6
+  - pandas>=2.0,<3
+  - pyarrow>=17.0,<18
+  - scipy>=1.11,<1.16
 
   # Quantitative research
   - networkx>=3.3
@@ -28,9 +28,9 @@ dependencies:
   - lightgbm>=4.0
   - scikit-learn>=1.5
 
-  # Web & API（fastapi/starlette 钉版：starlette 1.10 改 include_router 摊平语义，CI-T1 实证）
-  - fastapi==0.115.12
-  - starlette==0.46.2
+  # Web & API（上界防漂移：starlette 1.10 改 include_router 摊平语义，CI-T1 实证）
+  - fastapi>=0.111,<0.116
+  - starlette>=0.37,<0.47
   - uvicorn>=0.30
   - httpx>=0.27
   - pydantic>=2.7,<3

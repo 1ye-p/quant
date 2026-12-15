@@ -247,13 +247,43 @@ class TestGetRuns:
 
 
 class TestSyncDef:
+    def _iter_app_endpoints(self):
+        """遍历 (full_path, methods, endpoint)，兼容两种 starlette 路由拓扑。
+
+        CI-T1/B1 根因：fastapi>=0.111 未钉版，CI fresh resolve 到 0.168 +
+        starlette 1.10——include_router 不再把路由摊平进 app.routes，而是放
+        无 path/methods 的 _IncludedRouter 包装（original_router.routes 承载
+        路由本体，include_context.prefix 承载挂载前缀）。本地 starlette 0.46
+        仍摊平。请求分发两版都正常，只有「按 path 找 endpoint」的遍历受影响。
+        """
+        for r in app.routes:
+            ctx = getattr(r, "include_context", None)
+            if ctx is not None:  # starlette 1.x _IncludedRouter
+                prefix = getattr(ctx, "prefix", "") or ""
+                sub_routes = getattr(getattr(r, "original_router", None), "routes", None) or []
+                for sub in sub_routes:
+                    yield (
+                        prefix + getattr(sub, "path", ""),
+                        getattr(sub, "methods", None) or set(),
+                        getattr(sub, "endpoint", None),
+                    )
+            else:  # starlette 0.x 摊平拓扑（含 openapi/docs 等普通 Route）
+                yield (
+                    getattr(r, "path", ""),
+                    getattr(r, "methods", None) or set(),
+                    getattr(r, "endpoint", None),
+                )
+
     def _handler(self, path: str, method: str):
-        route = next(
-            r for r in app.routes
-            if getattr(r, "path", "") == f"/api/v1/datasets/external-indicators{path}"
-            and method in r.methods
+        full = f"/api/v1/datasets/external-indicators{path}"
+        for route_path, methods, endpoint in self._iter_app_endpoints():
+            if route_path == full and method in methods:
+                return endpoint
+        # G5：路由缺失显式报因（next() 的 StopIteration 无诊断价值）
+        registered = sorted({p for p, _, _ in self._iter_app_endpoints() if "external-indicators" in p})
+        raise AssertionError(
+            f"route not found: {method} {full}; registered external-indicator routes: {registered}"
         )
-        return route.endpoint
 
     def test_refresh_endpoint_sync_def(self):
         assert not inspect.iscoroutinefunction(self._handler("/refresh", "POST"))

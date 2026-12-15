@@ -68,7 +68,18 @@ class QlibEvaluator:
             years = n / 252
             ann_ret = float((1 + total) ** (1 / years) - 1) if years > 0 else 0.0
             vol = float(r.std(ddof=1)) * math.sqrt(252) if n > 1 else 0.0
-            sharpe = ann_ret / vol if vol > 1e-12 else 0.0
+            # CI-T1：零波动退化分支须保号——「无风险正收益」的每单位风险
+            # 报酬趋于 +∞（qlib 路径数值上给出 ~1e16 量级），此前回落 0.0
+            # 会把正漂移误报为零 IR，与 qlib 路径方向性分歧（fallback 与
+            # qlib 可互换是本封装的契约）。
+            if vol > 1e-12:
+                sharpe = ann_ret / vol
+            elif ann_ret > 0:
+                sharpe = float("inf")
+            elif ann_ret < 0:
+                sharpe = float("-inf")
+            else:
+                sharpe = 0.0
             cumulative = (1 + r).cumprod()
             rolling_max = np.maximum.accumulate(cumulative)
             max_dd = float((cumulative / rolling_max - 1).min())

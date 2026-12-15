@@ -5,6 +5,24 @@
 
 ---
 
+## [2026-12-16] CI-T1：CI 平台差异用例收口——run 300 十七例失败的根因链 + 三真 bug 修复（类型: fix）
+
+- **执行**：platform-engineer（worktree agent-af691b25d83de669a）· 依据任务卡 `docs/plans/2026-12-15-ci-t1-platform-diff.md`
+- **总根因**：CI Unit Tests 数周来首次真正执行，Linux 全新 micromamba 环境 fresh resolve 拿到一批本地 cQuanty 停留的旧版——与 duckdb/polars 钉版注释（environment.yml L10-13）预言的漂移模式同源，但当时仍有三个未钉口：**pandas>=2.0 → 3.1.2**（conda-forge 实证 py312/linux 解析顶格）、**fastapi>=0.111 → 0.168 + starlette 1.10**、**scipy>=1.11 → 1.18.1**（numpy 2.5.5 双侧一致）。rust parity ~32 例连坐由 Lead 的 ci.yml 修复（09a7826），不在本条
+- **B 组三案根因链（本地复刻环境全部坐实，非拍脑袋）**——复刻工具：`ci-sim` conda 环境（pandas 3.1.2 / scipy 1.18.1 / pyarrow 26 / fastapi 0.168 / starlette 1.10 + run 300 钉版 duckdb 1.5.3 / polars 1.40.1）：
+  - **B3 `test_realtime_connector::test_missing_fields_use_defaults`（assert nan == 0.0）**：pandas 3 默认 str-dtype 推断下，`pd.DataFrame([{...: None, ...: "-"}])` 混合行列经 `iterrows()` 取出的缺失值是 **NaN 而非 None**（本地 2.3.3 用 `pd.set_option('future.infer_string', True)` 精确复现）；`_safe_float` 仅挡 `None/'-'`，`float(nan)` 穿透 → Quote.price=nan 毒化 paper sizing/监控下游。**真 bug 修复**：`realtime_connector.py` `_safe_float/_safe_int` NaN 显式回落默认值（`math.isnan`）+ 回归用例 `test_nan_fields_use_defaults`（显式 nan 输入，环境无关）
+  - **B1 `test_ext_indicator_refresh_api::TestSyncDef ×3（StopIteration）**：starlette 1.10 的 `include_router` 不再把路由摊平进 `app.routes`，而是放无 `path`/`methods` 的 `_IncludedRouter` 包装（`original_router.routes` 承载路由本体、`include_context.prefix` 承载挂载前缀；请求分发正常——所以同文件 TestPostRefresh 全绿）→ `next(r for r in app.routes if r.path==...)` 匹配不到 → StopIteration。**测试侧修复**：`_iter_app_endpoints()` 拓扑无关遍历（0.x 摊平 / 1.x 包装两分支）+ G5 显式 `route not found` 断言（StopIteration 无诊断价值）。全仓唯一 `app.routes` 遍历点（运行时零波及）
+  - **B2 `test_external_indicator_visibility::test_ic_compute_external_factor（'float' object has no attribute 'shape'）**：`silver_prices_1d` OHLC 全列 `DECIMAL(18,6)`（sql/duckdb/silver.sql L29-36，精确货币存储）→ duckdb→polars 保 Decimal → `_compute_ic` 收益列 Decimal → `_ic_per_date` 的 `to_numpy()` 产出 **object 数组（Python Decimal 元素）**（探针脚本抓到现场：`array([Decimal('0.004000'), ...], dtype=object)`）；scipy ≤1.15 的 spearmanr 先 rankdata 转 float 侥幸可用，**scipy 1.18 直接 `np.corrcoef`** → numpy `average` 内 `scl.shape` AttributeError。**真 bug 修复**（评估器对项目自家 DECIMAL 存储类型脆弱）：`factorlab/evaluation.py` `_ic_per_date` + `rank_ic_decay` 两处 numpy 边界显式 `cast(pl.Float64)`（相关性本就是浮点计算）+ 回归用例 `test_ic_evaluator_accepts_decimal_typed_columns`（Decimal 列契约；scipy≥1.18 修复前必红）
+- **A 组（qlib 缺席 12 例）**：四文件按 `test_qlib_quantdb` 先例加 `skipif(not QLIB_AVAILABLE, reason=...)`——TestStorageFactory ×8（`__init__` 有 `require_qlib()` 闸）/ TestInitMultiSource ×3（`patch("qlib.init")` 需 qlib 可导入）/ `test_import_duckdb_storage` ×1（缺席时类名不导出）/ test_qlib_evaluation ×2（qlib_risk_analysis 缺席按设计返 None）；`test_qlib_available_is_true_when_installed` 改双向一致性断言（`QLIB_AVAILABLE is (find_spec("qlib") is not None)`——CI False 与本地 True 都是正确状态，错的是脱钩）。环境无关的降级路径用例（empty-returns 等）保留不 skip
+- **额外真 bug（A 组排查中坐实）**：`QlibEvaluator.risk_analysis` native fallback 零波动分支 `sharpe = 0.0` 与 qlib 路径方向性分歧（恒定正收益 qlib 数值给 ~1e16 正 IR，fallback 给 0.0——CI 无 qlib 走 fallback 即假红）。修复：零波动保号（正漂移 +inf / 负漂移 −inf / 零 0.0，与 qlib 可互换是本封装契约）+ 对称回归用例 `test_negative_drift_zero_vol_has_negative_ir`。无 API JSON 消费面（仅惰性再导出+测试），inf 无外泄路径
+- **修改清单**（测试 5 文件 + 代码 3 文件，+~210/−12）：`python/cquant/datahub/connectors/realtime_connector.py`（B3）、`python/cquant/factorlab/evaluation.py`（B2 两处 cast）、`python/cquant/qlib_bridge/evaluator.py`（零波动保号）；`test_qlib_routing/bridge_compat/evaluation/bridge_evaluator`（A 组）、`test_ext_indicator_refresh_api`（B1）、`test_external_indicator_visibility`（B2 回归）、`test_realtime_connector`（B3 回归）
+- **验证**：①本地 cQuanty（qlib 在）：七文件 93 passed（含 3 新回归）；全量 unit 2817 nodeids 0 红 + coverage 68.09% ≥ 60 门禁（改动前基线跑 + evaluation.py 改后终跑双确认）；改动文件 ruff 0 红 + mypy（Q1 钉版 2.4.1）Success ②ci-sim（run 300 复刻环境）：七文件 **67 passed + 26 skipped（skipif 带原因）0 红**——B1/B3 在超集漂移环境（fastapi 0.168/pandas 3.1.2）即已验证，B2 在钉版复刻环境验证；A 组 fallback 路径（bridge_evaluator 全文件）无 skip 全过 ③B3 另以 `future.infer_string` 模拟 pandas 3 行为在本地双验证（None-df 原失败形态 + 显式 nan 形态）
+- **CI 预期**：run 300 的 17 例失败全部消失（A 组 12 → skip 带因；B1 ×3/B2 ×1/B3 ×1 → 修复后转绿）；rust parity ~32 例由 Lead ci.yml 的 cquant_py 构建收口；无新增风险面（三处代码修复均为防御性收窄：nan/Decimal/零波动都是「原路径碰巧正确」的隐患收口）
+- **遗留建议（上报 Lead，不在本卡 owned_files）**：environment.yml 三个漂移口钉版或上界——`pandas`（2.x 系钉 2.3.3 或显式接受 3.x 后全量复验）、`fastapi`/`starlette`（钉 0.115.x/0.46.x 或升级适配 `_IncludedRouter` 拓扑后全量复验）、`scipy`（钉 1.15.x 或接受 1.18+ 依赖 B2 修复已在）。本卡修复对钉与不钉两态均成立（防御性），钉版只是消除下一轮同类漂移
+- **关联**：任务卡 `docs/plans/2026-12-15-ci-t1-platform-diff.md`（验收勾选）· run 300/301 · duckdb/polars 钉版先例（ff18622）· Q1 质量批
+
+---
+
 ## [2026-12-14] L2-T3b：L2 监控看板——/l2/* 端点 + L2MonitorPage 三区 + 60s 轮询 + M4 告警接线（类型: feature）
 
 - **执行**：web-engineer（worktree agent-ae5e093728981d800）· 依据任务卡 `docs/plans/2026-12-14-l2-t3b-monitor-impl.md` + 设计规范 `docs/design/2026-12-14-l2-monitor-page.md`（T3a，463 行契约对表开工）

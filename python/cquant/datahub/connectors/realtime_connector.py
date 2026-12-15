@@ -7,6 +7,7 @@ Provides both one-shot and polling modes for Paper Trading and monitoring.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -235,15 +236,27 @@ class QuoteFeed:
         """Parse a DataFrame row into a Quote."""
         def _safe_float(val: Any, default: float = 0.0) -> float:
             try:
-                return float(val) if val is not None and str(val) != "-" else default
+                if val is None or str(val) == "-":
+                    return default
+                f = float(val)
             except (ValueError, TypeError):
                 return default
+            # CI-T1/B3：pandas 3 默认 str-dtype 推断下，iterrows() 行里混合
+            # str/缺失列的缺失值以 NaN（而非 None）浮出（停牌股真实数据同形）。
+            # NaN 属「缺失」，必须回落 default——此前仅挡 None/'-'，NaN 穿透
+            # 毒化 Quote.price 下游（paper sizing / 监控告警）。
+            return default if math.isnan(f) else f
 
         def _safe_int(val: Any, default: int = 0) -> int:
             try:
-                return int(float(val)) if val is not None and str(val) != "-" else default
+                if val is None or str(val) == "-":
+                    return default
+                f = float(val)
             except (ValueError, TypeError):
                 return default
+            # 同上：显式 NaN → default（此前靠 int(nan) 抛 ValueError 兜底，
+            # 行为碰巧正确但语义隐式——与 _safe_float 对齐）。
+            return default if math.isnan(f) else int(f)
 
         price = _safe_float(row.get("最新价"))
         prev_close = _safe_float(row.get("昨收"))

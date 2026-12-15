@@ -12,13 +12,21 @@ import pytest
 
 from cquant.qlib_bridge._compat import QLIB_AVAILABLE
 
+# CI-T1/A 组：qlib 为可选依赖——CI 不安装 lib/qlib 子模块是显式决策
+# （重依赖+编译坑），缺席时跳过实质断言；本地（qlib 在）保持全量覆盖。
+_QLIB_SKIP = pytest.mark.skipif(
+    not QLIB_AVAILABLE,
+    reason="qlib not installed (lib/qlib submodule absent; CI runs without qlib by design)",
+)
+
 
 # ---------------------------------------------------------------------------
 # StorageFactory tests
 # ---------------------------------------------------------------------------
 
+@_QLIB_SKIP
 class TestStorageFactory:
-    """Tests for StorageFactory."""
+    """Tests for StorageFactory (require qlib: StorageFactory.__init__ gates on require_qlib)."""
 
     def test_valid_sources(self):
         """StorageFactory accepts all valid data sources."""
@@ -425,8 +433,9 @@ class TestFallbackBehavior:
 # Init multi-source tests
 # ---------------------------------------------------------------------------
 
+@_QLIB_SKIP
 class TestInitMultiSource:
-    """Tests for multi-source initialization."""
+    """Tests for multi-source initialization (patch("qlib.init") needs qlib importable)."""
 
     def test_init_with_quantdb_source(self):
         """init_qlib_with_quantdb works with quantdb source."""
@@ -474,6 +483,10 @@ class TestBridgeImports:
         from cquant.qlib_bridge.storage_factory import StorageFactory
         assert StorageFactory is not None
 
+    @pytest.mark.skipif(
+        not QLIB_AVAILABLE,
+        reason="duckdb_storage re-exports storage classes only when qlib is installed",
+    )
     def test_import_duckdb_storage(self):
         """DuckDB storage can be imported."""
         from cquant.qlib_bridge.duckdb_storage import DuckDBCalendarStorage

@@ -45,7 +45,10 @@ jobs:
             --out artifacts/benchmarks/nightly_fill.json
 
       # R3-P4：rust 路径 det 基准（全维度 500x250 + 5000x500，走门禁）
+      # 2026-12-16 临时非阻断：本地机锚 vs CI 机型差恒红（同 perf-gate.yml
+      # 的 rust det 步骤，标定后一并移除）
       - name: Rust engine det benchmark (full)
+        continue-on-error: true
         shell: bash -el {0}
         run: |
           python scripts/benchmark_backtest_rust.py --tag nightly_rust_det

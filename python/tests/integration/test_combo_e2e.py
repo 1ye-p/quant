@@ -21,6 +21,12 @@ Combo run 为空——子策略级快照取自两次单跑的落盘分数）：
 与上述推导逐日一致；且两次单跑自身的 ``gold_signals`` 分别等于
 DSL 的 top picks（EqualWeightSizer 不过滤负强度）与 MF 的正强度 picks
 （引擎默认 sizing），闭合「贡献 == 单跑」的环路。
+
+R3-P2H：推导模型锚定 python oracle 语义——combo_catalog fixture 钉死
+CQUANT_RUST_ENGINE 为空以隔绝环境侧漏（Catalog.query → api_server 包
+初始化 → load_dotenv 注入 .env 的引擎开关；详见 fixture 注释与
+CHANGE.md R3-P2H 条），并由 test_engine_dispatch_pinned_to_python_oracle
+锁定派发与默认 sizing 重归一语义。
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ from fastapi.testclient import TestClient
 
 from cquant.api_server import deps
 from cquant.api_server.app import app
-from cquant.backtest_vector.run import BacktestRunSpec, BacktestRunner
+from cquant.backtest_vector.run import BacktestRunner, BacktestRunSpec
 from cquant.datahub.catalog import Catalog
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -80,7 +86,21 @@ def _factor_value(name: str, asset_idx: int, day_idx: int) -> float:
 
 @pytest.fixture()
 def combo_catalog(tmp_path, monkeypatch):
-    """Catalog with prices and two date-varying materialized factors."""
+    """Catalog with prices and two date-varying materialized factors.
+
+    R3-P2H 追加固化：钉死 CQUANT_RUST_ENGINE 为空（python oracle）。
+    根因（flake 调查实证，见 CHANGE.md R3-P2H 条）：本测试的推导模型是
+    python oracle 的默认 sizing 语义（正强度集内 1/n 重归一）；而进程内
+    存在环境侧漏链——``Catalog.query`` 的 _observe_duckdb 懒加载
+    api_server.routes.metrics → 包 ``__init__`` → ``app.py`` 模块级
+    ``load_dotenv()`` 把开发者本机仓根 ``.env`` 的 CQUANT_RUST_ENGINE=1
+    注入进程 → 三次 run 全部路由到 rust 引擎（其默认 sizing 为发出集
+    1/n 后剔负不重归一）→ 推导与账本系统性错位。是否被污染取决于此前
+    是否有查询触发该 import（「时过时不过」的机制）。setenv 空串既阻断
+    dotenv（override=False 不覆写已存在键），又使 rust_engine_requested
+    判否；monkeypatch 保证测试后环境原样恢复。
+    """
+    monkeypatch.setenv("CQUANT_RUST_ENGINE", "")
     monkeypatch.chdir(tmp_path)  # data/backtest_artifacts is CWD-relative
     cat = Catalog(db_path=tmp_path / "combo_e2e.duckdb", repo_root=_REPO_ROOT)
     cat.initialize()
@@ -284,6 +304,60 @@ def test_combo_dsl_and_multifactor_children_match_standalone(combo_catalog) -> N
     assert drops_occurred, (
         "fixture degenerate: combined strength never filtered a picked asset"
     )
+
+
+def test_engine_dispatch_pinned_to_python_oracle(combo_catalog) -> None:
+    """R3-P2H 回归：引擎选择对环境侧漏免疫 + python oracle 默认 sizing
+    重归一语义锁定。
+
+    侧漏链（见 combo_catalog fixture 注释）：Catalog.query 触发
+    api_server 包初始化的 load_dotenv()，可把 CQUANT_RUST_ENGINE=1
+    注入进程。本用例证明：在 fixture 钉住该变量后，即便装配过程中
+    多次 catalog.query（_load_prices/特征加载），引擎仍派发 python
+    oracle；并且「单正强度 pick → 权重 1.0（重归一）」这一 python
+    语义在落盘账本上逐日成立——这正是主测试推导模型的基石，若引擎
+    选择再度被环境污染或 oracle 语义漂移，此处先红。
+    """
+    from cquant.backtest_vector.engine_rust import last_dispatch_status
+
+    cat = combo_catalog
+    mf_run = _run(
+        cat, strategy_id="mf_pin", strategy_type="MultiFactor",
+        factor_weights=MF_WEIGHTS,
+    )
+    assert last_dispatch_status() == "off", (
+        "engine dispatch was not the python oracle despite the fixture pin "
+        f"(status={last_dispatch_status()!r} — env contamination returned)"
+    )
+
+    mf_scores = _signal_scores(cat, mf_run)
+    mf_book = _gold_signals(cat, mf_run)
+    single_positive_days = [
+        d for d in mf_scores
+        if sum(1 for s in _top_picks(mf_scores[d]).values() if s > 0) == 1
+        and _next_trade_date(d) is not None
+    ]
+    assert single_positive_days, (
+        "fixture degenerate: no day with exactly one positive MF pick"
+    )
+    for d in single_positive_days:
+        exec_d = _next_trade_date(d)
+        book = mf_book.get(exec_d, {})
+        only_positive = {
+            a for a, s in _top_picks(mf_scores[d]).items() if s > 0
+        }
+        # python oracle 默认 sizing：正强度集内 1/n 重归一——单正强度
+        # pick 的目标权重必须是 1.0，而非 1/top_n（rust 语义）或 0。
+        assert set(book) == only_positive, (
+            f"MF book on {exec_d}: {sorted(book)} != positive picks "
+            f"{sorted(only_positive)}"
+        )
+        for aid in only_positive:
+            assert book[aid] == pytest.approx(1.0, abs=1e-9), (
+                f"python-oracle renormalization broken: weight {book[aid]} "
+                f"!= 1.0 for {aid} on {exec_d} (engine dispatch contaminated "
+                "or default sizing semantics drifted)"
+            )
 
 
 def test_combo_depth4_api_400(client) -> None:

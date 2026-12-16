@@ -169,17 +169,28 @@ class FeaturesCtxCache:
     (``partition_by`` preserves the source row order within each date, same
     as ``filter``). Dates without rows are absent from ``by_date`` and read
     back ``None`` — matching the per-day filter's empty-day short-circuit.
+
+    R3-P2H contract: ``benchmark_asset_id`` records the strip applied at
+    build time and ``_generate_day_signals`` enforces it against the
+    consuming spec (mismatch raises); the dict keys are strictly
+    ``datetime.date`` — a non-Date trade_date column makes the builder
+    return ``None`` (legacy fallback) instead of keying silent misses.
     """
 
-    __slots__ = ("frame", "by_date")
+    __slots__ = ("frame", "by_date", "benchmark_asset_id")
 
     def __init__(
         self,
         frame: pl.DataFrame,
         by_date: dict[date, pl.DataFrame],
+        benchmark_asset_id: str = "",
     ) -> None:
         self.frame = frame
         self.by_date = by_date
+        # R3-P2H: the benchmark the frame/by_date were stripped of at build
+        # time. Consumed by ``_generate_day_signals`` as a same-spec
+        # invariant — mismatch there is a wiring bug and fails loud.
+        self.benchmark_asset_id = benchmark_asset_id
 
 
 @dataclass
@@ -744,6 +755,19 @@ class VectorBacktestEngine:
             )
         features_for_ctx: pl.DataFrame | None
         if features_ctx is not None:
+            # R3-P2H 契约守卫（fail-loud）：cache 的 frame/by_date 携带构建
+            # 时的 benchmark 剔除语义；跨 spec 消费（构建与剔除基准不一致）
+            # 会静默泄漏/过度剔除基准行。同 spec 构建+消费是唯一 sanctioned
+            # 接线——错配即接线 bug 信号，必须 raise 而非 fallback（G5）。
+            if features_ctx.benchmark_asset_id != spec.benchmark_asset_id:
+                raise ValueError(
+                    "FeaturesCtxCache benchmark mismatch: cache was built "
+                    f"with benchmark_asset_id={features_ctx.benchmark_asset_id!r} "
+                    f"but consumed under spec.benchmark_asset_id="
+                    f"{spec.benchmark_asset_id!r} — the precomputed benchmark "
+                    "strip no longer matches the consuming spec (wiring bug; "
+                    "rebuild the cache from the consuming spec's features)."
+                )
             features_for_ctx = features_ctx.frame
         else:
             features_for_ctx = spec.features
@@ -1915,8 +1939,20 @@ class VectorBacktestEngine:
         Returns ``None`` when *features* is ``None``/empty — the caller
         keeps the legacy on-the-fly path (ctx.features = spec.features,
         no partitions), matching the legacy pass-through of empty frames.
+
+        R3-P2H dtype 契约守卫（fail-safe）：dict 路径的键契约是纯
+        ``datetime.date``（消费端 ``ctx.as_of_date`` 即 date）。partition_by
+        的键 dtype 随列实际 dtype——Datetime 型 trade_date 会产出
+        ``datetime`` 键，date 键查找永久 miss → 静默零信号（S1-T5 诚实性
+        bug 类）。不满足契约（schema 非 pl.Date，或缺 trade_date 列，或解
+        包键意外非纯 date）时 return None 走 legacy filter 路径：polars 超
+        类型比较在该场景下可正常匹配（实测验证），即已验证等价的老路。
         """
         if features is None or features.is_empty():
+            return None
+        # schema.get: 缺 trade_date 列同样回 legacy（在那里的失败属于
+        # legacy 既有行为，fail-visible，不由本守卫代答）。
+        if features.schema.get("trade_date") != pl.Date:
             return None
         frame = features
         if benchmark_asset_id:
@@ -1925,7 +1961,12 @@ class VectorBacktestEngine:
         # polars as_dict keys are 1-tuples of the group value — normalise
         # to the scalar date so lookups use the caller's td directly.
         by_date = {k[0]: v for k, v in parts.items()}
-        return FeaturesCtxCache(frame, by_date)
+        # 双保险：schema 门应已保证纯 date 键（datetime 是 date 的子类，
+        # ``type(...) is date`` 才能排除）；防御 dtype 意外漂移，同样
+        # fail-safe 回 legacy。
+        if not all(type(d) is date for d in by_date):
+            return None
+        return FeaturesCtxCache(frame, by_date, benchmark_asset_id)
 
     @staticmethod
     def _execute_forced_exit(

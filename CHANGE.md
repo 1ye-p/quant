@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-16] R3-P2H：FeaturesCtxCache 契约守卫——dtype fail-safe + benchmark 错配 fail-loud（类型: hardening）
+
+- **执行**：backtest-engineer（worktree agent-a8e0c235fa37f40f6）· 依据任务卡 `docs/plans/2026-12-16-r3p2h-cache-contract-guards.md` · 安全审查对 R3-P2（`bc5f1e1`）的 2 项 MEDIUM 发现处置（Lead 核实定性「低暴露、高价值加固」）
+- **变更**（1 代码文件 +~45/−4 + 1 测试文件 +~105）：`engine.py` 两处守卫，冻结区最小改动，打分/tiebreaker/权重逻辑零触碰——①**dtype 契约守卫（fail-safe）**：`_precompute_features_ctx` 增加 schema 门（`trade_date` 列必须 `pl.Date`，缺列同回退）+ 键解包双保险（`type(d) is date`——datetime 是 date 子类，isinstance 不足以排除）；不满足 → return None 走 legacy filter 路径（实证：polars Datetime 列 == date 字面量靠超类型比较可正常匹配午夜行，legacy 是已验证等价老路；无守卫时 partition 键为 datetime、date 键查找永久 miss → 静默零信号，S1-T5 诚实性 bug 类）②**benchmark 分离不变式点用强制（fail-loud，G5）**：`FeaturesCtxCache` 新增 `benchmark_asset_id` 字段（构建时记录剔除基准），`_generate_day_signals` 消费点校验 `cache.benchmark_asset_id == spec.benchmark_asset_id`，错配 raise ValueError（跨 spec 消费会静默泄漏/过度剔除基准行——接线 bug 信号，不 fallback）；全仓仅有的两个调用点（engine.py `_run_impl` + engine_rust.py）均为同 spec 构建+消费，无误伤路径，python oracle 与 rust 路径同步受保
+- **测试**（`test_mf_features_precompute_equivalence.py` 33→36 用例）：①`test_datetime_trade_date_falls_back_to_legacy_path`——Datetime 帧预计算得 None（无/有 benchmark 构建 + 缺列三形态）+ `_generate_day_signals` 双路径 ctx.features/signals 位级一致 + dict 路径确未启用（ctx_dicts 全 None）+ legacy 非空信号断言（锁定超类型匹配行为，排除「双空」平凡一致）②`test_benchmark_mismatch_at_consumption_raises`（双向参数化：cache空/spec有、cache有/spec空）——pytest.raises + 接线探针证明 generate_signals 从未执行（无泄漏面）+ 同 spec 正路畅通对照
+- **回归**：等价文件 36/36 绿（33 既有零回归 + S30 tiebreaker 锁定）；邻域批 124 例（day_ctx 等价 + parity 全 8 文件 + breakout_perf + rust_engine_parity + R0 gates 家族六文件）118 passed + 6 xfail 零失败；ruff（CI 口径 `python/cquant`）0 红 + mypy（Q1 钉版）Success；全量 unit 0 红（ps 错峰）；CI 变更面仅 `python/cquant/backtest_vector/engine.py`（守卫分支对 Date 型正路零行为差）——不引入红
+- **关联**：R3-P2（`bc5f1e1`）· S1-T5 零信号显式化战役（本守卫是「消灭静默空信号」在 R3-P2 新路径上的补全）· P1 DayCtxCache 同构先例（其 partition 键同为 date，但 tradability 帧由引擎自身从 prices 构建而非外部传入，dtype 可控——本次守卫针对 features 外部输入面）
+
+---
+
 ## [2026-12-16] R3-P2：MultiFactor 信号形状优化——features 按日预分组 + fill 批量化，位级等价（类型: perf）
 
 - **执行**：backtest-engineer（worktree agent-aa16968578344d6d1）· 依据任务卡 `docs/plans/2026-12-16-r3p2-mf-signal-shape.md`（R3-P 序列第三卡，P0/P1 已合并）

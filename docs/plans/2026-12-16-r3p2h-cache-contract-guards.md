@@ -28,10 +28,10 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] Datetime dtype → fallback legacy 路径（测试断言双路径一致）
-- [ ] benchmark 错配 → raise（fail-loud 测试）
-- [ ] 既有 33+ 邻域用例全绿（守卫零回归）
-- [ ] ruff/mypy 绿；全量 0 红（ps 错峰）；**CI 不得引入红**
+- [x] Datetime dtype → fallback legacy 路径（测试断言双路径一致）
+- [x] benchmark 错配 → raise（fail-loud 测试）
+- [x] 既有 33+ 邻域用例全绿（守卫零回归）
+- [x] ruff/mypy 绿；全量 0 红（ps 错峰）；**CI 不得引入红**
 
 ## 约束
 

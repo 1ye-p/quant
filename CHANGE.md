@@ -5,6 +5,21 @@
 
 ---
 
+## [2026-12-16] R4：rust 默认 sizing 负强度语义对齐——R0 S64 裁决补录 + 子模块修复 + 闸门矩阵补缺（类型: fix / 冻结语义裁决）
+
+- **执行**：backtest-engineer（worktree agent-a2875c5bb77a4e7e3）· 依据任务卡 `docs/plans/2026-12-16-r4-sizing-semantics.md`（派发上下文：R3-P2H flake 根因追查上抛——生产正确性优先）
+- **问题（R3-P2H 实证链）**：默认 sizing（spec.sizer=None）下信号含负强度时，python oracle = **正强度集内 1/n 重归一**（engine.py:979-981：`filter(strength>0)` 后 n=len；单正 pick→1.0），rust = **发出集 1/n 剔负不重归一**（负强度不入 dict 但占分母；2 信号含 1 负→幸存者 0.5）。暴露面：`CQUANT_RUST_ENGINE=1` 生产路径 + 含负强度策略（MF/composite z-score 截面天然产负）→ 仓位系统性偏差（闲置现金 1-1/n）；R3-P2 上报② MF 小资产数 fills 37≠36 同根。**闸门为何没拦**：既有 parity/冻结 fixtures 全用等权正强度信号——两语义在无负信号时恒等（「闸门正确覆盖不全」，S0-T1「接线不全」病灶的测试面对偶）
+- **R0 核查与裁决补录**：S01-S63 无 sizing 负强度裁决（S10=NAV 基数 / S27=保序 / S28=EqualWeightSizer / S34=风控快照，均不覆盖默认 sizing 负强度分支）→ 按 R0 基本原则（oracle=黄金标准）+ 决议③（rust 实现 vector 语义）补录：**S64**（清单 D 节：正强度集 1/n 重归一，n 计正条目含重复、dict 后行覆盖；全负=空目标、committed 保留同 S63 下游）+ 决议表 **⑤**。关键佐证：rust engine_loop.rs 头注释本就写明 "default mode = 1/n over **strength>0** assets"——实现与自身文档语义相悖，纯实现 bug 非语义争议；EqualWeightSizer（S28，|strength|>1e-9 active 集含负重）两侧本就一致不受影响
+- **rust 修复**（子模块 `origin/dev/r4-sizing` @ `0b6cc42`，自 `7a9686e`，dev 分支+push origin 纪律）：`size_signals` Default1N 分支 n 改计 `strength>0` 条目（`sigs.iter().filter(...).count()`，每调仓日一次小 vec 双遍历，perf 噪声内）；SizingMode doc + 文件头 S27/S28/S31 语义锚同步更新；+3 rust 单测（单正=1.0 / 1正1负+2正1负重归一 / 全负空目标保仓）——cquant-event-engine 23/23 绿、workspace 全绿、engine_loop.rs fmt 清零（存量 cquant-core/portfolio fmt 债不碰）
+- **闸门矩阵补缺**（`python/tests/unit/test_rust_engine_parity.py` 31→37 用例，+240 行）：①`_StrengthScripted`（strength 可编程策略替身）②`TestS64NegativeStrengthSizingDualPath` 四态——单正 pick=1.0（+fills 满配到位 9700-9800 股）/ 2正1负=0.5×2（非 1/3）/ 全负=空目标+committed 保留（正负日包夹，≥2 收益期保 metrics 无 NaN）/ 多日符号翻转 churn（重归一×0.001 触发带×手数取整交互，pre-fix 分歧exact 区）——每例同时断言 py↔rust 全观测面位级一致 **和** 双侧权重锚定规范值（equality-only 可能在双侧同错时虚绿——R3-P2H 教训写入类 docstring）③`TestR3P2SmallUniverseMFDualPath`——5 资产 MF+features 周频（三形态截面轮转：2正+1负/1正/3正），fills 计数 parity（8==8）+ oracle 锚 8 + 形态非空洞断言（1.0 与 1/3×3 必须出现）
+- **先红后绿自证**：临时 checkout 旧 engine_loop.rs 重建 wheel → 4 新用例红（单正/多正/churn 红在权重与 fills；MF 红在 `_assert_results_equal` weights 行分歧=账本 1/3、1/2 形态复现；全负用例不红——两语义在空目标态同构，其设计目的就是锁契约）→ 恢复修复重建 → 37/37 绿
+- **冻结基线零移动**（正信号路径不受影响的证明面）：GA（test_perf_equivalence_baseline 生产装配 replay）/ GB（test_fill_equivalence）/ GC（test_breakout_perf_equivalence）全绿 0 failed；R0-G3 闸门家族 9 文件+rust parity 共 88/88；combo e2e 3/3（R3-P2H 锁定用例零冲突）；det 基线 row_counts 双维 **MATCH**（5000×500: gold_signals 3600/fills 7070/positions 3600/snapshots 72；500×250: 1800/3198/1800/36——逐项同基线）+ canonical wall 门禁全 PASS（rust_kernel 段亚秒豁免 + persist -4.7%/+4.2% 噪声内）
+- **双门禁**：ruff（CI 口径 `python/cquant` + 改动测试文件）All checks passed + mypy（Q1 钉版）exit 0；全量 unit 终跑 0 红（ps 错峰）
+- **关联**：R3-P2H（根因链发现+oracle 侧锁定，本卡是其上抛②的 rust 侧收口）· R3-P2 上报②（MF 37≠36 收编）· R0 语义冻结体系（S64 为首个「实证驱动的补录裁决」先例——冻结清单不是一次性快照而是分歧发现后的规范收口点）
+- **上报（Lead 知悉）**：共享 conda env 的 cquant_py wheel 已随本卡重建为修复版（maturin develop 既有工作流；main 合并前主 checkout 若跑 rust 引擎路径测试同样走修复内核——向前兼容，python 侧行为不变）
+
+---
+
 ## [2026-12-16] R3-P2H：FeaturesCtxCache 契约守卫——dtype fail-safe + benchmark 错配 fail-loud（类型: hardening）
 
 - **执行**：backtest-engineer（worktree agent-a8e0c235fa37f40f6）· 依据任务卡 `docs/plans/2026-12-16-r3p2h-cache-contract-guards.md` · 安全审查对 R3-P2（`bc5f1e1`）的 2 项 MEDIUM 发现处置（Lead 核实定性「低暴露、高价值加固」）

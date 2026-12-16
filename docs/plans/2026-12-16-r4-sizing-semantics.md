@@ -39,11 +39,11 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] R0 裁决补录（或上报裁决请求）
-- [ ] rust 修复 + 子模块 push origin
-- [ ] 负强度 sizing 三态用例双路径逐位一致 + MF 37≠36 场景收编转绿
-- [ ] 全量 + parity + 双门禁绿；**CI 不引入红**
-- [ ] 51 闸门 + perf_equiv 冻结基线零移动（正信号路径不受影响——修复只动负信号分支）
+- [x] R0 裁决补录：核查 S01-S63 无 sizing 负强度裁决（S10/S27/S28/S34 均不覆盖负强度分支；S28 仅 EqualWeightSizer）→ 按 R0 基本原则补录 **S64**（D 节）+ 决议表 **⑤**（oracle 重归一为规范；rust 现行为系违背自身头注释的实现 bug——engine_loop.rs 头注释本就写明 "1/n over strength>0 assets"）
+- [x] rust 修复 + 子模块 push origin：`origin/dev/r4-sizing` @ `0b6cc42`（自 `7a9686e`）；size_signals Default1N 的 n 改计正强度条目；+3 rust 单测（23/23 绿）+ fmt 清零 + workspace 全绿
+- [x] 负强度 sizing 三态用例双路径逐位一致 + MF 37≠36 场景收编转绿：`test_rust_engine_parity.py` 31→37 用例（S64 三态+churn 4 例 + MF 小资产数回归 1 例）；**先红后绿自证**（旧内核复刻下 4 例红——单正/多正/churn 红在权重与 fills、MF 红在 weights 行分歧=账本 1/3、1/2 形态；修复后 37/37 绿）
+- [x] 全量 + parity + 双门禁绿；**CI 不引入红**（全量 unit 0 红 + ruff/mypy 钉版绿 + rust fmt/clippy 对 engine_loop.rs 零新增）
+- [x] 51 闸门 + perf_equiv 冻结基线零移动：GA/GB/GC 冻结 fixtures 位级 replay 全绿（0 failed）+ R0-G3 闸门家族+rust parity 88/88 + combo e2e 3/3 + det 基线 row_counts 双维 MATCH（5000×500/500×250）+ wall 门禁全 PASS（-4.7%/+4.2% 噪声内）
 
 ## 约束
 

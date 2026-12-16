@@ -38,6 +38,7 @@ import pytest
 from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import BacktestSpec, VectorBacktestEngine
 from cquant.backtest_vector.engine_rust import last_dispatch_status
+from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.riskguard.policies.drawdown_breaker import DrawdownBreakerPolicy
 from cquant.riskguard.policies.global_stop import GlobalStopPolicy
 from cquant.riskguard.policies.leverage_limit import LeverageLimitPolicy
@@ -48,6 +49,8 @@ from cquant.riskguard.policies.stop_loss import (
 from cquant.riskguard.sizers.equal_weight import EqualWeightSizer
 from tests.unit._r0_gates_helpers import (
     ScriptedSignals as _ScriptedSignals,
+)
+from tests.unit._r0_gates_helpers import (
     weekdays as _weekdays,
 )
 
@@ -513,9 +516,9 @@ class TestProductionAssemblyDualPath:
 
 class TestDeclines:
     def test_custom_sizer_declines_with_status(self, monkeypatch) -> None:
+        from cquant.core.types import TargetWeights
         from cquant.riskguard.models import SizingContext
         from cquant.riskguard.sizers.base import PositionSizer
-        from cquant.core.types import TargetWeights
 
         class _FixedSizer(PositionSizer):
             @property
@@ -558,6 +561,241 @@ class TestDeclines:
         engine = VectorBacktestEngine()
         engine.run(_spec(prices, _ScriptedSignals({}, [X])))
         assert last_dispatch_status() == "off"
+
+
+# --------------------------------------- S64 negative-strength default sizing
+
+
+class _StrengthScripted(Strategy):
+    """ScriptedSignals twin emitting per-asset signal strengths.
+
+    R0 S64 gates: the default sizing renormalizes 1/n over the
+    positive-strength set — negative strengths neither enter the target
+    dict nor count toward n. The historical bug (R3-P2H): the Rust path
+    divided by the full emitted count (survivor kept 1/n_all).
+    """
+
+    _SCHEMA = {
+        "asset_id": pl.Utf8, "signal_date": pl.Date, "direction": pl.Utf8,
+        "strength": pl.Float64, "confidence": pl.Float64,
+    }
+
+    def __init__(
+        self,
+        plan: dict[date, list[tuple[str, float]]],
+        default_rows: list[tuple[str, float]],
+    ) -> None:
+        self._plan = plan
+        self._default = list(default_rows)
+
+    @property
+    def strategy_id(self) -> str:
+        return "s64-strength-scripted"
+
+    def generate_signals(self, ctx: StrategyContext) -> pl.DataFrame:
+        rows = self._plan.get(ctx.as_of_date, self._default)
+        if not rows:
+            return pl.DataFrame(schema=self._SCHEMA)
+        return pl.DataFrame({
+            "asset_id": [a for a, _ in rows],
+            "signal_date": [ctx.as_of_date] * len(rows),
+            "direction": ["long"] * len(rows),
+            "strength": [s for _, s in rows],
+            "confidence": [1.0] * len(rows),
+        })
+
+
+class TestS64NegativeStrengthSizingDualPath:
+    """Three-state negative-strength sizing gates (R0 S64, R4).
+
+    Each test asserts BOTH (a) full observable bit-equality between the
+    Python oracle and the Rust engine path, and (b) the normative weight
+    VALUES on each path — equality alone could pass with both sides wrong
+    (the R3-P2H lesson: parity gates all used positive-strength signals,
+    so the two semantics were indistinguishable).
+    """
+
+    def test_single_positive_pick_sizes_to_full_weight(self) -> None:
+        # Minimal reproduction (R3-P2H): 2 signals with 1 negative → the
+        # positive survivor must target 1.0 (renormalized), never 0.5.
+        days = _weekdays(date(2025, 1, 6), 5)
+        prices = _bar_rows(days, {X: [100.0] * 5, Y: [50.0] * 5})
+        plan = {days[0]: [(X, 0.7), (Y, -0.4)]}
+        py, rust = _run_both(_spec(prices, _StrengthScripted(plan, [(X, 1.0)])))
+        _assert_results_equal(py, rust)
+        for res in (py, rust):
+            xw = res.positions.filter(pl.col("asset_id") == X)["target_weight"]
+            assert xw.len() > 0 and xw[0] == 1.0, (
+                f"S64: single positive pick must weigh 1.0, got {xw.to_list()}"
+            )
+            assert res.positions.filter(pl.col("asset_id") == Y).is_empty(), (
+                "negative-strength asset must never receive a target row"
+            )
+        # Full allocation actually reached the fills (not just the dict):
+        # 1.0 × NAV × 0.98 buffer / ¥100 price → ~9800 shares in lots.
+        buy_qty = rust.fills.filter(
+            (pl.col("asset_id") == X) & (pl.col("side") == "buy"))["qty"]
+        assert 9700 <= buy_qty[0] <= 9800
+
+    def test_multiple_positives_renormalize_with_negatives(self) -> None:
+        # 2 positives + 1 negative → each positive weighs exactly 1/2
+        # (not 1/3), on both paths.
+        days = _weekdays(date(2025, 1, 6), 5)
+        z = "SSE:600300"
+        prices = _bar_rows(days, {X: [100.0] * 5, Y: [50.0] * 5, z: [30.0] * 5})
+        plan = {days[0]: [(X, 0.9), (Y, 0.4), (z, -0.9)]}
+        py, rust = _run_both(_spec(prices, _StrengthScripted(plan, [(X, 1.0)])))
+        _assert_results_equal(py, rust)
+        for res in (py, rust):
+            w = dict(zip(
+                res.positions.filter(pl.col("trade_date") == days[1])["asset_id"],
+                res.positions.filter(pl.col("trade_date") == days[1])["target_weight"],
+            ))
+            assert w == {X: 0.5, Y: 0.5}, f"S64 renormalization: got {w}"
+            assert z not in w
+
+    def test_all_negative_day_empty_targets_keep_committed(self) -> None:
+        # Positive days bracket an all-negative rebalance: it must emit NO
+        # target rows and NOT liquidate the committed positions (S63
+        # downstream of the empty S64 weight set). Empty default keeps
+        # unlisted days signal-free; the bracketing positive days keep ≥2
+        # return periods so metrics stay NaN-free for the strict
+        # metrics == metrics equality in _assert_results_equal.
+        days = _weekdays(date(2025, 1, 6), 6)
+        prices = _bar_rows(days, {X: [100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                                  Y: [50.0, 50.5, 51.0, 51.5, 52.0, 52.5]})
+        plan = {
+            days[0]: [(X, 1.0), (Y, 1.0)],
+            days[2]: [(X, -0.5), (Y, -0.5)],   # all-negative rebalance
+            days[3]: [(X, 1.0), (Y, 1.0)],
+            days[4]: [(X, 1.0), (Y, 1.0)],
+        }
+        py, rust = _run_both(_spec(prices, _StrengthScripted(plan, [])))
+        _assert_results_equal(py, rust)
+        for res in (py, rust):
+            rows_on_exec = res.positions.filter(pl.col("trade_date") == days[3])
+            assert rows_on_exec.is_empty(), (
+                "all-negative day must produce no target rows "
+                f"(got {rows_on_exec}"
+            )
+            sells = res.fills.filter(pl.col("side") == "sell")
+            assert sells.is_empty(), "committed holdings must survive"
+            assert res.fills.filter(pl.col("asset_id") == X).height > 0
+
+    def test_mixed_multi_day_churn_bit_identical(self) -> None:
+        # Sign-flipping membership across rebalances: renormalization
+        # interacts with the 0.001 trigger band and lot rounding — the
+        # pre-fix Rust path diverged exactly here (weights off by
+        # n_all/n_positive → band crossings differ per asset).
+        days = _weekdays(date(2025, 1, 6), 15)
+        z = "SSE:600300"
+        px = {X: [100.0 + 5 * i for i in range(15)],
+              Y: [50.0] * 15,
+              z: [30.0 + 0.5 * i for i in range(15)]}
+        prices = _bar_rows(days, px)
+        plan = {
+            days[0]: [(X, 1.0), (Y, -0.3)],              # 1 pos → X @ 1.0
+            days[4]: [(X, 0.2), (Y, 0.6), (z, -0.1)],    # 2 pos → 0.5/0.5
+            days[8]: [(X, -1.0), (Y, 0.1), (z, 0.9)],    # swap: Y,z @ 0.5
+            days[11]: [(X, 0.8), (Y, 0.1), (z, 0.1)],    # 3 pos → 1/3 each
+        }
+        py, rust = _run_both(_spec(prices, _StrengthScripted(plan, [(X, 1.0)])))
+        _assert_results_equal(py, rust)
+        # Normative anchors on the rebalance transitions (T+1 exec dates).
+        def _w(res, d):
+            f = res.positions.filter(pl.col("trade_date") == d)
+            return dict(zip(f["asset_id"], f["target_weight"]))
+        assert _w(py, days[1]) == {X: 1.0}
+        assert _w(py, days[5]) == {X: 0.5, Y: 0.5}
+        assert _w(py, days[9]) == {Y: 0.5, z: 0.5}
+        assert _w(py, days[12]) == pytest.approx(
+            {X: 1 / 3, Y: 1 / 3, z: 1 / 3})
+        assert py.fills.height >= 8, "scenario must produce meaningful churn"
+
+
+# ------------------------- R3-P2 上报② regression: small-universe MF fills
+
+
+class TestR3P2SmallUniverseMFDualPath:
+    """MF fills-count parity on a small asset universe (R3-P2 report item 2).
+
+    MultiFactor strengths are cross-sectional z-score composites — with a
+    small universe the top_n picks routinely include negative composites,
+    so the default-sizing renormalization is on the critical path. The
+    reported symptom (MF fills 37 vs 36 between engines, root cause
+    chased in R3-P2H) came from renormalization differences moving
+    per-asset weight deltas across the 0.001 trigger band.
+    """
+
+    _ASSETS = [X, Y, "SSE:600300", "SSE:600400", "SSE:600500"]
+
+    @staticmethod
+    def _features(days: list[date]) -> pl.DataFrame:
+        # Per-day mom cross-sections engineered so the top-3 composite
+        # picks mix signs across rebalances:
+        #   shape A [5, 4, -1, -2, -3]   → 2 positive picks + 1 negative
+        #   shape B [5, -1, -2, -3, -4]  → 1 positive pick + zero + negative
+        #   shape C [1, 2, 3, -9, -10]   → 3 positive picks
+        shapes = [
+            [5.0, 4.0, -1.0, -2.0, -3.0],
+            [5.0, -1.0, -2.0, -3.0, -4.0],
+            [1.0, 2.0, 3.0, -9.0, -10.0],
+        ]
+        rows = []
+        for i, d in enumerate(days):
+            shape = shapes[i % 3]
+            for aid, mom in zip(TestR3P2SmallUniverseMFDualPath._ASSETS, shape):
+                rows.append({"trade_date": d, "asset_id": aid,
+                             "mom": mom + 0.01 * i})
+        return pl.DataFrame(rows)
+
+    def test_mf_fills_count_and_surface_bit_identical(self) -> None:
+        from cquant.backtest_vector.strategies.multi_factor import (
+            MultiFactorStrategy,
+        )
+
+        days = _weekdays(date(2025, 1, 6), 20)
+        px = {a: [20.0 + 3.0 * i for i in range(20)] for a in self._ASSETS}
+        prices = _bar_rows(days, px)
+        strategy = MultiFactorStrategy(
+            strategy_id="r4-mf-small-universe",
+            factor_weights={"mom": 1.0},
+            top_n=3,
+        )
+        spec = _spec(prices, strategy, rebalance_frequency="1w")
+        spec.features = self._features(days)
+        py, rust = _run_both(spec)
+        _assert_results_equal(py, rust)
+
+        # The regression core: fills COUNT parity (37 vs 36 pre-fix).
+        assert py.fills.height == rust.fills.height, (
+            f"R3-P2 regression: MF fills count diverged "
+            f"({py.fills.height} vs {rust.fills.height})"
+        )
+        assert py.fills.height == 8, (
+            "oracle fills count drifted — scenario anchor moved; "
+            "re-derive expectations alongside any intentional change"
+        )
+        # The renormalized shapes must actually occur in this scenario
+        # (otherwise the gate is vacuous for S64).
+        weights_by_day: dict[date, dict[str, float]] = {}
+        for d, a, w in zip(
+                py.positions["trade_date"], py.positions["asset_id"],
+                py.positions["target_weight"]):
+            weights_by_day.setdefault(d, {})[a] = w
+        renorm_shapes = {
+            tuple(sorted(ws.items()))
+            for ws in weights_by_day.values()
+            if ws
+        }
+        assert any(
+            all(w == 1.0 for _, w in shape) and len(shape) == 1
+            for shape in renorm_shapes
+        ), "scenario must exercise the single-positive 1.0 shape"
+        assert any(
+            all(w == pytest.approx(1 / 3) for _, w in shape) and len(shape) == 3
+            for shape in renorm_shapes
+        ), "scenario must exercise the 3-positive renormalized shape"
 
 
 # ------------------------------------------------- reason-string formatting

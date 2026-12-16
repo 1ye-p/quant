@@ -21,11 +21,14 @@ S29/S30 打分/tiebreaker/权重逻辑零改动由本文件锁定：
   ctx.features_by_date / signals 逐位一致（含 benchmark 剔除场景）；
 - 引擎装配级：``engine.run``（python oracle + rust 路径）预计算启用 vs
   禁用——fills/NAV/positions 位级一致 + 两条引擎路径实际消费了预分区
-  （接线闸门：防「实现正确、接线不全」的静默回退）。
+  （接线闸门：防「实现正确、接线不全」的静默回退）；
+- R3-P2H 契约守卫：Datetime 型 trade_date → fail-safe 回 legacy filter
+  路径（双路径位级一致 + dict 路径确未启用）；benchmark 构建/消费错配 →
+  fail-loud raise 且基准行不泄漏进策略上下文。
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import numpy as np
 import polars as pl
@@ -405,8 +408,12 @@ def _prices_frame(n_days: int = 10, n_assets: int = 4) -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def _run_generate(benchmark: str, with_ctx: bool):
-    features = _features_frame(n_days=10, n_assets=4)
+def _run_generate(benchmark: str, with_ctx: bool,
+                  features: pl.DataFrame | None = None):
+    features = (
+        _features_frame(n_days=10, n_assets=4)
+        if features is None else features
+    )
     prices = _prices_frame()
     rec = _CtxRecorder("rec", factor_weights=_WEIGHTS, top_n=2)
     spec = BacktestSpec(
@@ -563,3 +570,100 @@ def test_rust_engine_path_consumes_precompute(monkeypatch) -> None:
     ra, rb = recorders["cache"], recorders["nocache"]
     assert all(d is not None for d in ra.ctx_dicts), "rust 路径未消费预分区"
     assert all(d is None for d in rb.ctx_dicts)
+
+
+# ── R3-P2H 契约守卫：dtype fail-safe + benchmark 错配 fail-loud ─────────────
+
+def _datetime_features_frame(n_days: int = 8, n_assets: int = 4) -> pl.DataFrame:
+    """trade_date 为 Datetime（午夜时刻）的特征帧——dtype 契约破坏场景。
+
+    无守卫时 partition_by 产出 datetime 键，date 键查找永久 miss →
+    静默零信号；legacy filter 路径靠 polars 超类型比较可正常匹配。
+    """
+    rng = np.random.default_rng(7)
+    rows = []
+    for di in range(n_days):
+        for ai in range(n_assets):
+            rows.append({
+                "asset_id": f"SSE:{600000 + ai:06d}",
+                "trade_date": datetime(2025, 1, 2) + timedelta(days=di),
+                "f_alpha": float(rng.integers(0, 3)) - 1.0,
+                "f_beta": rng.normal(0.0, 1.0),
+                "f_gamma": rng.normal(0.0, 1.0),
+            })
+    df = pl.DataFrame(rows, schema_overrides={
+        "f_alpha": pl.Float64, "f_beta": pl.Float64, "f_gamma": pl.Float64})
+    return df.sample(fraction=1.0, shuffle=True, seed=3)
+
+
+def test_datetime_trade_date_falls_back_to_legacy_path() -> None:
+    """R3-P2H 守卫 1：非 pl.Date 的 trade_date → 预计算 return None，
+    消费走 legacy filter 路径（fail-safe，不 raise 不吞）。"""
+    dt_features = _datetime_features_frame()
+    assert dt_features.schema["trade_date"] != pl.Date  # 前置：场景成立
+    # 守卫生效：不产出 datetime 键的分区（无/有 benchmark 的构建均回退）
+    assert VectorBacktestEngine._precompute_features_ctx(dt_features) is None
+    assert VectorBacktestEngine._precompute_features_ctx(
+        dt_features, benchmark_asset_id="SSE:600000") is None
+    # 缺 trade_date 列：同样 fail-safe 回 legacy
+    assert VectorBacktestEngine._precompute_features_ctx(
+        dt_features.drop("trade_date")) is None
+
+    # 双路径一致（经由 fallback 自然成立）：with_ctx=True 的构建也得
+    # None → 两条 _generate_day_signals 路径全部走 legacy filter。
+    rec_a, sigs_a = _run_generate("", with_ctx=False, features=dt_features)
+    rec_b, sigs_b = _run_generate("", with_ctx=True, features=dt_features)
+    assert all(d is None for d in rec_a.ctx_dicts)
+    assert all(d is None for d in rec_b.ctx_dicts), (
+        "Datetime 帧竟拿到分区 dict（dtype 守卫失效）")
+    assert len(rec_b.ctx_features) == len(rec_a.ctx_features) > 0
+    for i, (fa, fb) in enumerate(zip(rec_a.ctx_features, rec_b.ctx_features)):
+        assert fa.equals(fb), f"ctx.features mismatch at call {i}"
+    for i, (sa, sb) in enumerate(zip(sigs_a, sigs_b)):
+        assert sa.equals(sb), f"signals mismatch at call {i}"
+    # 非平凡性：legacy 路径在此场景确实产出信号（Datetime 列 == date
+    # 字面量的超类型匹配行为锁定），不是「双空」的平凡一致。
+    assert any(not s.is_empty() for s in sigs_a)
+
+
+@pytest.mark.parametrize("cache_bench,spec_bench", [("", "SSE:600000"),
+                                                    ("SSE:600000", "")])
+def test_benchmark_mismatch_at_consumption_raises(
+    cache_bench: str, spec_bench: str,
+) -> None:
+    """R3-P2H 守卫 2：cache 构建与消费的 benchmark 不一致（任一方向）→
+    raise（接线 bug 信号，fail-loud）；策略上下文构建先于 raise 完成，
+    generate_signals 永不执行 → 基准行不可能泄漏。"""
+    features = _features_frame(n_days=6, n_assets=4)
+    prices = _prices_frame(n_days=6, n_assets=4)
+    cache = VectorBacktestEngine._precompute_features_ctx(
+        features, cache_bench)
+    assert cache is not None
+    # 接线探针：若守卫缺席，泄漏的 benchmark 行会流经 generate_signals
+    leak_recorder = _CtxRecorder("leak", factor_weights=_WEIGHTS, top_n=2)
+    spec = BacktestSpec(
+        strategy=leak_recorder, prices=prices,
+        start_date=features["trade_date"].min(),
+        end_date=features["trade_date"].max(),
+        benchmark_asset_id=spec_bench,
+        features=features,
+    )
+    engine = VectorBacktestEngine()
+    prices_sorted = VectorBacktestEngine._with_prev_close(
+        prices.sort(["trade_date", "asset_id"])
+    ).rechunk()
+    trade_dates = sorted(prices_sorted["trade_date"].unique().to_list())
+    ctx_dates = prices_sorted.get_column("trade_date")
+    td = trade_dates[len(trade_dates) // 2]
+    with pytest.raises(ValueError, match="benchmark mismatch"):
+        engine._generate_day_signals(
+            spec, prices_sorted, td, ctx_dates, features_ctx=cache)
+    # fail-loud 证据：信号生成从未发生（无泄漏面）
+    assert leak_recorder.ctx_features == []
+    # 同 spec 构建+消费不受守卫影响（正路仍然畅通）
+    ok_cache = VectorBacktestEngine._precompute_features_ctx(
+        features, spec_bench)
+    assert ok_cache is not None
+    _ctx, signals = engine._generate_day_signals(
+        spec, prices_sorted, td, ctx_dates, features_ctx=ok_cache)
+    assert signals is not None

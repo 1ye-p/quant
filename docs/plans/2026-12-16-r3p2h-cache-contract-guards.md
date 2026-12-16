@@ -28,10 +28,26 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] Datetime dtype → fallback legacy 路径（测试断言双路径一致）
-- [ ] benchmark 错配 → raise（fail-loud 测试）
-- [ ] 既有 33+ 邻域用例全绿（守卫零回归）
-- [ ] ruff/mypy 绿；全量 0 红（ps 错峰）；**CI 不得引入红**
+- [x] Datetime dtype → fallback legacy 路径（测试断言双路径一致）
+- [x] benchmark 错配 → raise（fail-loud 测试）
+- [x] 既有 33+ 邻域用例全绿（守卫零回归）
+- [x] ruff/mypy 绿；全量 0 红（ps 错峰）；**CI 不得引入红**
+
+## 追加（Lead 扩围，2026-12-16）：test_combo_e2e flake 根因+修复
+
+- [x] combo flake 根因+修复+standalone 重跑绿——根因链（实证）：
+      `Catalog.query` 的 `_observe_duckdb` 懒加载 api_server.routes.metrics
+      → 包 `__init__` → `app.py` 模块级 `load_dotenv()` 把仓根 `.env` 的
+      `CQUANT_RUST_ENGINE=1` 注入进程 → run 路由 rust 引擎（默认 sizing
+      为发出集 1/n 剔负**不重归一**），与测试的 python oracle 推导模型
+      （正强度集内 1/n **重归一**）系统性错位；是否污染取决于此前是否有
+      查询触发该 import（「时过时不过」机制）。修复=fixture 钉
+      `CQUANT_RUST_ENGINE=""`（setenv 空串双效：dotenv override=False 不
+      覆写 + rust 判否）+ 回归用例锁 dispatch=off 与重归一语义。
+      上报 Lead 立卡：①catalog.py metrics 懒加载 import 链（数据层拉起
+      API 层进程引导——架构断层，本卡仅隔离未动）②rust 默认 sizing 与
+      python oracle 重归一分歧（= R3-P2 上报② MF fills 37≠36 同根，rust
+      子模块域）。standalone ×2 + 整文件 3/3 绿。
 
 ## 约束
 

@@ -24,7 +24,10 @@ S29/S30 打分/tiebreaker/权重逻辑零改动由本文件锁定：
   （接线闸门：防「实现正确、接线不全」的静默回退）；
 - R3-P2H 契约守卫：Datetime 型 trade_date → fail-safe 回 legacy filter
   路径（双路径位级一致 + dict 路径确未启用）；benchmark 构建/消费错配 →
-  fail-loud raise 且基准行不泄漏进策略上下文。
+  fail-loud raise 且基准行不泄漏进策略上下文；
+- R3-P2D chunk 布局回归：打分对日截面物理 chunk 布局位级不敏感
+  （CI 4-vCPU 独有红的根因——polars 小线程池下 filter 输出多 chunk、
+  partition_by 组帧单 chunk，规约按 chunk 分部分和 → 1-3 ulp 漂移）。
 """
 from __future__ import annotations
 
@@ -36,7 +39,6 @@ import pytest
 
 from cquant.backtest_vector.engine import (
     BacktestSpec,
-    FeaturesCtxCache,
     VectorBacktestEngine,
 )
 from cquant.backtest_vector.run import StaticTopNStrategy
@@ -306,6 +308,80 @@ def test_mf_randomized_medium_scale_bit_equal() -> None:
             assert (a_detail is None) == (b_detail is None)
             if a_detail is not None:
                 assert a_detail.equals(b_detail)
+
+
+# ── R3-P2D：chunk 布局无关性（CI-only 红的根因回归）────────────────────────
+
+def _two_chunk_day(td: date, features: pl.DataFrame) -> pl.DataFrame:
+    """同值日截面，物理上切成 2 个 chunk（rechunk=False 直连）。"""
+    day = features.filter(pl.col("trade_date") == td)
+    k = max(day.height // 2, 1)
+    chunky = pl.concat([day[:k], day[k:]], rechunk=False)
+    assert any(chunky[c].n_chunks() > 1 for c in chunky.columns)
+    return chunky
+
+
+@pytest.mark.parametrize("missing", ["fill_0", "fill_median", "exclude",
+                                     "risk_penalty"])
+def test_mf_signals_chunk_layout_independent(missing: str) -> None:
+    """R3-P2D：打分对日截面的物理 chunk 布局位级不敏感。
+
+    根因（容器 POLARS_MAX_THREADS=2/4 复现 CI 8 红后实证）：polars
+    ``filter`` 在小线程池（CI runner 4 vCPU）下并行 take 会把输出切成
+    多 chunk，而 ``partition_by`` 组帧保持单 chunk；``mean``/``std``/
+    ``median`` 规约按 chunk 分部分和再合并 → 同值不同布局的规约结果
+    相差 1-3 ulp → z-score/composite/strength 位级漂移 → dict 路径与
+    filter 路径 ``.equals()`` False。修复 = 打分链入口 ``rechunk()``
+    收敛到规范单 chunk（单 chunk 输入上零拷贝 no-op，本地大池环境
+    位级不动）。
+
+    本用例不依赖线程池大小：手工构造 2-chunk 日帧直接经
+    features_by_date 喂给策略，与 1-chunk 同值帧对照——任意池大小的
+    开发机上修复前即红（值相依天触发），修复后恒绿。
+    """
+    features = _features_frame()
+    for td in _all_days(features):
+        day_1c = features.filter(pl.col("trade_date") == td).rechunk()
+        day_2c = _two_chunk_day(td, features)
+        assert day_1c.equals(day_2c)  # 前置：同值，仅物理布局不同
+
+        outs = []
+        for day in (day_1c, day_2c):
+            strat = MultiFactorStrategy(
+                strategy_id="chunk_gate", factor_weights=_WEIGHTS,
+                top_n=3, missing_factor_strategy=missing,
+            )
+            sig = strat.generate_signals(StrategyContext(
+                as_of_date=td, universe_id="u", features=day,
+                features_by_date={td: day},
+            ))
+            outs.append((sig, strat.last_score_detail))
+        (a_sig, a_detail), (c_sig, c_detail) = outs
+        assert a_sig.equals(c_sig), (
+            f"scoring is chunk-layout sensitive {missing} @ {td}")
+        assert (a_detail is None) == (c_detail is None)
+        if a_detail is not None:
+            assert a_detail.equals(c_detail), (
+                f"score detail chunk-layout sensitive {missing} @ {td}")
+
+
+@pytest.mark.parametrize("with_dict", [False, True])
+def test_mf_signals_chunky_parent_frame_bit_equal(with_dict: bool) -> None:
+    """R3-P2D 端到端形状：2-chunk 特征父帧（DuckDB/Arrow 批次形状）
+    与其 1-chunk 同值帧在两条获取路径上信号逐位一致。"""
+    features = _features_frame()
+    mid = features.height // 3
+    chunky = pl.concat([features[:mid], features[mid:]], rechunk=False)
+    assert any(chunky[c].n_chunks() > 1 for c in chunky.columns)
+    for td in _all_days(features):
+        a_sig, a_detail, _ = _mf_signals(
+            features, td, with_dict=with_dict)
+        c_sig, c_detail, _ = _mf_signals(
+            chunky, td, with_dict=with_dict)
+        assert a_sig.equals(c_sig), f"chunky parent {with_dict} @ {td}"
+        assert (a_detail is None) == (c_detail is None)
+        if a_detail is not None:
+            assert a_detail.equals(c_detail)
 
 
 # ── fill 批量化（Change B）：与顺序版 legacy oracle 位级对照 ────────────────

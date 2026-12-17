@@ -172,6 +172,21 @@ class MultiFactorStrategy(Strategy):
             day_features = ctx.features.filter(pl.col("trade_date") == ctx.as_of_date)
             if day_features.is_empty():
                 return empty
+        # R3-P2D: canonicalise the day cross-section to a single chunk before
+        # any scoring math. polars ``filter`` parallelises its take under small
+        # thread pools (CI runners: 4 vCPU) and splits the output into
+        # multiple chunks, while ``partition_by`` group frames stay
+        # single-chunk — and float reductions (mean/std/median) combine
+        # per-chunk partials, so a 2-chunk slice scores 1-3 ulp off a
+        # 1-chunk slice of the same values. rechunk() is a zero-copy no-op
+        # when the frame is already single-chunk, so this changes no bits on
+        # single-chunk inputs (12-thread dev machines: filter output is
+        # 1-chunk) while making both acquisition paths — and any pool size —
+        # produce bit-identical signals (gated by
+        # test_mf_signals_chunk_layout_independent + the dict-vs-filter
+        # equivalence suite, which ran red on CI's 4-vCPU runners before
+        # this normalisation).
+        day_features = day_features.rechunk()
 
         # Handle missing factors (fill_0 may add missing columns)
         day_features = self._handle_missing_factors(day_features, self._factor_weights)

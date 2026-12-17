@@ -5,6 +5,19 @@
 
 ---
 
+## [2026-12-17] R3-P2D：CI-only dict/filter 等价分歧定位——polars 线程池 × chunk 布局 × 浮点规约 ulp 漂移（类型: fix / 平台一致性）
+
+- **执行**：backtest-engineer（worktree agent-a0954662a35ba402f）· 依据任务卡 `docs/plans/2026-12-17-r3p2d-linux-path-divergence.md`（派发上下文：R3-P2 新等价闸门自 bc5f1e1 起四 run 稳定 8 红、本地恒绿——CI 全绿最后一层）
+- **根因（Docker ubuntu 24.04 + micromamba conda-forge polars==1.40.1 容器复现，test id 逐一一致）**：判别量是 **polars 线程池大小**——Lead 已排除的 PYTHONHASHSEED/版本漂移/跨进程随机均未覆盖此量。CI runner 4 vCPU → 池=4；容器 `POLARS_MAX_THREADS=2/4` 即复现同型 8 红，池=12（本地开发机同）恒绿。机制三层：①小线程池下 polars `filter` 的并行 take 把日切片输出切成 **2 chunk**（容器实证 `chunks filter=[2,2,2,2,2]`），`partition_by` 组帧保持 **1 chunk**；②`mean/std/median` 规约按 chunk 分部分和再合并 → 同值不同物理布局的规约结果相差 1-3 ulp（`f_beta.mean bfa7f7bb2d33c9f5 vs …f8` 等逐位实证；`.equals` 只比逻辑值故分区契约测试全绿——假象保护伞）；③z-score→composite→strength 继承 ulp 差 → dict 路径 vs filter 路径 `.equals()` False。chunk 切分对（池大小×行数）确定性 → CI 四 run 稳定红、本地恒绿。**推论**：filter 路径自身的规约在 R3-P2 之前就随机器核数漂 ulp（4 核 vs 12 核机器同策略输出 ulp 级不同）——R3-P2 等价闸门只是首次在同进程内把它照出来
+- **修复**（`python/cquant/backtest_vector/strategies/multi_factor.py` +15）：`generate_signals` 两获取路径汇合点 `day_features.rechunk()` 收敛到规范单 chunk——单 chunk 输入零拷贝 no-op（大池开发机与 R0 冻结基线位级零移动；S29/S30 打分语义、tiebreaker、权重逻辑零触碰）；多 chunk 输入（小池 CI / chunked Arrow 批次 / 任意未来 partition_by 内部行为变化）收敛后两路径与任意池大小位级一致。放置点在 `_handle_missing_factors` 之前（fill_median 的 median 规约同受保护；`drop_nulls`/`with_columns` 保持 chunk 数已实证）。StaticTopN 同点探针（2-chunk 日帧直喂，池=2）：0 天分歧——无浮点规约、sort 全序确定性，不动
+- **回归闸门新增**（`python/tests/unit/test_mf_features_precompute_equivalence.py` 36→42 用例）：①`test_mf_signals_chunk_layout_independent`（×4 模式）——手工 2-chunk 日帧（`pl.concat(rechunk=False)`）经 features_by_date 直喂 vs 1-chunk 同值帧，**不依赖线程池大小**：任意开发机修复前即红（macOS 实证先红后绿 TDD 链）、修复后恒绿；②`test_mf_signals_chunky_parent_frame_bit_equal`（×2 路径）——2-chunk 特征父帧端到端（DuckDB/Arrow 批次形状）双获取路径逐位一致。另清 HEAD 既有 F401（FeaturesCtxCache 未用 import）
+- **双平台验证**：容器（Linux x86_64，conda-forge polars）`POLARS_MAX_THREADS=2/4/12` 三档 **42/42** 全绿——含容器内从钉定子模块 `0b6cc42` 以 rustc 1.100.1 + maturin 1.12.6 构建的 manylinux cquant_py wheel 跑真实 rust 接线用例；本地（macOS x86_64，PyPI polars，池=12）文件 42/42 绿。修复前容器复现清单与 CI 8 红完全一致（mf_signals[True-×5] + weight_boundaries[True] + generate_day_signals[×2]）
+- **全量 + 双门禁**：全量 unit 仅 1 红 = `test_minute_ingest::test_limit_columns_precomputed_from_rules`（10.76 vs 10.75±0.006 边界 flake——单例复跑 5/5 绿、与本卡 diff 无因果（暂撤 diff 复跑对照过）、datahub 域非本卡 owned_files，建议 Lead 另行立案）；ruff（CI 口径 `python/cquant` + 改动文件）All checks passed；mypy（Q1 钉版）Success 391 files
+- **CI 预期**：本卡合并后 Unit 步骤恢复绿——8红的根因（池=4 下 chunk 不对称）被 rechunk 收敛消灭，且新回归用例在任意池大小下锁定该契约
+- **关联**：R3-P2（`bc5f1e1`，本卡是其 CI 红收口）· R3-P2H（同文件守卫批）· S1-T7/S29/S30 确定性标准（rechunk 是该标准在「物理布局」维度的补全——此前只锁了行序/值序，未锁 chunk 序）· R4 S64（rust sizing 修复同文件的姊妹卡）
+
+---
+
 ## [2026-12-16] R4：rust 默认 sizing 负强度语义对齐——R0 S64 裁决补录 + 子模块修复 + 闸门矩阵补缺（类型: fix / 冻结语义裁决）
 
 - **执行**：backtest-engineer（worktree agent-a2875c5bb77a4e7e3）· 依据任务卡 `docs/plans/2026-12-16-r4-sizing-semantics.md`（派发上下文：R3-P2H flake 根因追查上抛——生产正确性优先）

@@ -7,7 +7,7 @@ mock 模式覆盖全部代码路径（connector → lake writer → DuckDB 视�
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -16,14 +16,19 @@ import polars as pl
 import pytest
 from fastapi.testclient import TestClient
 
-from cquant.core.enums import Exchange
+from cquant.core.enums import AssetClass, AssetStatus, Currency, Exchange
+from cquant.core.types import Asset
 from cquant.datahub.catalog import Catalog
 from cquant.datahub.connectors.ifind_http_connector import (
     IFindMockClient,
     IFindQuotaExhaustedError,
 )
 from cquant.datahub.lake.writer import LakeWriter
-from cquant.datahub.pipelines.minute_ingest import run_minute_ingest
+from cquant.datahub.pipelines.minute_ingest import (
+    _derive_limit_columns,
+    round_limit_price,
+    run_minute_ingest,
+)
 from cquant.market_calendar.service import MarketCalendarService
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -54,6 +59,19 @@ def _ingest(catalog, tmp_path, **kw) -> dict:
     )
     defaults.update(kw)
     return run_minute_ingest(catalog, **defaults)
+
+
+def _limit_asset(asset_id: str) -> Asset:
+    """与管道 ``_derive_limit_columns`` 内部同构的 Asset 构造（查 rules 层乘数用）。"""
+    exchange, _, symbol = asset_id.partition(":")
+    return Asset(
+        asset_id=asset_id,
+        symbol=symbol,
+        exchange=Exchange(exchange),
+        asset_class=AssetClass.EQUITY,
+        currency=Currency.CNY,
+        status=AssetStatus.ACTIVE,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +120,7 @@ class TestMockEndToEnd:
             "SELECT asset_id, CAST(ts AS DATE) AS d, close, limit_up, limit_down "
             "FROM silver_prices_1min ORDER BY asset_id, ts"
         ).to_pandas()
-        for asset_id, upper in (("SSE:600000", 1.10), ("SZSE:300001", 1.20)):
+        for asset_id in _SYMBOLS:
             sub = df[df["asset_id"] == asset_id]
             assert sub["limit_up"].notna().all()
             assert sub["limit_down"].notna().all()
@@ -116,16 +134,57 @@ class TestMockEndToEnd:
                 day_rows = sub[sub["d"] == d]
                 up_vals = [float(x) for x in day_rows["limit_up"].unique()]
                 down_vals = [float(x) for x in day_rows["limit_down"].unique()]
-                # 期望值走与管道相同的 Decimal 路径（float round 在半分边界
-                # 会与 quantize 差 0.01，mock 价格随 PYTHONHASHSEED 变化 → 偶发）
-                exp_up = float(
-                    (Decimal(str(pc)) * Decimal(str(upper))).quantize(Decimal("0.01"))
-                )
-                exp_down = float(
-                    (Decimal(str(pc)) * Decimal(str(2 - upper))).quantize(Decimal("0.01"))
-                )
+                # 期望值与管道同源（D1 根因收口）：乘数取 rules 层精确 Decimal
+                # （R0-G1 唯一语义源），舍入共用 round_limit_price（HALF_UP）。
+                # 禁止 float 字面量构造乘数——2-1.10=0.8999999999999999 会在
+                # .xx5 边界（prev_close 末位 5 美分）与管道差 0.01。
+                lower, upper = _SVC.price_limit(_limit_asset(asset_id), d)
+                exp_up = float(round_limit_price(Decimal(str(pc)) * upper))
+                exp_down = float(round_limit_price(Decimal(str(pc)) * lower))
                 assert up_vals == pytest.approx([exp_up], abs=0.006)
                 assert down_vals == pytest.approx([exp_down], abs=0.006)
+
+    def test_limit_rounding_half_up_at_cent_boundary(self):
+        """.xx5 精确边界专测：A 股限价=四舍五入（ROUND_HALF_UP）。
+
+        prev_close 末位 5 美分 → ×(1±10%) 恰落半分边界（14.35×1.10=15.785）。
+        D1 flake 根因锚点，三种实现必须区分：
+        - 交易所语义（本测断言）：15.785 → 15.79；19.305 → 19.31
+        - HALF_EVEN（quantize 默认，修复前管道）：→ 15.78 / 19.30
+        - float 毒化乘数（修复前测试 2-1.10）：down 侧 15.7949999… → 15.79↓
+        确定性构造（不经 mock hash），首日 limit 显式 NULL（G5）。
+        """
+        bars = pl.DataFrame(
+            {
+                "asset_id": ["SSE:600000"] * 4 + ["SSE:600519"] * 4,
+                "ts": [
+                    datetime(2024, 3, 4, 9, 31),
+                    datetime(2024, 3, 4, 14, 59),
+                    datetime(2024, 3, 5, 9, 31),
+                    datetime(2024, 3, 5, 14, 59),
+                ]
+                * 2,
+                "close": [14.34, 14.35, 14.40, 14.40, 17.54, 17.55, 17.60, 17.60],
+            },
+            schema={"asset_id": pl.Utf8, "ts": pl.Datetime("us"), "close": pl.Float64},
+        )
+        out = _derive_limit_columns(bars, _SVC)
+
+        day1 = out.filter(pl.col("ts").dt.date() == date(2024, 3, 4))
+        assert day1["limit_up"].is_null().all()  # 首日无 prev_close → 显式 NULL
+        assert day1["limit_down"].is_null().all()
+
+        day2 = out.filter(pl.col("ts").dt.date() == date(2024, 3, 5))
+        # 14.35 → up 15.785 / down 12.915（HALF_UP → 15.79 / 12.92；
+        # HALF_EVEN 会给 15.78——up 侧钉死舍入模式）
+        a = day2.filter(pl.col("asset_id") == "SSE:600000")
+        assert a["limit_up"].unique().to_list() == pytest.approx([15.79], abs=1e-9)
+        assert a["limit_down"].unique().to_list() == pytest.approx([12.92], abs=1e-9)
+        # 17.55 → up 19.305 / down 15.795（HALF_UP → 19.31 / 15.80；
+        # HALF_EVEN 会给 19.30）
+        b = day2.filter(pl.col("asset_id") == "SSE:600519")
+        assert b["limit_up"].unique().to_list() == pytest.approx([19.31], abs=1e-9)
+        assert b["limit_down"].unique().to_list() == pytest.approx([15.80], abs=1e-9)
 
     def test_idempotent_rerun_up_to_date(self, catalog, tmp_path):
         """增量锚：重跑同窗口 → up_to_date，零重复写入。"""

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import polars as pl
@@ -41,6 +41,21 @@ logger = logging.getLogger(__name__)
 
 #: 单命令股数（-4304 安全边际：1m 全月单股 ~5280 行 × 200 股 ≈ 106 万 < 200 万）
 DEFAULT_CODES_PER_COMMAND = 200
+
+_CENT = Decimal("0.01")
+
+
+def round_limit_price(price: Decimal) -> Decimal:
+    """A 股限价取整：四舍五入到分（ROUND_HALF_UP，非银行家舍入）。
+
+    交易所规则：涨跌幅价格 = 前收盘 × (1 ± 幅度)，**四舍五入**至 0.01 元。
+    prev_close 末位为 5 美分时乘积恰落 ``.xx5`` 精确半分边界——
+    ``Decimal.quantize`` 默认 HALF_EVEN 会向下取偶（15.785→15.78），
+    float ``round()`` 受二进制表示扰动，均与交易所语义不符（D1 flake 根因）。
+    管道与测试共用本函数（同源）；乘数必须走 rules 层精确 ``Decimal``
+    （禁止 float 字面量经 ``2 - x`` 之类浮点运算构造——0.8999999999999999 毒化）。
+    """
+    return price.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 def _resolve_symbols(
@@ -84,8 +99,8 @@ def _derive_limit_columns(
       （窗口自带 lookback，见 run_minute_ingest 的 lookback_start）。
     - 涨跌停幅度走 ``MarketCalendarService.price_limit``（主板 ±10%、
       创业板/科创板 ±20%、ST ±5%……规则演进只改 rules 层，本函数不动）。
-    - 价格按 0.01 tick 取整（A 股报价纪律）；首日无 prev_close → NULL
-      （显式缺失，G5 可见，撮合层自行决定拒绝或放行）。
+    - 价格按 0.01 tick **四舍五入**（``round_limit_price``，A 股报价纪律）；
+      首日无 prev_close → NULL（显式缺失，G5 可见，撮合层自行决定拒绝或放行）。
     """
     empty_limit = bars.with_columns(
         pl.lit(None, dtype=pl.Float64).alias("limit_up"),
@@ -135,8 +150,8 @@ def _derive_limit_columns(
             limit_cache[key] = svc.price_limit(_asset(row["asset_id"]), row["_d"])
         lower, upper = limit_cache[key]
         pc_dec = Decimal(str(pc))
-        up.append(float((pc_dec * upper).quantize(Decimal("0.01"))))
-        down.append(float((pc_dec * lower).quantize(Decimal("0.01"))))
+        up.append(float(round_limit_price(pc_dec * upper)))
+        down.append(float(round_limit_price(pc_dec * lower)))
 
     daily = daily.with_columns(
         pl.Series("limit_up", up, dtype=pl.Float64),

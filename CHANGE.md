@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-17] D1：分钟摄取限价预计算舍入 flake 根因收口——`.xx5` 半分边界 × 测试侧浮点毒化乘数（类型: fix / CI 最后一红）
+
+- **执行**：data-engineer（worktree agent-a04e7b2959b0cc5ad）· 依据任务卡 `docs/plans/2026-12-17-d1-limit-rounding-flake.md`（派发上下文：CI run 53f701e 唯一红 + R3-P2D 批本地 10.76 vs 10.75 两例同型——差恰 1 分、方向恒向上）
+- **根因（双侧对照实证，f4b331a 一次性 worktree PYTHONHASHSEED 扫描复现）**：`test_limit_columns_precomputed_from_rules` 期望值用 **float 字面量构造跌停乘数** `Decimal(str(2 - upper))`——`2 - 1.10 = 0.8999999999999999`（二进制浮点减法污染）而管道侧走 rules 层精确 `Decimal("0.90")`。prev_close 末位为 5 美分（mock 价格域内 `.xx5`）时 `pc×0.9` 恰落精确半分 tie：主板恒红（乘数被毒化）、创业板 `2 - 1.20 = 0.8` 浮点干净永不红——与三例观察全部吻合：seed=2 复现 `[22.82] == approx([22.81±0.006])`（pc=25.35→22.815 tie）、CI 15.8 vs 15.79（pc=17.55→15.795 tie）、R3-P2D 10.76 vs 10.75（pc=11.95→10.755 tie）。触发频率 = 主板 4 个日转换 × P(prev_close 末位=5) ≈ 1/3 种子——「时红时绿」由 `hash((code, date))` 进程加盐决定（`_mock_price` 用 str hash，PYTHONHASHSEED 敏感）
+- **次生缺陷（语义，同卡收口）**：两侧原本都用 `quantize` 默认 **ROUND_HALF_EVEN**（银行家舍入）——A 股交易所限价语义是**四舍五入**（`14.35×1.10=15.785` → 正确涨停 15.79，HALF_EVEN 给 15.78）。修复前管道产出的限价在全部 `.xx5` 边界系统性偏离交易所语义 1 分
+- **修复**（`python/cquant/datahub/pipelines/minute_ingest.py` +25/-7）：新增 `round_limit_price()`——`Decimal.quantize(Decimal("0.01"), ROUND_HALF_UP)` 显式四舍五入，管道侧 `_derive_limit_columns` 两处 append 改走该函数；docstring 钉死「乘数必须 rules 层精确 Decimal，禁止 float 字面量经 `2 - x` 构造」纪律。rules 层阈值零触碰（约束遵守）
+- **测试同源化**（`python/tests/unit/test_minute_ingest.py` +83/-14）：①既有端到端断言的期望乘数改从 `_SVC.price_limit(asset, d)` 取（R0-G1 唯一语义源，精确 Decimal），舍入共用 `round_limit_price`——拔除毒化源；②新增 `.xx5` 边界专测 `test_limit_rounding_half_up_at_cent_boundary`：确定性构造（不经 mock hash）prev_close 14.35/17.55 两资产，断言 15.79/12.92 与 19.31/15.80——up 侧值（HALF_EVEN 会给 15.78/19.30）钉死舍入模式，另断言首日 limit 显式 NULL（G5）
+- **flake 纪律验证**：修复前 f4b331a 一次性 worktree 扫描 seed 0-11 → seed=2 红（签名同 CI）；修复后同 12 种子全绿 + 扩面 32 种子（13…32749）全文件 14/14 全绿（`[100%]` 零 F，进程级 hash 重加盐每轮生效）
+- **全量 + 双门禁**：全量 unit 0 红（终态代码，ps 错峰）；ruff（CI 口径 `python/cquant` + 改动文件）All checks passed；mypy（Q1 钉版）通过
+- **CI 预期**：本卡合并后 Unit 步骤全绿——D1 是 R3-P2D 合并后 CI 唯一残余红，其根因（测试侧毒化乘数）已被同源化消灭，且边界专测在任意 hash 种子下确定性锁定 ROUND_HALF_UP 契约
+- **关联**：R3-P2D（其全量验证时上抛本 flake，本卡是其建议立案的收口）· R0-G1（rules 层唯一语义源——期望值构造也必须走 rules 层，本卡是该原则在测试侧的补全）· T1-A（minute_ingest 原始批次）
+
+---
+
 ## [2026-12-17] R3-P2D：CI-only dict/filter 等价分歧定位——polars 线程池 × chunk 布局 × 浮点规约 ulp 漂移（类型: fix / 平台一致性）
 
 - **执行**：backtest-engineer（worktree agent-a0954662a35ba402f）· 依据任务卡 `docs/plans/2026-12-17-r3p2d-linux-path-divergence.md`（派发上下文：R3-P2 新等价闸门自 bc5f1e1 起四 run 稳定 8 红、本地恒绿——CI 全绿最后一层）

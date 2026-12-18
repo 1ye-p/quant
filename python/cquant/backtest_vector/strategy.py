@@ -66,6 +66,31 @@ class Strategy(ABC):
     # callers that build a StrategyContext without the precompute.
     uses_features_by_date: bool = False
 
+    # R3-P3: declare that ``generate_signals`` can consume a run-level
+    # price indicator precompute (built once over the engine's window +
+    # warmup price frame, handed in via ``ctx.extra``) instead of
+    # recomputing rolling/dynamic-window indicators per rebalance day.
+    # The engine calls :meth:`build_price_precompute` once per run only
+    # when the strategy opts in; opting-in strategies MUST keep the
+    # per-day recompute as the fallback for standalone callers (and MUST
+    # gate the artifact on a config fingerprint so a mismatched precompute
+    # fails loud instead of silently reading wrong values).
+    uses_price_precompute: bool = False
+
+    def build_price_precompute(self, prices: pl.DataFrame) -> dict | None:
+        """Build the run-level precompute artifacts ONCE per engine run.
+
+        *prices* is the run-level frame (backtest window + warmup) that
+        every per-day ``ctx.prices`` is a row subset of. Returns a dict of
+        artifacts merged into ``ctx.extra`` for the strategy's own
+        ``generate_signals`` consumption, or None to keep the per-day
+        recompute path. Default: None (strategy does not opt in).
+
+        The base implementation never runs — ``uses_price_precompute`` is
+        the gate; subclasses that set the flag must override this.
+        """
+        return None
+
     @property
     @abstractmethod
     def strategy_id(self) -> str:

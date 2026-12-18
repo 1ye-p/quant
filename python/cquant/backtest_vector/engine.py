@@ -681,6 +681,7 @@ class VectorBacktestEngine:
         ctx_dates: pl.Series,
         day_ctx: DayCtxCache | None = None,
         features_ctx: FeaturesCtxCache | None = None,
+        price_ctx: dict | None = None,
     ) -> tuple[StrategyContext, pl.DataFrame]:
         """Build the rebalance-day StrategyContext and generate signals.
 
@@ -786,10 +787,33 @@ class VectorBacktestEngine:
             features_by_date=(
                 features_ctx.by_date if features_ctx is not None else None
             ),
-            extra=spec.extra,
+            # R3-P3: run-level price precompute artifacts (opt-in strategies
+            # only; None keeps the legacy per-day recompute). Merged into a
+            # fresh dict per day — never mutated onto spec.extra, which WF
+            # fold specs share by reference (a stale artifact from a previous
+            # fold window would read wrong values silently).
+            extra=(
+                {**spec.extra, **price_ctx} if price_ctx is not None
+                else spec.extra
+            ),
         )
         signals = spec.strategy.generate_signals(ctx)
         return ctx, signals
+
+    def _build_price_ctx(
+        self, spec: BacktestSpec, prices: pl.DataFrame,
+    ) -> dict | None:
+        """R3-P3: one-shot run-level price precompute for opt-in strategies.
+
+        Built once per run over the window + warmup frame (a super-frame of
+        every per-day ``ctx.prices`` the day loop will hand out) right after
+        the frame is finalized; ``None`` for non-opting strategies (zero
+        cost) and when the strategy declines (e.g. missing OHLCV — the
+        legacy path then warns and returns no signals, same as before).
+        """
+        if not getattr(spec.strategy, "uses_price_precompute", False):
+            return None
+        return spec.strategy.build_price_precompute(prices)
 
     def _run_impl(
         self,
@@ -930,6 +954,11 @@ class VectorBacktestEngine:
             and getattr(spec.strategy, "uses_features_by_date", False)
             else None
         )
+        # R3-P3: run-level price indicator precompute for opt-in strategies
+        # (BreakoutPullback: replaces the O(rows-so-far) per-rebalance-day
+        # recompute with per-day reads over a frame materialized once —
+        # bit-identical, gated by test_breakout_precompute_equivalence.py).
+        price_ctx = self._build_price_ctx(spec, prices)
 
         # P5 staged progress: data is loaded, entering the signal/fill loop.
         _emit_stage(spec, "signals")
@@ -947,7 +976,7 @@ class VectorBacktestEngine:
 
                 _ctx, signals = self._generate_day_signals(
                     spec, prices, td, ctx_dates, day_ctx=day_ctx,
-                    features_ctx=features_ctx,
+                    features_ctx=features_ctx, price_ctx=price_ctx,
                 )
                 # B2 read-after-clear capture: snapshot the strategy's optional
                 # last_score_detail / missing_factors IMMEDIATELY after the

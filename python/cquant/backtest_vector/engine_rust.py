@@ -357,6 +357,10 @@ def try_rust_engine(
         and getattr(spec.strategy, "uses_features_by_date", False)
         else None
     )
+    # R3-P3: run-level price indicator precompute for opt-in strategies —
+    # same helper / same contract as the Python oracle path (this frame here
+    # is finalized: window + warmup + prev_close rechunk above).
+    price_ctx = engine._build_price_ctx(spec, prices)
 
     # --- signal precompute (per rebalance day, state-free) ---
     _emit_stage(spec, "signals")
@@ -370,7 +374,8 @@ def try_rust_engine(
 
     for td in rebalance_days:
         _ctx, signals = engine._generate_day_signals(
-            spec, prices, td, ctx_dates, day_ctx=day_ctx, features_ctx=features_ctx
+            spec, prices, td, ctx_dates, day_ctx=day_ctx, features_ctx=features_ctx,
+            price_ctx=price_ctx,
         )
         # B2 read-after-clear capture (verbatim oracle block)
         detail = getattr(spec.strategy, "last_score_detail", None)

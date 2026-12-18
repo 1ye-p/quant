@@ -5,6 +5,23 @@
 
 ---
 
+## [2026-12-18] R3-P5：signal_details 物化批量化——B2 明细逐行 Python → Polars 向量化 + Arrow 批量（类型: perf / MF 全链最后大瓶颈）
+
+- **执行**：backtest-engineer（worktree agent-a7414032fb8a459c8，基线 main `6f0f6c2`）· 依据任务卡 `docs/plans/2026-12-18-r3p5-signal-details-batch.md`（派发上下文：R3-P2 上报①——`_persist_signal_details` 54s = MF 5000×500 真实装配 wall 的 94%；P0 Arrow 批量只覆盖 signals/fills/positions 三大表，B2 明细未受益）
+- **根因**：`_signal_detail_rows` 对每个调仓日的**全截面**（5000 资产 × 72 日 = 360K 行）做 `iter_rows(named=True)` 逐行 Python 物化——每行建 classified dict + 逐因子 float 取值 + dict 构造，而每日实际落库 ≤ 4×top_n=200 行（全 run 14,400 行）；98%+ 的逐行工作在给「保留集选取」喂料，纯 Python 热路径
+- **改造**（`python/cquant/backtest_vector/run.py` +213/-74）：`_signal_detail_rows` 逐行构造 → `_signal_detail_frame` Polars 向量化（membership is_in 分类 → 候选 rank 稳定收纳 `sort(nulls_last=True, maintain_order=True)` → 保留集 concat → 权重 join fill_null(0.0) → asset_id 排序 + cap 击穿 (prio,rank) 裁剪），落盘单 frame 走 P0 `Catalog.upsert` DataFrame→Arrow 批量通道；`_signal_detail_rows` 保留为 tuple 兼容视图（测试/直查消费，单一事实源不分裂）；列集提为模块级 `_SIGNAL_DETAIL_COLUMNS` 单一事实源（原 upsert 内联清单）
+- **等价纪律（只动物理通道不动语义）**：D2-A `4×top_n/日` 截断与 S30 tie 行序逐位保持——①重复 asset_id 收敛复刻旧 classified **dict 语义**（值取末次、序取首见，`group_by(maintain_order=True)` + `sort_by(pos).last()`）；②候选 tie/NULL rank 稳定序 = 旧 `sorted(key=(rank is None, rank or 0))`；③cap 击穿裁剪序 = 旧 `(prio, rank None-last)` 稳定 sort；④**factor_scores_json 保持 Python `json.dumps`**（仅对保留行 ~200/日）——实测 Polars f64→Utf8 与 json repr 有 3 类分歧（`1e-05` vs `0.00001`、指数补零 `1e-07` vs `1e-7`、`Infinity` vs `inf`），向量化字符串构造被显式红线禁止（docstring 钉死 + 专测锚定）；⑤trade_date 走 `str(td)`+Utf8→DATE 隐转（旧 tuple 参数路径与 P0 fills 批量路径同通道）
+- **G5 强化**：NULL asset_id 旧路径在 `sorted(keep)` 崩溃（→ signals_persisted=false），新路径显式 `ValueError` 同样可见失败，杜绝静默写 NULL 键行
+- **性能**：MF 5000×500 det harness（真实装配，rust 强制）`persist::_persist_signal_details` **57.78s → 0.71s（-98.8%**，≤5s 目标 7× 超额）；run wall **70.05s → 13.47s（-81%）**；其余 persist 段零扰动（fills 0.13/0.12s、positions 0.33/0.32s 等，A/B digest JSON 可查）
+- **row-for-row 等价证据**：①A/B 真实装配双跑（改造前后各一次 MF 5000×500 全链）——`gold_bt_signal_details` 14,400 行，排除 run_id 后内容序 sha256 digest **逐位一致**（`b76a036765c1df99…` 两侧同值），parquet 复核 `score/prev_weight/new_weight` **浮点位级（uint64 view）相同**、JSON 字符串列全等（证据 `artifacts/benchmarks/r3p5_ab/{pre,post}/`）；②新等价闸门 `python/tests/unit/test_signal_details_batch_equivalence.py`（+494 行，11 用例）：200 种子 fuzz oracle（旧逐行逻辑测试内冻结复刻，P0 模式）逐行逐值含行序 + 截断语义专项（>4×top_n 超额截面击穿裁剪集逐位一致、rank 平列稳定收纳、重复 asset_id dict 语义）+ JSON 格式红线（`1e-05`/`NaN`/`Infinity` 逐字符）+ 落库对照（frame Arrow 批量 vs 旧 tuple executemany 表内容逐行一致）+ 通道闸门（必须单 DataFrame 进批量）+ NULL asset_id 可见失败
+- **已知良性差异（非本卡回归）**：物理写入序（rowid）改变——P0 批量通道 `_upsert_arrow` 的 `unique()` 无 maintain_order 的既有属性（fills 自 P0 同源），任何 ORDER BY 读数一致；如需物理序一致可由 datahub 域在 unique 加 maintain_order（本卡 owned_files 不含 backend，未越域改）
+- **canonical det 门禁**：StaticTopN 口径四门禁（run wall / signal_ctx / rust_kernel / persist）全 PASS（5000×500 wall 6.44s vs 基线 8.46s；persist +0.4%/-3.6% 阈内）；canonical 基线文件未动；MF 段前后对照 JSON 留 `artifacts/benchmarks/`（`2026-12-18_r3p5_baseline_pre.json` + A/B digest）为重录留痕
+- **全量 + 双门禁**：全量 unit **2835 passed / 0 failed**（CI 同口径含 coverage：68.19% ≥ 50% 门禁绿，`PYTEST_EXIT=0` 无管道污染退出码）；parity 23 passed + 6 xfailed；ruff `python/cquant` All checks passed；mypy 391 文件 0 issues；rust 子模块零改动
+- **CI 预期**：CI 全绿态保持——本卡未动撮合/成本/引擎语义（纯持久化输出通道），D1 后唯一风险面（全量回归）已本地三绿实证
+- **关联**：R3-P0（Arrow 批量通道与本卡同款等价纪律）· R3-P2（上报本瓶颈）· B2（gold_bt_signal_details 原始批次）· D2-A（截断语义冻结）· S30（tie 确定性标准）
+
+---
+
 ## [2026-12-17] D1：分钟摄取限价预计算舍入 flake 根因收口——`.xx5` 半分边界 × 测试侧浮点毒化乘数（类型: fix / CI 最后一红）
 
 - **执行**：data-engineer（worktree agent-a04e7b2959b0cc5ad）· 依据任务卡 `docs/plans/2026-12-17-d1-limit-rounding-flake.md`（派发上下文：CI run 53f701e 唯一红 + R3-P2D 批本地 10.76 vs 10.75 两例同型——差恰 1 分、方向恒向上）

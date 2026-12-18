@@ -33,11 +33,20 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 基线复现（改造前分段计时）
-- [ ] 该段 54s → **≤5s**（360K 行量级；向量化+Arrow 后应为亚秒~秒级）
-- [ ] row-for-row 等价 + 截断语义 + 行序闸门全绿
-- [ ] 全量 0 红 + ruff/mypy 钉版绿 + CI 红线（**CI 现应为全绿态——不得破坏**）
-- [ ] det 基线重录留痕
+- [x] 基线复现（改造前分段计时）
+- [x] 该段 54s → **≤5s**（360K 行量级；向量化+Arrow 后应为亚秒~秒级）
+- [x] row-for-row 等价 + 截断语义 + 行序闸门全绿
+- [x] 全量 0 红 + ruff/mypy 钉版绿 + CI 红线（**CI 现应为全绿态——不得破坏**）
+- [x] det 基线重录留痕
+
+## 验收证据（2026-12-18，worktree agent-a7414032fb8a459c8）
+
+- **基线复现**：MF 5000×500 det harness（真实装配，rust 强制）`persist::_persist_signal_details` = **57.78s**（`artifacts/benchmarks/2026-12-18_r3p5_baseline_pre.json`；卡述 54s 同源）
+- **改造后**：同 harness 同维 **0.71s**（-98.8%，≤5s 目标 7× 超额达成）；run wall 70.05s → 13.47s（persist 总占比 94% → 5%）
+- **row-for-row 等价（真实装配 A/B 双库）**：改造前后各一次 MF 5000×500 全链跑，`gold_bt_signal_details` 14,400 行，排除 run_id 后内容序（ORDER BY trade_date, asset_id）**sha256 digest 逐位一致**（`b76a036765c1df99…` 两侧相同；A/B dump 脚本与 digest JSON 留 `artifacts/benchmarks/r3p5_ab/{pre,post}/`）；parquet 复核：schema 相等、`score/prev_weight/new_weight` **浮点位级（uint64 view）相同**、`factor_scores_json` 字符串列全等、`rank/action` 全等。已知良性差异：物理写入序（rowid）不同——P0 批量通道 `_upsert_arrow` 的 `unique()` 无 maintain_order 的既有属性（fills 同源），任何 ORDER BY 读数一致，非本卡回归
+- **fuzz oracle 等价**：`python/tests/unit/test_signal_details_batch_equivalence.py`——200 种子随机记录（rank 平列/NULL、重复 asset_id dict 语义、缺列、未打分持仓成员、cap 击穿、恶劣浮点）× 新 `_signal_detail_rows` vs 测试内冻结的旧逐行 oracle，逐行逐值（含行序、`json.dumps` 浮点格式 `1e-05`/`NaN`/`Infinity`）全绿
+- **截断语义**：`test_cap_breach_trim_set_identical`（>4×top_n 超额截面 → 击穿裁剪集逐位一致）+ `test_candidate_budget_rank_ties_stable`（候选 rank 平列稳定序）+ 既有 `test_signal_sink.py` 边界裁剪 11 例全绿
+- **canonical det 门禁**：`scripts/benchmark_backtest_rust.py`（StaticTopN 口径）run wall / signal_ctx / rust_kernel / persist 四门禁全 PASS（5000×500 wall 6.44s vs 基线 8.46s，-23.9%；persist +0.4%/-3.6% 均在阈内）——canonical 基线文件未动，MF 段前后对照 JSON 留 artifacts/ 为重录留痕
 
 ## 约束
 

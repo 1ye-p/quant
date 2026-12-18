@@ -214,6 +214,14 @@ _GOLD_FILLS_COLUMNS: tuple[tuple[str, str], ...] = (
     ("raw_close", "DOUBLE"),
 )
 
+# B2 gold_bt_signal_details 列清单（单一事实源）：_persist_signal_details 的
+# 写入列集与 sql/duckdb/gold.sql 的 DDL 以此为准（列集自 R3-P5 起派生自本
+# 常量——此前为 upsert 调用内联清单）。
+_SIGNAL_DETAIL_COLUMNS: tuple[str, ...] = (
+    "run_id", "trade_date", "asset_id", "score", "rank",
+    "action", "prev_weight", "new_weight", "factor_scores_json",
+)
+
 # 已完成 gold_fills 自迁移的库（db_path 为 key；id(catalog) 在测试间会被
 # GC 复用，按地址缓存会跳过新库的迁移）。
 _fills_schema_ensured_for: set[str] = set()
@@ -2251,6 +2259,14 @@ class BacktestRunner:
         sets; boundary trim (D2-A) keeps holdings + exits + top candidates
         by rank with a hard ``4 x top_n`` rows-per-day cap.
 
+        R3-P5: per-record classification/trim is vectorised (Polars) and the
+        write goes through the R3-P0 Arrow batch upsert — one frame for the
+        whole run instead of per-row tuple executemany. Written rows are
+        row-for-row identical to the former per-row Python build (order,
+        truncation set, factor JSON formatting included); gated by
+        test_signal_details_batch_equivalence (fuzz oracle vs the legacy
+        per-row logic) + A/B full-assembly digests.
+
         Missing factors (merged daily snapshots from the engine) are stamped
         into the run's tags as ``signals_missing_factors`` (JSON list); the
         key is omitted when nothing is missing.
@@ -2261,20 +2277,22 @@ class BacktestRunner:
         try:
             records = getattr(result, "signal_details", None) or []
             top_n = max(int(getattr(spec, "top_n", 10) or 10), 1)
-            rows: list[tuple] = []
+            frames: list[pl.DataFrame] = []
             for rec in records:
-                rows.extend(self._signal_detail_rows(rec, run_id, top_n))
-            if rows:
+                frame = self._signal_detail_frame(rec, run_id, top_n)
+                if frame is not None:
+                    frames.append(frame)
+            if frames:
+                merged = frames[0] if len(frames) == 1 else pl.concat(frames)
                 self._catalog.upsert(
                     "gold_bt_signal_details",
-                    ["run_id", "trade_date", "asset_id", "score", "rank",
-                     "action", "prev_weight", "new_weight", "factor_scores_json"],
-                    rows,
+                    list(_SIGNAL_DETAIL_COLUMNS),
+                    merged,
                     ["run_id", "trade_date", "asset_id"],
                 )
                 logger.info(
                     "Persisted %d signal detail rows to gold_bt_signal_details",
-                    len(rows),
+                    merged.height,
                 )
             missing = sorted(set(getattr(result, "missing_factors", None) or []))
             if missing:
@@ -2289,8 +2307,13 @@ class BacktestRunner:
             self._mark_persist_failure(run_id, exc, "signals_persisted", "signals_error")
 
     @staticmethod
-    def _signal_detail_rows(rec: dict, run_id: str, top_n: int) -> list[tuple]:
-        """Classify one rebalance record into gold_bt_signal_details rows.
+    def _signal_detail_frame(
+        rec: dict, run_id: str, top_n: int,
+    ) -> pl.DataFrame | None:
+        """Vectorised classification of one rebalance record (R3-P5).
+
+        Semantics contract — bit-for-bit the legacy per-row build
+        (``_signal_detail_rows`` oracle in test_signal_details_batch_equivalence):
 
         Actions (detail asset set vs prev/new holding sets):
         - enter: in new holdings, not in prev
@@ -2301,86 +2324,193 @@ class BacktestRunner:
 
         Boundary trim (D2-A): keep the full holding set + the day's exits +
         the best-ranked candidates, with a hard cap of 4 x top_n rows.
+        Candidates beyond the budget are dropped best-rank-first-kept; ties
+        and NULL ranks resolve in cross-section row order (stable sort).
+        On cap breach (holdings + exits alone exceed 4 x top_n) rows are
+        trimmed exits/holds first, then by rank — never a blind head slice.
+
+        Duplicate asset_id rows collapse to the LAST occurrence's values at
+        the FIRST occurrence's position (Python dict semantics of the legacy
+        ``classified`` build). NULL asset_id raises (the legacy path crashed
+        downstream on ``sorted(keep)`` — surfaced as signals_persisted=false;
+        here the failure is raised explicitly instead of ever writing
+        NULL-keyed rows).
+
+        ``factor_scores_json`` stays Python ``json.dumps`` over the kept
+        rows only (NOT a Polars string build): json's float repr
+        (``1e-05`` / ``Infinity``) differs from Polars' cast formatting
+        (``0.00001`` / ``inf``) — formatting parity is part of the gate.
         """
         detail = rec.get("detail")
         if detail is None or (hasattr(detail, "is_empty") and detail.is_empty()):
-            return []
+            return None
 
         td = rec.get("trade_date")
         prev: dict[str, float] = rec.get("prev_weights") or {}
         new: dict[str, float] = rec.get("new_weights") or {}
         cap = 4 * top_n
-
         weight_cols = [c for c in detail.columns if c.startswith("_w_")]
-        classified: dict[str, dict] = {}
-        for row in detail.iter_rows(named=True):
-            aid = row["asset_id"]
-            if aid in new:
-                action = "enter" if aid not in prev else "hold"
-            elif aid in prev:
-                action = "exit"
-            else:
-                action = "candidate"
-            classified[aid] = {
-                "score": None if row.get("score") is None else float(row["score"]),
-                "rank": None if row.get("rank") is None else int(row["rank"]),
-                "action": action,
-                "factor_scores": {
-                    c[len("_w_"):]: None if row[c] is None else float(row[c])
-                    for c in weight_cols
-                },
-            }
 
-        # holdings (enter+hold) + the day's exits
-        keep = set(new.keys()) | (set(prev.keys()) - set(new.keys()))
-        # candidates best-rank first, fitted into the remaining budget
-        budget = max(cap - len(keep), 0)
-        candidates = sorted(
-            (a for a, r in classified.items() if r["action"] == "candidate"),
-            key=lambda a: (classified[a]["rank"] is None, classified[a]["rank"] or 0),
+        if detail["asset_id"].null_count():
+            raise ValueError(
+                f"signal-detail cross-section for {td} contains NULL asset_id "
+                "rows; refusing to persist malformed detail"
+            )
+
+        # Normalise consumed columns: absent score/rank → NULL (legacy
+        # iter_rows ``.get`` semantics); factor parts coerced to Float64
+        # (legacy ``float()``).
+        det = detail.select(
+            pl.col("asset_id").cast(pl.Utf8),
+            (pl.col("score").cast(pl.Float64) if "score" in detail.columns
+             else pl.lit(None, dtype=pl.Float64).alias("score")),
+            (pl.col("rank").cast(pl.Int64) if "rank" in detail.columns
+             else pl.lit(None, dtype=pl.Int64).alias("rank")),
+            *[pl.col(c).cast(pl.Float64) for c in weight_cols],
         )
-        keep.update(candidates[:budget])
+        if det["asset_id"].is_duplicated().any():
+            det = (
+                det.with_row_index("__pos")
+                .group_by("asset_id", maintain_order=True)
+                .agg(pl.exclude("asset_id", "__pos").sort_by("__pos").last())
+            )
+        det_ids = set(det["asset_id"].to_list())
 
-        rows: list[tuple] = []
-        for aid in sorted(keep):
-            info = classified.get(aid)
-            if info is not None:
-                score, rank, action = info["score"], info["rank"], info["action"]
-                factor_json = json.dumps(info["factor_scores"])
+        prev_keys = list(prev.keys())
+        new_keys = list(new.keys())
+        keep_ids = set(new_keys) | (set(prev_keys) - set(new_keys))
+        budget = max(cap - len(keep_ids), 0)
+
+        det = det.with_columns(
+            pl.when(pl.col("asset_id").is_in(new_keys) & ~pl.col("asset_id").is_in(prev_keys))
+            .then(pl.lit("enter"))
+            .when(pl.col("asset_id").is_in(new_keys))
+            .then(pl.lit("hold"))
+            .when(pl.col("asset_id").is_in(prev_keys))
+            .then(pl.lit("exit"))
+            .otherwise(pl.lit("candidate"))
+            .alias("__action")
+        )
+        held = det.filter(pl.col("__action") != "candidate")
+        candidates = (
+            det.filter(pl.col("__action") == "candidate")
+            # best rank first, NULLs last, stable in cross-section order —
+            # the legacy ``sorted(key=(rank is None, rank or 0))`` over the
+            # classified dict's insertion order
+            .sort("rank", nulls_last=True, maintain_order=True)
+            .head(budget)
+        )
+        scored = pl.concat([held, candidates])
+
+        names = [c[len("_w_"):] for c in weight_cols]
+        if names:
+            part_lists = [scored[c].to_list() for c in weight_cols]
+            factor_json = [
+                json.dumps(dict(zip(names, vals))) for vals in zip(*part_lists)
+            ]
+        else:
+            factor_json = ["{}"] * scored.height
+        scored = scored.select(
+            pl.col("asset_id"), pl.col("score"), pl.col("rank"),
+            pl.col("__action"), pl.Series(
+                "factor_scores_json", factor_json, dtype=pl.Utf8),
+        )
+
+        # unscored keep-members (in prev/new holdings but not in the day's
+        # cross-section): exit when held-and-dropped, else enter/hold by
+        # membership — NULL score/rank/factor json
+        unscored_rows = []
+        for aid in sorted(keep_ids - det_ids):
+            if aid in prev and aid not in new:
+                action = "exit"
+            elif aid in prev:
+                action = "hold"
             else:
-                # unscored keep-member (not in the day's cross-section):
-                # exit when held-and-dropped, else enter/hold by membership
-                score, rank, factor_json = None, None, None
-                if aid in prev and aid not in new:
-                    action = "exit"
-                elif aid in prev:
-                    action = "hold"
-                else:
-                    action = "enter"
-            rows.append((
-                run_id,
-                str(td),
-                aid,
-                score,
-                rank,
-                action,
-                float(prev.get(aid, 0.0)),
-                float(new.get(aid, 0.0)),
-                factor_json,
-            ))
-        if len(rows) > cap:
+                action = "enter"
+            unscored_rows.append((aid, action))
+        if unscored_rows:
+            unscored = pl.DataFrame(
+                {
+                    "asset_id": [a for a, _ in unscored_rows],
+                    "score": [None] * len(unscored_rows),
+                    "rank": [None] * len(unscored_rows),
+                    "__action": [t for _, t in unscored_rows],
+                    "factor_scores_json": [None] * len(unscored_rows),
+                },
+                schema={
+                    "asset_id": pl.Utf8, "score": pl.Float64, "rank": pl.Int64,
+                    "__action": pl.Utf8, "factor_scores_json": pl.Utf8,
+                },
+            )
+            kept = pl.concat([scored, unscored])
+        else:
+            kept = scored
+
+        # prev/new weights, missing → 0.0 (legacy ``float(d.get(aid, 0.0))``);
+        # values are float()-coerced at frame build (a None weight raises,
+        # same visible failure as the legacy per-row float(None))
+        pw = pl.DataFrame(
+            {"asset_id": prev_keys, "prev_weight": [float(w) for w in prev.values()]},
+            schema={"asset_id": pl.Utf8, "prev_weight": pl.Float64},
+        )
+        nw = pl.DataFrame(
+            {"asset_id": new_keys, "new_weight": [float(w) for w in new.values()]},
+            schema={"asset_id": pl.Utf8, "new_weight": pl.Float64},
+        )
+        kept = (
+            kept.join(pw, on="asset_id", how="left")
+            .join(nw, on="asset_id", how="left")
+            .with_columns(
+                pl.col("prev_weight").fill_null(0.0),
+                pl.col("new_weight").fill_null(0.0),
+            )
+        )
+
+        # legacy row order: ``sorted(keep)`` — asset_id ascending per record
+        kept = kept.sort("asset_id")
+        if kept.height > cap:
             logger.warning(
                 "signal-detail cap breached (%d > %d) — trimming (exits first, "
                 "then rank); check sizer/max_positions overrides vs top_n",
-                len(rows), cap,
+                kept.height, cap,
             )
             # Rows arrive in asset_id order; a blind [:cap] slice would keep
             # alphabetically-first assets and could drop exit rows that
             # document a position close. Prioritize exits/holds, then rank.
-            _prio = {"exit": 0, "hold": 1, "enter": 2}
-            rows = sorted(rows, key=lambda r: (_prio.get(r[5], 3), r[4] is None, r[4] or 0))
-            rows = rows[:cap]
-        return rows
+            kept = (
+                kept.with_columns(
+                    pl.when(pl.col("__action") == "exit").then(pl.lit(0, dtype=pl.Int8))
+                    .when(pl.col("__action") == "hold").then(pl.lit(1, dtype=pl.Int8))
+                    .when(pl.col("__action") == "enter").then(pl.lit(2, dtype=pl.Int8))
+                    .otherwise(pl.lit(3, dtype=pl.Int8))
+                    .alias("__prio")
+                )
+                .sort(["__prio", "rank"], nulls_last=True, maintain_order=True)
+                .head(cap)
+                .drop("__prio")
+            )
+
+        # trade_date 走 ``str(td)`` + Utf8 → DuckDB DATE 隐转（与旧 tuple
+        # 参数路径及 R3-P0 fills 批量路径同通道；tuple API 逐值=旧实现）
+        return kept.select(
+            pl.lit(run_id, dtype=pl.Utf8).alias("run_id"),
+            pl.lit(str(td), dtype=pl.Utf8).alias("trade_date"),
+            pl.col("asset_id"), pl.col("score"), pl.col("rank"),
+            pl.col("__action").alias("action"),
+            pl.col("prev_weight"), pl.col("new_weight"),
+            pl.col("factor_scores_json"),
+        )
+
+    @staticmethod
+    def _signal_detail_rows(rec: dict, run_id: str, top_n: int) -> list[tuple]:
+        """Legacy tuple view of ``_signal_detail_frame`` (R3-P5 compat).
+
+        The persist path writes the frame via the Arrow batch upsert; this
+        tuple API is kept for direct consumers (tests, ad-hoc inspection)
+        with identical row order/values.
+        """
+        frame = BacktestRunner._signal_detail_frame(rec, run_id, top_n)
+        return [] if frame is None else list(frame.iter_rows())
 
     def _stamp_run_tags(self, run_id: str, updates: dict) -> None:
         """Merge ``updates`` into the run's tags (JSON dict) column.

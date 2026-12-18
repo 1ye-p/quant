@@ -43,11 +43,11 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 子进程 `Catalog.query` 后无 `cquant.api_server` 于 sys.modules（守卫测试锁死）
-- [ ] `/metrics` 端点输出 before/after 一致（观测数据不丢）
-- [ ] combo e2e 邻域绿（钉制保留）
-- [ ] 全量 + ruff/mypy 钉版绿；CI 全绿态保持
-- [ ] dotenv lazy 化的评估结论（做或不做+理由）
+- [x] 子进程 `Catalog.query` 后无 `cquant.api_server` 于 sys.modules（守卫测试锁死：`python/tests/unit/test_catalog_observation_isolation.py` 3 用例——子进程 tripwire + in-process 快照 + re-export 同一对象恒等）
+- [x] `/metrics` 端点输出 before/after 一致（探针固定观测 query/execute×3 值，duckdb 序列 + 全 metric 名集 diff 全等，仅 `_created` 进程时间戳天然差异；`/tmp/a1_probe/{before,after}.txt`）
+- [x] combo e2e 邻域绿（钉制保留——`test_combo_e2e.py:103` `CQUANT_RUST_ENGINE=""` 未触碰）
+- [x] 全量 + ruff/mypy 钉版绿；CI 全绿态保持——CI 同口径全量 **2878 collected / 0 failed**（lastfailed 空 + coverage gate 68.20% ≥ 50% 达标）；ruff `python/cquant` + 新测试 All checks passed；mypy 终态 392 文件 0 issues；combo e2e 3 passed（钉制用例 `test_engine_dispatch_pinned_to_python_oracle` 在内）
+- [x] dotenv lazy 化的评估结论：**不做**（本卡最小处置）——`deps.py:62` `JOB_SEMAPHORE` 模块级读 `.env` 可配的 `CQUANT_MAX_CONCURRENT_JOBS`，经 app.py 模块级 route imports（位于 `load_dotenv()` 之后）初始化；任何延后摆放都静默切断该配置线（G4 接线断）。A1 后数据层→api_server 注入向量已在根上关闭；残余向量（API 测试自身导入）由 conftest Q1（CQUANT_API_KEY=""）+ combo 钉制覆盖。彻底收敛需「轻量 `api_server/__init__` + 显式 env bootstrap + JOB_SEMAPHORE 懒化」整备，另立卡
 
 ## 约束
 

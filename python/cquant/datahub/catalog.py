@@ -99,26 +99,20 @@ def _self_heal_wal(db_path: Path) -> bool:
 def _observe_duckdb(operation: str) -> Iterator[None]:
     """Observe a DuckDB operation's latency into the Prometheus histogram.
 
-    Best-effort: if ``prometheus_client`` or the metrics module is unavailable,
-    or the histogram is disabled, this is a transparent no-op. Lives here in
-    ``catalog.py`` (rather than the metrics route) to avoid importing the API
-    layer from the data layer.
+    Thin lazy delegate to :mod:`cquant.datahub.observation` — the neutral,
+    API-free home of the DuckDB histogram since A1 (2026-12-18). The import
+    stays inside the context manager so merely importing ``catalog`` does
+    not pull ``prometheus_client``; before A1 this lazily imported
+    ``cquant.api_server.routes.metrics`` here, which meant one
+    ``Catalog.query`` assembled the whole FastAPI app (plus its
+    module-level ``load_dotenv()`` side effects) — the R3-P2H flake class.
+    Guarded by ``test_catalog_observation_isolation.py`` (subprocess
+    tripwire: no ``cquant.api_server`` in ``sys.modules`` after a query).
     """
-    start = time.perf_counter()
-    try:
-        yield
-    finally:
-        try:
-            from cquant.api_server.routes.metrics import (
-                duckdb_query_duration_seconds,
-            )
+    from cquant.datahub.observation import observe_duckdb
 
-            if duckdb_query_duration_seconds is not None:
-                duckdb_query_duration_seconds.labels(operation=operation).observe(
-                    time.perf_counter() - start
-                )
-        except Exception:  # pragma: no cover — metrics are best-effort
-            pass
+    with observe_duckdb(operation):
+        yield
 
 
 def _try_alter_add_column(backend, stmt: str, exc: Exception) -> bool:

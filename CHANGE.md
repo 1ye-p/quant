@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-18] A1：catalog 观测与 api_server 解耦——DuckDB histogram 下沉中立模块，数据层查询不再拉起 FastAPI 进程引导（类型: 架构修复 / R3-P2H flake 温床根治）
+
+- **执行**：platform-engineer（worktree agent-a47a9570c997184eb，基线 main `10b40a5`）· 依据任务卡 `docs/plans/2026-12-18-a1-catalog-observation-decoupling.md`（派发上下文：R3-P2H 上报①——combo flake 根因链的上游断层）
+- **根因（已实证因果链）**：`Catalog.query` → `_observe_duckdb` 懒加载 `cquant.api_server.routes.metrics` → 包 `__init__` → `app.py` **模块级副作用**（FastAPI 全装配 + 代理环境变量清除 + `load_dotenv()` 上扫注入仓根 `.env` 的 `CQUANT_RUST_ENGINE=1` 等）——依赖倒置：数据层一次查询拉起整个 API 层进程引导，「引擎选择随测试序漂移」类 flake 的系统性温床（combo e2e 实际炸过；worktree 嵌套场景还会上扫主仓 `.env`）
+- **改造**（观测语义零变化，只动归属）：①新增 `python/cquant/datahub/observation.py`——中立观测模块（仅 stdlib + prometheus_client，零 cquant.api_server 依赖），构造并持有 `duckdb_query_duration_seconds` histogram（名称/label/buckets 位级同迁移前），提供 `observe_duckdb()` contextmanager（prometheus 缺席=透明 no-op，沿用原降级契约）；②`catalog.py` `_observe_duckdb` 改薄委托（懒导入保持 catalog 导入面零 prometheus 依赖；顺带修正：首次观测不再把懒导入耗时计入被观测时长——旧实现 import 在 finally 内、only 首样本被抬高一个 bucket 的可能）；③`routes/metrics.py` 删除本地构造、改 re-export 中立模块对象——两侧共享默认注册表内**同一** metric 对象（若双侧各自构造同名 Histogram 会 duplicate-registration 崩，恒等测试锚定 re-export 接线本身）
+- **架构守卫（防回退 tripwire）**：新增 `python/tests/unit/test_catalog_observation_isolation.py`（3 用例）——子进程 stub backend 跑 `query/execute/executemany` 三操作后断言 `sys.modules` 无任何 `cquant.api_server*` 模块 + duckdb 三操作序列已观测（观测仍工作）；in-process 快照对比（数据面导入不新增 api_server 模块）；metrics 路由 re-export 与中立对象 `is` 恒等。子进程 cwd=tmp_path（即使 dotenv 回渗也隔离仓根上扫）
+- **/metrics 输出对照**：固定观测探针（query×2 + execute×1，定值）改造前后双跑，duckdb 全序列（bucket/count/sum）+ 全 metric 名集 diff **逐行全等**（仅 `_created` 进程时间戳天然差异）
+- **dotenv lazy 化评估：不做**（卡内「评估+最小处置」裁决）——阻断证据：`deps.py:62` `JOB_SEMAPHORE = asyncio.Semaphore(int(os.getenv("CQUANT_MAX_CONCURRENT_JOBS", "2")))` 为**模块级**读取，经 `app.py` 模块级 route imports（位于 `load_dotenv()` 之后执行）初始化；将 dotenv 移入 `create_app()`/lifespan 任何延后位置都会静默切断 `.env → JOB_SEMAPHORE` 配置线（G4 接线断 + G5 静默）。A1 后原始注入向量（数据层→api_server）已在根上关闭；残余向量（API 测试自身导入 api_server）由 conftest Q1（强制 `CQUANT_API_KEY=""` 阻断 override=False 重注入 + dev 模式）与 combo 钉制双保险覆盖。彻底关闭注入面需「轻量 `api_server/__init__` + 显式 env bootstrap + `JOB_SEMAPHORE` 懒化」整备，建议另立卡（收益：TestClient 不再触 dotenv；风险：api_server 全闭包 import 时机审计）
+- **combo e2e 钉制保留**：`test_combo_e2e.py:103` `CQUANT_RUST_ENGINE=""` 未触碰（双保险不撤）
+- **门禁**：CI 同口径全量（`pytest python/tests/unit/ -q --cov=cquant --cov-fail-under=50 -p no:warnings`）**2878 collected / 0 failed**、coverage gate 68.20% ≥ 50% 达标（lastfailed 空）；combo e2e 集成 3 passed（钉制用例在内）；catalog 邻域子集 21 passed；守卫 3 passed；ruff（python/cquant + 新测试）All checks passed；mypy 终态 **392 文件 0 issues**（含新增 observation.py）
+- **关联**：R3-P2H（combo flake 根因上报）· F3/Q1（conftest 侧 .env 上扫先例——scheduler lock 与 API key 隔离）· B1（unit conftest 进程确定性基设）
+
+---
+
 ## [2026-12-18] R3-P5：signal_details 物化批量化——B2 明细逐行 Python → Polars 向量化 + Arrow 批量（类型: perf / MF 全链最后大瓶颈）
 
 - **执行**：backtest-engineer（worktree agent-a7414032fb8a459c8，基线 main `6f0f6c2`）· 依据任务卡 `docs/plans/2026-12-18-r3p5-signal-details-batch.md`（派发上下文：R3-P2 上报①——`_persist_signal_details` 54s = MF 5000×500 真实装配 wall 的 94%；P0 Arrow 批量只覆盖 signals/fills/positions 三大表，B2 明细未受益）

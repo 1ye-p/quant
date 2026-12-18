@@ -17,7 +17,11 @@ Metric catalogue
   from ``JobQueueStats.running``; refreshed on every ``/metrics`` scrape
 * ``backtest_jobs_waiting`` (Gauge) — queued-but-not-started jobs
 * ``duckdb_query_duration_seconds`` (Histogram) — DuckDB read latency,
-  observed from ``CatalogBackend`` instrumentation
+  observed from ``CatalogBackend`` instrumentation; **owned by the neutral
+  data-layer module** :mod:`cquant.datahub.observation` (A1, 2026-12-18) and
+  re-exported here so ``/metrics`` exposes it while the data layer stays
+  free of any ``cquant.api_server`` import — both sides share one registered
+  metric object in the default prometheus registry
 
 The endpoint is intentionally *not* behind the global API-key auth dependency
 so a scrape job can poll it without a token (set ``/metrics`` allow-listing at
@@ -54,6 +58,17 @@ try:
     # Re-export the HTTP counter so callers can import everything from here.
     from cquant.api_server.middleware import http_requests_total  # noqa: F401
 
+    # DuckDB query latency: owned by the neutral data-layer module (A1,
+    # 2026-12-18). Importing it here constructs/registers the histogram
+    # exactly once per process and shares the object with Catalog-side
+    # instrumentation — /metrics output is identical to the pre-A1 layout
+    # where this module constructed it locally. prometheus_client absence
+    # is handled inside observation.py (histogram is None → /metrics 503
+    # below).
+    from cquant.datahub.observation import (  # noqa: F401
+        duckdb_query_duration_seconds,
+    )
+
     backtest_duration_seconds = Histogram(
         "backtest_duration_seconds",
         "Wall-clock duration of heavy background jobs (backtest/factors/ML/...).",
@@ -73,12 +88,6 @@ try:
     backtest_jobs_waiting = Gauge(
         "backtest_jobs_waiting",
         "Number of heavy background jobs queued but not yet started.",
-    )
-    duckdb_query_duration_seconds = Histogram(
-        "duckdb_query_duration_seconds",
-        "DuckDB SELECT query latency as observed through the data layer.",
-        ["operation"],  # operation: query / execute / executemany
-        buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
     )
 
     _PROMETHEUS_AVAILABLE = True

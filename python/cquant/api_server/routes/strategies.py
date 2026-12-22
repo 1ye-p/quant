@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from cquant.api_server.deps import CatalogDep
+from cquant.datahub.catalog import Catalog
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])
 
@@ -53,7 +54,7 @@ def _parse_config(text: str, fmt: str) -> dict | None:
         return None
 
 
-def _ensure_version_table(catalog) -> None:
+def _ensure_version_table(catalog: Catalog) -> None:
     """幂等创建策略版本表。"""
     catalog.execute("""
         CREATE TABLE IF NOT EXISTS meta_strategy_versions (

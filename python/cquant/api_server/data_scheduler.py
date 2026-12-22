@@ -4,10 +4,16 @@ from __future__ import annotations
 import logging
 import os
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from cquant.core.errors import IngestError
+from cquant.datahub.catalog import Catalog
+from cquant.datahub.connectors.base import DataConnector
 from cquant.scheduler.scheduler_lock import acquire_scheduler_lock, lock_path_from_env
+
+if TYPE_CHECKING:
+    # Q2-1: 注解专用（运行时在 start_data_scheduler 体内懒加载——APScheduler 可选依赖）。
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +48,7 @@ def get_scheduler_state() -> dict:
     return state
 
 
-def run_incremental_ingest(catalog) -> None:
+def run_incremental_ingest(catalog: Catalog) -> None:
     """执行增量摄取：从 silver_prices_1d 找最新日期，拉取到今日。"""
     _SCHEDULER_STATE["last_status"] = "running"
     _SCHEDULER_STATE["last_run"] = datetime.now(tz=UTC).isoformat()
@@ -128,7 +134,9 @@ def run_incremental_ingest(catalog) -> None:
             logger.info("DataScheduler: %s assigned %d symbols", name, len(assigned_symbols))
         
         # 并行执行各连接器（各自负责不同股票）
-        def try_connector_with_symbols(args):
+        def try_connector_with_symbols(
+            args: tuple[str, DataConnector, list[str]],
+        ) -> tuple[str, bool, Exception | None]:
             name, connector, symbols = args
             _SCHEDULER_STATE["connectors"][name] = {
                 "status": "running", "current": 0, "total": len(symbols),
@@ -173,7 +181,7 @@ def run_incremental_ingest(catalog) -> None:
         _SCHEDULER_STATE["last_error"] = repr(e)[:200]
 
 
-def run_ext_indicator_refresh_job(catalog) -> None:
+def run_ext_indicator_refresh_job(catalog: Catalog) -> None:
     """刷新 builtin 外部指标（调度触发，trigger='scheduled'）。"""
     from cquant.datahub.pipelines.indicator_sources.refresh import (
         run_external_indicator_refresh,
@@ -182,7 +190,7 @@ def run_ext_indicator_refresh_job(catalog) -> None:
     run_external_indicator_refresh(catalog, trigger="scheduled")
 
 
-def run_catalog_backup_job(catalog) -> None:
+def run_catalog_backup_job(catalog: Catalog) -> None:
     """Catalog backup job (03:40) — delegates to the pure backup pipeline."""
     from cquant.scheduler.catalog_backup import run_catalog_backup
 
@@ -196,7 +204,7 @@ def run_catalog_backup_job(catalog) -> None:
         )
 
 
-def start_data_scheduler(catalog) -> Any:
+def start_data_scheduler(catalog: Catalog) -> AsyncIOScheduler | None:
     """启动 APScheduler，注册每日 16:35 的摄取任务与 18:15 的外部指标刷新任务。"""
     # F3: escape hatch — keep this host's scheduler off entirely.
     if os.environ.get("CQUANT_DISABLE_API_SCHEDULER") == "1":

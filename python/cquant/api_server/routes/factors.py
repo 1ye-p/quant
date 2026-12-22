@@ -16,6 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from cquant.api_server.deps import CatalogDep, run_job_async
+from cquant.datahub.catalog import Catalog
 from cquant.datahub.universe import INDEX_EXCLUSION_SQL
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/factors", tags=["factors"])
 _custom_factor_table_ensured = False
 
 
-def _ensure_custom_factor_table(catalog) -> None:
+def _ensure_custom_factor_table(catalog: Catalog) -> None:
     """幂等创建自定义因子表（进程内只执行一次）。"""
     global _custom_factor_table_ensured
     if _custom_factor_table_ensured:
@@ -61,7 +62,7 @@ IC_ALGO_VERSION = "v2_top20"
 _IC_SUMMARY_DDL_PATH = "sql/duckdb/factors.sql"
 
 
-def _load_ic_summary_ddl(catalog) -> str | None:
+def _load_ic_summary_ddl(catalog: Catalog) -> str | None:
     """Read the gold_factor_ic_summary DDL from sql/duckdb/factors.sql."""
     from pathlib import Path
 
@@ -79,7 +80,7 @@ def _load_ic_summary_ddl(catalog) -> str | None:
     return None
 
 
-def _ensure_ic_summary_table(catalog) -> None:
+def _ensure_ic_summary_table(catalog: Catalog) -> None:
     """幂等创建 IC 汇总表（进程内只执行一次）。DDL 来自 sql/duckdb/factors.sql。"""
     global _ic_summary_table_ensured
     if _ic_summary_table_ensured:
@@ -106,7 +107,7 @@ def _ensure_ic_summary_table(catalog) -> None:
 
 
 def _upsert_ic_summary(
-    catalog,
+    catalog: Catalog,
     factor_name: str,
     ic_mean: float,
     icir: float,
@@ -314,7 +315,7 @@ def _materialized_cache_ttl() -> float:
         return 60.0
 
 
-def _get_materialized_names(catalog) -> set:
+def _get_materialized_names(catalog: Catalog) -> set:
     """带 TTL 缓存的已物化因子集合查询。"""
     global _materialized_cache
     ttl = _materialized_cache_ttl()
@@ -341,7 +342,7 @@ def _get_materialized_names(catalog) -> set:
 _external_info_cache: tuple[float, dict] | None = None  # (monotonic_ts, info)
 
 
-def _get_external_factor_info(catalog) -> dict[str, dict]:
+def _get_external_factor_info(catalog: Catalog) -> dict[str, dict]:
     """个股级外部指标 → identity factor 可见性信息（S2-T2 外部徽标数据源）。
 
     只收 ``asset_id != '__MARKET__'`` 的 key：市场级行走 regime，不进因子面
@@ -380,7 +381,7 @@ def _get_external_factor_info(catalog) -> dict[str, dict]:
     return info
 
 
-def _factor_catalog_state(catalog) -> tuple[dict, set, list[dict], dict]:
+def _factor_catalog_state(catalog: Catalog) -> tuple[dict, set, list[dict], dict]:
     """单一事实源：因子目录状态（注册表 + 已物化 + 自定义 + 外部指标）。
 
     /available 与 /definitions 共用此函数，消除名单漂移。
@@ -627,7 +628,7 @@ def _evaluate_ic_metrics(merged: pl.DataFrame, ret_name: str) -> tuple[list[dict
 
     ic_df = ev.ic_series(factors_ic, returns_ic)
 
-    def _as_date(d):
+    def _as_date(d: Any) -> Any:  # noqa: ANN401 — polars group_by 键版本间形态不一（tuple/list/date）
         # polars group_by 键在某些版本为 list/tuple (date,)
         return d[0] if isinstance(d, (tuple, list)) else d
 
@@ -1170,8 +1171,9 @@ async def compute_quick_correlation(body: QuickCorrelationBody, catalog: Catalog
     return await asyncio.to_thread(_compute_correlation_sync, body, catalog)
 
 
-def _compute_correlation_sync(body: QuickCorrelationBody, catalog) -> dict:
+def _compute_correlation_sync(body: QuickCorrelationBody, catalog: Catalog) -> dict:
     """Synchronous correlation computation (runs in thread pool)."""
+    import polars as pl  # Q2-1: pl.corr 修复所需的运行时导入（顶部 pl 仅注解侧）
 
     # Auto-detect latest version if not provided
     version = body.feature_set_version
@@ -1208,7 +1210,7 @@ def _compute_correlation_sync(body: QuickCorrelationBody, catalog) -> dict:
         }
 
     # Pivot to wide format and compute pairwise correlation
-    wide = df.pivot(index=["asset_id", "trade_date"], columns="factor_name", values="value")
+    wide = df.pivot(index=["asset_id", "trade_date"], columns="factor_name", values="value")  # type: ignore[call-arg]  # 同 L1135：polars columns= 别名 stub 不识别
     factor_cols = [c for c in body.factors if c in wide.columns]
 
     if len(factor_cols) < 2:
@@ -1231,7 +1233,9 @@ def _compute_correlation_sync(body: QuickCorrelationBody, catalog) -> dict:
                 matrix[f1][f2] = matrix[f2][f1]
             else:
                 pair = wide.select([f1, f2]).drop_nulls()
-                corr = float(pair[f1].corr(pair[f2])) if len(pair) >= 10 else None
+                # Q2-1 注解棘轮翻出的真 bug：polars Series 无 .corr()（AttributeError → 500）。
+                # 与 /analytics/factor-correlation 的既有修复同型（pl.corr 表达式）。
+                corr = float(pair.select(pl.corr(f1, f2)).item()) if len(pair) >= 10 else None
                 matrix[f1][f2] = round(corr, 4) if corr is not None else None
 
                 # High-correlation warning (only emit once per pair)

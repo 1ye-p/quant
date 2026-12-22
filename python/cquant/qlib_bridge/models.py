@@ -785,8 +785,8 @@ def get_model_category_groups() -> dict[str, list[str]]:
 def create_model(
     model_name: str,
     params: dict[str, Any] | None = None,
-    **kwargs: Any,
-) -> Any:
+    **kwargs: Any,  # noqa: ANN401 — qlib 模型注册表构造参数开放集合
+) -> Any:  # noqa: ANN401 — 注册表工厂契约：返回 qlib 模型实例（无公共基类）
     """Create a qlib model instance by registry name.
 
     Parameters

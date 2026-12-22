@@ -12,14 +12,14 @@ Supports multiple data sources via StorageFactory:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from cquant.qlib_bridge._compat import require_qlib
 
 if TYPE_CHECKING:
     # Q1: qlib 为可选依赖（QLIB_AVAILABLE 守卫），运行时不可直接导入；
     # StorageFactory 仅出现在 provider 包装器的注解中，挂 TYPE_CHECKING。
-    from qlib.data.storage import StorageFactory
+    from qlib.data.storage import CalendarStorage, FeatureStorage, InstrumentStorage, StorageFactory
 
     from cquant.datahub.catalog import Catalog
 
@@ -31,7 +31,7 @@ def init_qlib_with_quantdb(
     region: str = "cn",
     data_source: str | None = None,
     tushare_token: str | None = None,
-    **qlib_kwargs,
+    **qlib_kwargs: Any,  # noqa: ANN401 — 透传 qlib.init 接受的开放参数集
 ) -> None:
     """Initialize Qlib with configurable data backend.
 
@@ -136,7 +136,10 @@ class _CalendarProvider:
     def __init__(self, factory: StorageFactory) -> None:
         self._factory = factory
 
-    def __call__(self, freq: str = "day", future: bool = False, **kwargs):
+    def __call__(
+        self, freq: str = "day", future: bool = False,
+        **kwargs: Any,  # noqa: ANN401 — kwargs 透传 StorageFactory
+    ) -> CalendarStorage:
         return self._factory.create_calendar_storage(freq=freq, future=future)
 
 
@@ -146,7 +149,10 @@ class _InstrumentProvider:
     def __init__(self, factory: StorageFactory) -> None:
         self._factory = factory
 
-    def __call__(self, market: str = "all", freq: str = "day", **kwargs):
+    def __call__(
+        self, market: str = "all", freq: str = "day",
+        **kwargs: Any,  # noqa: ANN401 — kwargs 透传 StorageFactory
+    ) -> InstrumentStorage:
         return self._factory.create_instrument_storage(market=market, freq=freq)
 
 
@@ -156,5 +162,8 @@ class _FeatureProvider:
     def __init__(self, factory: StorageFactory) -> None:
         self._factory = factory
 
-    def __call__(self, instrument: str = "", field: str = "", freq: str = "day", **kwargs):
+    def __call__(
+        self, instrument: str = "", field: str = "", freq: str = "day",
+        **kwargs: Any,  # noqa: ANN401 — kwargs 透传 StorageFactory
+    ) -> FeatureStorage:
         return self._factory.create_feature_storage(instrument=instrument, field=field, freq=freq)

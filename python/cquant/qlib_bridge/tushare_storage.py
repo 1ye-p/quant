@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -69,7 +70,7 @@ def _sec_id_to_ticker(sec_id: str) -> str:
     return f"{code}.{cquant_suffix}"
 
 
-def _get_tushare_api(token: str):
+def _get_tushare_api(token: str) -> Any:  # noqa: ANN401 — tushare 无 stubs，pro_api() 动态对象
     """Lazy-import and init tushare pro API."""
     try:
         import tushare as ts
@@ -100,7 +101,7 @@ if QLIB_AVAILABLE:
             Tushare Pro API token.
         """
 
-        def __init__(self, freq: str, future: bool, token: str, **kwargs) -> None:
+        def __init__(self, freq: str, future: bool, token: str, **kwargs: Any) -> None:  # noqa: ANN401 — 透传 qlib 基类构造参数
             super().__init__(freq, future, **kwargs)
             self._token = token
             self._cache: list[CalVT] | None = None
@@ -145,13 +146,13 @@ if QLIB_AVAILABLE:
         def remove(self, value: CalVT) -> None:
             raise NotImplementedError("TushareCalendarStorage is read-only")
 
-        def __setitem__(self, i, value) -> None:
+        def __setitem__(self, i: int, value: CalVT) -> None:
             raise NotImplementedError("TushareCalendarStorage is read-only")
 
-        def __delitem__(self, i) -> None:
+        def __delitem__(self, i: int) -> None:
             raise NotImplementedError("TushareCalendarStorage is read-only")
 
-        def __getitem__(self, i) -> CalVT | list[CalVT]:
+        def __getitem__(self, i: int | slice) -> CalVT | list[CalVT]:
             return self._load_calendar()[i]
 
         def __len__(self) -> int:
@@ -177,7 +178,7 @@ if QLIB_AVAILABLE:
             Tushare Pro API token.
         """
 
-        def __init__(self, market: str, freq: str, token: str, **kwargs) -> None:
+        def __init__(self, market: str, freq: str, token: str, **kwargs: Any) -> None:  # noqa: ANN401 — 透传 qlib 基类构造参数
             super().__init__(market, freq, **kwargs)
             self._token = token
             self._cache: dict[InstKT, InstVT] | None = None
@@ -250,7 +251,7 @@ if QLIB_AVAILABLE:
         def clear(self) -> None:
             self._cache = None
 
-        def update(self, *args, **kwargs) -> None:
+        def update(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401 — qlib MutableMapping 接口占位（只读实现）
             raise NotImplementedError("TushareInstrumentStorage is read-only")
 
         def __setitem__(self, k: InstKT, v: InstVT) -> None:
@@ -288,7 +289,8 @@ if QLIB_AVAILABLE:
         """
 
         def __init__(
-            self, instrument: str, field: str, freq: str, token: str, **kwargs
+            self, instrument: str, field: str, freq: str, token: str,
+            **kwargs: Any,  # noqa: ANN401 — 透传 qlib 基类构造参数
         ) -> None:
             super().__init__(instrument, field, freq, **kwargs)
             self._token = token
@@ -360,10 +362,10 @@ if QLIB_AVAILABLE:
             self._series = None
             self._start_idx = None
 
-        def write(self, data_array, index=None):
+        def write(self, data_array: np.ndarray, index: int | None = None) -> None:
             raise NotImplementedError("TushareFeatureStorage is read-only")
 
-        def __getitem__(self, i) -> tuple[int, float] | pd.Series:
+        def __getitem__(self, i: int | slice) -> tuple[int, float] | pd.Series:
             s = self._load_data()
             if s.empty:
                 if isinstance(i, int):

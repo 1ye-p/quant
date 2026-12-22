@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-18] Q2-1：注解债务 ratchet 首批——api_server + qlib_bridge 双执法区成立，棘轮机制立规（类型: 质量 / Q1 移交⑥ 偿还层续卡）
+
+- **执行**：platform-engineer（worktree agent-a2e2569163628e9a3，基线 main `3cd8d70`）· 依据任务卡 `docs/plans/2026-12-18-q2-1-annotation-ratchet.md`
+- **ratchet 机制（本卡核心交付，`pyproject.toml`）**：①ruff `select` 恢复 ANN 组（全局），未清偿目录在 `per-file-ignores` 以 `**` 模式暂缓执法（**执法区 = 不在豁免清单内的目录**，新目录默认进执法区）；②mypy 新增 per-module override：`cquant.api_server.*` / `cquant.qlib_bridge.*` 恢复 `disallow_untyped_defs=true`（与 ruff 豁免清单互为镜像）；③双侧注释钉死**棘轮纪律——只许收紧（ruff 豁免清单只删不增 / mypy module 列表只增不删），放宽须 Team Lead 裁决留痕**
+- **注解补齐（37 文件 +300/-160）**：mypy no-untyped-def 错误 **134 → 0**（api_server 91 + qlib_bridge 43；qlib_bridge 与 Q1 清点 43 精确一致，api_server 86→91 为 Q1 后新代码欠账 5 个——棘轮拦住增量债务的实证）；ruff ANN 违规 **176 → 0**（ANN001/002/003/201/202/204/401 全清）。注解策略：私有 helper 精确类型（`Catalog`/`BacktestRunSpec`/`Trainer` 等）；qlib 适配层的透传 `**kwargs`/工厂返回值按契约诚实标 `Any`+`noqa: ANN401` 带理由（41 处/15 文件，集中在 storage 三件套与通知通道的重复模式）；防御性解析入参用 `object`（`_parse`）
+- **import 期求值安全（技术红线，双重核查）**：①静态——37 个触碰文件逐一确认 `from __future__ import annotations` 在位（TYPE_CHECKING 导入全部惰性化保护）；②行为——新鲜解释器 `importlib` 导入全部 36 个触碰模块 **36/36 OK**（含 `cquant.api_server.app`，即 FastAPI 全路由注册/签名内省全过 = 运行时内省面零破坏）
+- **棘轮翻出 1 个真 bug（已修 + 回归钉住）**：`POST /factors/correlation`（`_compute_correlation_sync`）调 `polars.Series.corr()`——**不存在**，两个已物化因子 + ≥10 联合观测即 AttributeError → 500。Q1 只修了 `/analytics/factor-correlation` 同型 bug，本端点漏网。修复同型（`pl.corr` 表达式）+ `test_factor_correlation_route.py` 新增 `TestQuickCorrelation` 2 用例钉住（修复前 500，现 200 且 r=1.0 精确断言）
+- **注解显式化的存量错配（3 处 `type: ignore` 带理由，零行为变更）**：①`scoring.py` CrossSectionScorer 构造（factorlab 侧注解为 DuckDBPyConnection 但运行时按 Catalog 用——其内部自带同款 ignore，注解修正属 factorlab 域）；②③`factors.py` 两处 `pivot(columns=)`（polars 运行时兼容别名、stub 不识别，与既有 L1135 先例同款）。另 `ml.py` 两处 `trainer.feature_importance`（仅部分 trainer 实现的可选协议，运行时 except 兜底）
+- **门禁**：ruff `python/cquant` All checks passed（ANN 全域启用后其他目录零误报 = 豁免清单 glob 语义验证）；mypy `python/cquant` 392 文件 **0 issues**（独立退出码实证，非管道）；全量 unit **2880 结果 = 2840 passed + 39 skipped + 1 xfailed，0 failed/errored**（`--no-cov` 口径，进度标记逐字符清点 F/E=0；含新增 TestQuickCorrelation 2 用例）；冻结区 backtest_vector/backtest_event **零触碰**（git diff 无该二目录文件）
+- **剩余债务清单（Q2-2 候选，ruff ANN 原始计数/`--isolated` 口径）**：backtest_vector 53（**R0 冻结区，解冻流程另议，非 Q2-2 常规候选**）· datahub 44 · scheduler 35 · factorlab 18（含 CrossSectionScorer 注解失真修正）· riskguard 17 · ml_lab 11（含 `feature_importance` 提升进 Trainer ABC）· ai_advisor 9 · newsflow 7 · knowledge_base 7 · backtest_event 6（冻结区）· cli 4 · vibe_bridge/strategy_dsl/market_calendar/execution/bt_analyzer 各 3 · pipeline/indicator/core 各 1。**建议 Q2-2 顺序：datahub → factorlab（两处 surfaced 错配随批修正）→ scheduler**；tests 目录 3655 项 ANN（ruff/mypy CI 不覆盖 `python/tests`，豁免清单已含，独立批次处理）
+- **关联**：Q1（注解债务基线化 732→0 · 214 函数清点）· Q2-2（下批候选）· F5 KNOWN_ISSUES 纪律
+
+---
+
 ## [2026-12-18] A1：catalog 观测与 api_server 解耦——DuckDB histogram 下沉中立模块，数据层查询不再拉起 FastAPI 进程引导（类型: 架构修复 / R3-P2H flake 温床根治）
 
 - **执行**：platform-engineer（worktree agent-a47a9570c997184eb，基线 main `10b40a5`）· 依据任务卡 `docs/plans/2026-12-18-a1-catalog-observation-decoupling.md`（派发上下文：R3-P2H 上报①——combo flake 根因链的上游断层）

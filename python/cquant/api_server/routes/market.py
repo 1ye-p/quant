@@ -18,7 +18,7 @@ async def get_prices(
     start: str = Query(..., description="Start date YYYY-MM-DD", pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end: str = Query(..., description="End date YYYY-MM-DD", pattern=r"^\d{4}-\d{2}-\d{2}$"),
     period: str = Query("daily", description="K-line period: daily, weekly, monthly", pattern=r"^(daily|weekly|monthly)$"),
-):
+) -> dict:
     """Get OHLCV price data with summary statistics."""
     if period == "weekly":
         sql = """
@@ -79,7 +79,7 @@ async def search_assets(
     catalog: CatalogDep,
     q: str = Query(..., min_length=2, description="Search keyword (min 2 chars)"),
     limit: int = Query(20, ge=1, le=100),
-):
+) -> dict:
     """Search assets by ID or name."""
     df = catalog.query(
         "SELECT asset_id, name, exchange FROM silver_assets "

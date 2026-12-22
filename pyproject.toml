@@ -60,8 +60,10 @@ src = ["python"]
 [tool.ruff.lint]
 # Q1 质量批 (2026-12-10) ruff==0.17.6 钉版清零配置：
 # - ANN 整组移除：注解债务基线化（存量 397 项 ANN 全部为补注解类），执法点收敛到 mypy
-#   （见 [tool.mypy] disallow_untyped_defs 注释）；重新启用走 Q2 ratchet。
-select = ["E", "F", "I", "B", "UP", "N"]
+#   （见 [tool.mypy] disallow_untyped_defs 注释）。
+# Q2-1 (2026-12-18) ratchet 首批：ANN 组全局重新启用，未清偿目录在 per-file-ignores
+#   暂缓执法（执法区 = 不在豁免清单内的目录）。
+select = ["E", "F", "I", "B", "UP", "N", "ANN"]
 ignore = [
     # E501: 434 处存量长行，集中在表达式密集的量化代码与冻结区；重排属 formatter 批次，
     # 在 R0 位级冻结区做行重排是 churn 风险，正确性价值为零。
@@ -91,6 +93,41 @@ ignore = [
 "python/cquant/backtest_vector/*" = ["I001", "N814", "UP006", "UP007", "UP017", "UP035", "UP037", "UP045"]
 "python/cquant/backtest_event/*" = ["I001", "N814", "UP006", "UP007", "UP017", "UP035", "UP037", "UP045"]
 
+# ── 注解债务棘轮（Q2-1 立规）────────────────────────────────────────────
+# ANN 组已全局 select；下列目录的注解债务尚未清偿，暂缓执法。
+# 执法区（Q2-1 起）：api_server / qlib_bridge —— ruff+mypy 双执法，零 ANN 违规。
+#
+# 棘轮纪律（只紧不松）：
+#   1. 本清单只许【删除】条目（= 目录进执法区，收紧），不许【新增】（= 放宽）。
+#      放宽须 Team Lead 裁决并在 CHANGE.md 留痕。
+#   2. 新建目录不在清单内，默认进执法区（新代码必须注解）。
+#   3. 目录进执法区前须补齐注解至该目录 ruff 绿（流程见 Q2-1 卡）。
+# 债务余额（函数数，mypy 口径）：backtest_vector 35（R0 冻结区，解冻流程另议）/
+#   其余目录合计 50 —— Q2-2 候选清单见 CHANGE.md Q2-1 条目。
+"python/tests/**" = ["ANN"]
+"python/cquant/ai_advisor/**" = ["ANN"]
+"python/cquant/backtest_event/**" = ["ANN"]
+"python/cquant/backtest_vector/**" = ["ANN"]
+"python/cquant/bt_analyzer/**" = ["ANN"]
+"python/cquant/cli/**" = ["ANN"]
+"python/cquant/core/**" = ["ANN"]
+"python/cquant/datahub/**" = ["ANN"]
+"python/cquant/execution/**" = ["ANN"]
+"python/cquant/factorlab/**" = ["ANN"]
+"python/cquant/indicator/**" = ["ANN"]
+"python/cquant/knowledge_base/**" = ["ANN"]
+"python/cquant/market_calendar/**" = ["ANN"]
+"python/cquant/mcp_server/**" = ["ANN"]
+"python/cquant/ml_lab/**" = ["ANN"]
+"python/cquant/newsflow/**" = ["ANN"]
+"python/cquant/pipeline/**" = ["ANN"]
+"python/cquant/portfolio_opt/**" = ["ANN"]
+"python/cquant/registry/**" = ["ANN"]
+"python/cquant/riskguard/**" = ["ANN"]
+"python/cquant/scheduler/**" = ["ANN"]
+"python/cquant/strategy_dsl/**" = ["ANN"]
+"python/cquant/vibe_bridge/**" = ["ANN"]
+
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "python"
@@ -105,6 +142,17 @@ strict_optional = true
 # disallow_untyped_defs 降为 false 作为显式基线；其余严格项保留 —— 已注解代码中的
 # 真实类型错误仍然拦截。Q2 ratchet：按模块回补注解后逐模块恢复严格。
 disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+# ── 注解债务棘轮执法区（Q2-1 立规，与 ruff per-file-ignores ANN 豁免清单互为镜像）──
+# 棘轮纪律（只紧不松）：
+#   1. module 列表只许【新增】模块（= 收紧），不许【删除】（= 放宽）；
+#      放宽须 Team Lead 裁决并在 CHANGE.md 留痕。
+#   2. 新模块默认不进执法区，但公共 API 目录建议直接进（注解即契约）。
+#   3. 进执法区前须补齐注解至该模块 mypy 绿（含 disallow_untyped_defs）。
+# Q2-1 执法区：api_server（86 函数）/ qlib_bridge（43 函数）。
+module = ["cquant.api_server.*", "cquant.qlib_bridge.*"]
+disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
 # 无官方 stubs 的第三方 / 可选依赖（qlib、xtquant 为可选安装且按 QLIB_AVAILABLE 守卫；

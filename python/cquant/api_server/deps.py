@@ -273,7 +273,7 @@ def check_job_cancel(job_id: str) -> None:
         )
 
 
-def _persist_job_record(catalog, job_id: str, job_type: str, job_status: str,
+def _persist_job_record(catalog: Catalog | None, job_id: str, job_type: str, job_status: str,
                         error: str | None = None, run_id: str | None = None) -> None:
     """Best-effort persistence via the canonical ``_save_job`` upsert."""
     if catalog is None:
@@ -286,7 +286,7 @@ def _persist_job_record(catalog, job_id: str, job_type: str, job_status: str,
         logging.getLogger(__name__).debug("_persist_job_record(%s): %s", job_id, exc)
 
 
-def _start_timeout_watcher(handle: JobHandle, catalog) -> threading.Thread:
+def _start_timeout_watcher(handle: JobHandle, catalog: Catalog | None) -> threading.Thread:
     """Daemon thread: fire the cancel event + persist failed(timeout) at deadline."""
 
     def _watch() -> None:
@@ -316,12 +316,12 @@ def _start_timeout_watcher(handle: JobHandle, catalog) -> threading.Thread:
 async def run_job_async(
     _run_job: Callable[..., Any],
     /,
-    *args: Any,
+    *args: Any,  # noqa: ANN401 — 通用 job 分发器：参数集合由具体 job 定义
     job_id: str | None = None,
     job_type: str | None = None,
-    catalog: Any = None,
-    **kwargs: Any,
-) -> Any:
+    catalog: Catalog | None = None,
+    **kwargs: Any,  # noqa: ANN401 — 同上
+) -> Any:  # noqa: ANN401 — 返回值类型由具体 job 定义
     """Run a heavy (synchronous) job under the global semaphore.
 
     The job callable runs in a worker thread (``asyncio.to_thread``) so the

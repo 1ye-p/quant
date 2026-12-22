@@ -12,6 +12,7 @@ from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel, field_validator
 
 from cquant.api_server.deps import CatalogDep, run_job_async
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/scoring", tags=["scoring"])
@@ -44,7 +45,7 @@ _SCORING_DDL = [
 _tables_ensured = False
 
 
-def _ensure_scoring_tables(catalog) -> None:
+def _ensure_scoring_tables(catalog: Catalog) -> None:
     global _tables_ensured
     if _tables_ensured:
         return
@@ -89,13 +90,13 @@ class ScoringConfigBody(BaseModel):
         return v
 
 
-def _get_catalog():
+def _get_catalog() -> Catalog:
     """Lazy import to avoid circular deps."""
     from cquant.api_server.deps import get_catalog
     return get_catalog()
 
 
-def _run_scoring_task(run_id: str, body: ScoringConfigBody, catalog):
+def _run_scoring_task(run_id: str, body: ScoringConfigBody, catalog: Catalog) -> None:
     """Background task to run scoring."""
     try:
         import polars as pl
@@ -128,7 +129,10 @@ def _run_scoring_task(run_id: str, body: ScoringConfigBody, catalog):
             penalty_per_missing=body.penalty_per_missing,
         )
 
-        scorer = CrossSectionScorer(catalog)
+        # Q2-1 注解后显式化的存量错配：CrossSectionScorer.__init__ 注解为
+        # DuckDBPyConnection 但运行时按 Catalog 用（其内部 query 调用自带同款
+        # ignore）。修正注解属 factorlab 域（Q2-2 候选），此处零行为保留。
+        scorer = CrossSectionScorer(catalog)  # type: ignore[arg-type]
         result = scorer.score(config, body.feature_set_version, body.start_date, body.end_date)
 
         if not result.is_empty():

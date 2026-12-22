@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks
 
 from cquant.api_server.deps import CatalogDep, run_job_async
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/pipeline", tags=["pipeline"])
@@ -19,7 +20,7 @@ _current_run: dict[str, Any] | None = None
 _is_running: bool = False
 
 
-def _run_pipeline_bg(catalog: Any) -> None:
+def _run_pipeline_bg(catalog: Catalog) -> None:
     """Background task that runs the full pipeline."""
     global _current_run, _is_running
     with _pipeline_lock:

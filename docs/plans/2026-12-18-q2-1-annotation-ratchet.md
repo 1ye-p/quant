@@ -39,10 +39,10 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] ratchet 配置落地（两目录进执法区 + 注释纪律）
-- [ ] 129 函数注解补齐（或报告说明不可注解的例外+理由）
-- [ ] ruff/mypy 全绿 + 全量 0 红 + CI 持绿
-- [ ] CHANGE.md 条目（含剩余债务清单更新：backtest_vector 35 + 其余 50 → Q2-2 候选）
+- [x] ratchet 配置落地（两目录进执法区 + 注释纪律）——pyproject ruff ANN 全局 select + 豁免清单（`**` glob）/ mypy per-module override；双侧「只紧不松」纪律注释
+- [x] 129 函数注解补齐（或报告说明不可注解的例外+理由）——mypy no-untyped-def 134→0（api_server 91 + qlib_bridge 43；91 vs 卡面 86 的 +5 为 Q1 清点后新增欠账，棘轮拦截增量债务的实证）；ruff ANN 176→0；15 处诚实 `Any`+noqa 带理由
+- [x] ruff/mypy 全绿 + 全量 0 红 + CI 持绿——ruff All checks passed / mypy 392 文件 0 issues / 全量 unit 0 failed；36 模块新鲜解释器 import 全过（import 期求值安全行为级证明）
+- [x] CHANGE.md 条目（含剩余债务清单更新：backtest_vector 35 + 其余 50 → Q2-2 候选）——含棘轮翻出的 /factors/correlation 真 bug 修复记录 + Q2-2 排序建议
 
 ## 约束
 

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from cquant.api_server.deps import CatalogDep, run_job_async
 from cquant.core.config import settings
+from cquant.ml_lab import ModelArtifact, Trainer
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ml", tags=["ml"])
@@ -255,7 +256,7 @@ _TRAINER_DISPLAY_NAMES: dict[str, str] = {
 }
 
 
-def _build_trainer(trainer_name: str):
+def _build_trainer(trainer_name: str) -> Trainer:
     """Instantiate a whitelisted trainer. Raises ValueError on unknown names."""
     if trainer_name == "xgb":
         from cquant.ml_lab.trainers.xgb import XGBTrainer
@@ -627,12 +628,14 @@ async def batch_predict(
     }
 
 
-def _extract_feature_importance(trainer, artifact) -> dict[str, float]:
+def _extract_feature_importance(trainer: Trainer, artifact: ModelArtifact) -> dict[str, float]:
     """Extract feature importance from a trained model artifact."""
     trainer_name = artifact.trainer_name
     if "lightgbm" in trainer_name:
         try:
-            return trainer.feature_importance(artifact, importance_type="gain")
+            # feature_importance 仅部分 trainer 实现（Trainer ABC 未声明，
+            # 运行时缺失由下方 except 兜底）——Q2-2 候选：提升进 ABC。
+            return trainer.feature_importance(artifact, importance_type="gain")  # type: ignore[attr-defined]
         except Exception:
             pass
     elif "xgboost" in trainer_name:
@@ -646,7 +649,7 @@ def _extract_feature_importance(trainer, artifact) -> dict[str, float]:
             pass
     # Fallback: try generic approach
     try:
-        return trainer.feature_importance(artifact)
+        return trainer.feature_importance(artifact)  # type: ignore[attr-defined]  # 可选协议：缺失由 except 兜底
     except Exception:
         return {}
 

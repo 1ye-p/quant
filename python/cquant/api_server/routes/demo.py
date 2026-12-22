@@ -19,6 +19,7 @@ import polars as pl
 from fastapi import APIRouter, HTTPException
 
 from cquant.api_server.deps import CatalogDep
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ def _demo_strategy_config() -> dict:
     }
 
 
-def _import_prices(catalog, csv_path: Path) -> dict:
+def _import_prices(catalog: Catalog, csv_path: Path) -> dict:
     """Upsert demo OHLCV rows into silver_prices_1d (idempotent)."""
     df = pl.read_csv(csv_path, try_parse_dates=True)
     rows = [
@@ -106,7 +107,7 @@ def _import_prices(catalog, csv_path: Path) -> dict:
     }
 
 
-def _import_assets(catalog, csv_path: Path) -> int:
+def _import_assets(catalog: Catalog, csv_path: Path) -> int:
     """Register demo symbols in silver_assets (INSERT OR IGNORE — idempotent)."""
     df = pl.read_csv(csv_path).select("asset_id").unique()
     first_date = str(pl.read_csv(csv_path, try_parse_dates=True)["trade_date"].min())
@@ -130,7 +131,7 @@ def _import_assets(catalog, csv_path: Path) -> int:
     return len(rows)
 
 
-def _import_indicator(catalog, csv_path: Path) -> int:
+def _import_indicator(catalog: Catalog, csv_path: Path) -> int:
     """Market breadth → silver_external_indicators via the standard importer."""
     from cquant.datahub.pipelines.external_indicator_importer import (
         ExternalIndicatorImporter,
@@ -150,7 +151,7 @@ def _import_indicator(catalog, csv_path: Path) -> int:
     return report.inserted
 
 
-def _upsert_strategy(catalog, config: dict) -> None:
+def _upsert_strategy(catalog: Catalog, config: dict) -> None:
     now = datetime.now(tz=UTC).isoformat()
     catalog.execute(
         """
@@ -168,7 +169,7 @@ def _upsert_strategy(catalog, config: dict) -> None:
     )
 
 
-def _materialize_demo_factors(catalog, start: str, end: str) -> str:
+def _materialize_demo_factors(catalog: Catalog, start: str, end: str) -> str:
     """Materialize ret_20d so the demo DSL backtest has features. Best-effort."""
     try:
         from cquant.factorlab.factor import FactorRegistry

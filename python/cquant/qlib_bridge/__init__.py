@@ -4,10 +4,12 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 from cquant.qlib_bridge._compat import QLIB_AVAILABLE, qlib_or_fallback, require_qlib
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:  # noqa: ANN401 — 模块级懒加载出口（返回目标成员类型开放）
     """延迟导入（避免循环导入）。"""
     if name == "CQuantDataHandler":
         from cquant.qlib_bridge.data_handler import CQuantDataHandler

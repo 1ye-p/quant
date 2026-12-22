@@ -19,7 +19,7 @@ class NotificationChannel(abc.ABC):
     """Abstract base class for notification channels."""
 
     @abc.abstractmethod
-    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:
+    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:  # noqa: ANN401 — 通道特定参数开放集合（见各实现 docstring）
         """Send a notification.
 
         Args:
@@ -49,7 +49,7 @@ class WebhookChannel(NotificationChannel):
     def channel_type(self) -> str:
         return "webhook"
 
-    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:
+    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:  # noqa: ANN401 — 通道特定参数开放集合（见各实现 docstring）
         try:
             import urllib.request
 
@@ -97,7 +97,7 @@ class EmailChannel(NotificationChannel):
     def channel_type(self) -> str:
         return "email"
 
-    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:
+    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:  # noqa: ANN401 — 通道特定参数开放集合（见各实现 docstring）
         try:
             import smtplib
             from email.mime.text import MIMEText
@@ -130,7 +130,7 @@ class DingTalkChannel(NotificationChannel):
     def channel_type(self) -> str:
         return "dingtalk"
 
-    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:
+    def send(self, title: str, message: str, severity: str = "warning", **kwargs: Any) -> bool:  # noqa: ANN401 — 通道特定参数开放集合（见各实现 docstring）
         try:
             import urllib.request
 

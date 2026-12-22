@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel
 
 from cquant.api_server.deps import CatalogDep, run_job_async
 from cquant.api_server.schemas.common import UniverseCreateBody
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/datasets", tags=["datasets"])
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS meta_custom_universes (
 _universe_table_ensured = False
 
 
-def _ensure_universe_table(catalog) -> None:
+def _ensure_universe_table(catalog: Catalog) -> None:
     global _universe_table_ensured
     if _universe_table_ensured:
         return
@@ -1308,6 +1309,10 @@ async def delete_external_indicator_catalog_entry(
 
 from datetime import date as _hc_date  # noqa: E402
 
+if TYPE_CHECKING:
+    # Q2-1: 注解专用（refresh 模块在函数体内懒加载，避免路由 import 期重量）。
+    from cquant.datahub.pipelines.indicator_sources.refresh import RefreshSummary
+
 from pydantic import ValidationError as _ValidationError  # noqa: E402
 
 from cquant.datahub.pipelines.indicator_sources.http_config import (  # noqa: E402
@@ -1416,7 +1421,7 @@ class CatalogCreateBody(BaseModel):
     pinned_source: str | None = None
 
 
-def _anchor_date_or_today(catalog):
+def _anchor_date_or_today(catalog: Catalog) -> _hc_date:
     """锚定日：silver_prices_1d max(trade_date)，缺省 today。"""
     a = catalog.query("SELECT max(trade_date) AS a FROM silver_prices_1d").item(0, "a")
     if isinstance(a, str):
@@ -1616,7 +1621,7 @@ class BuiltinEnableBody(BaseModel):
     backfill_start: str | None = None
 
 
-def _default_backfill_start(catalog, years: int) -> str:
+def _default_backfill_start(catalog: Catalog, years: int) -> str:
     """锚定日（silver_prices_1d max(trade_date)，缺省 today）− years 年。"""
     df = catalog.query("SELECT max(trade_date) AS a FROM silver_prices_1d")
     anchor = df.item(0, "a") or _date.today()
@@ -1628,7 +1633,7 @@ def _default_backfill_start(catalog, years: int) -> str:
         return anchor.replace(year=anchor.year - years, day=28).isoformat()
 
 
-def _run_builtin_backfill(catalog, indicator_key: str):
+def _run_builtin_backfill(catalog: Catalog, indicator_key: str) -> str | RefreshSummary:
     """同步触发回填（late-import：refresh 模块 P2-3 交付）。
 
     模块尚未落地时 ImportError → 返回 pending 标记而非失败；P2-3 合入后

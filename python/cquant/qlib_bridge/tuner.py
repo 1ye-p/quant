@@ -135,7 +135,7 @@ class HyperparameterTuner:
         n_trials: int = 20,
         higher_is_better: bool | None = None,
         seed: int | None = None,
-    ):
+    ) -> None:
         if model_name not in QLIB_MODELS:
             raise KeyError(f"Unknown model: {model_name!r}")
 

@@ -200,7 +200,7 @@ def _run_native_backtest(
     class _SignalStrategy(Strategy):
         """Concrete strategy that returns pre-computed signals."""
 
-        def __init__(self, signals_df: pl.DataFrame):
+        def __init__(self, signals_df: pl.DataFrame) -> None:
             self._signals = signals_df
 
         @property
@@ -266,7 +266,7 @@ def _run_native_backtest(
     )
 
 
-def _extract_qlib_metrics(portfolio_metric) -> dict[str, float]:
+def _extract_qlib_metrics(portfolio_metric: Any) -> dict[str, float]:  # noqa: ANN401 — qlib 回测产物形态动态（dict/对象）
     """Extract key metrics from Qlib backtest result."""
     metrics = {}
 
@@ -286,7 +286,7 @@ def _extract_qlib_metrics(portfolio_metric) -> dict[str, float]:
     return metrics
 
 
-def _qlib_to_polars_returns(portfolio_metric) -> pl.DataFrame:
+def _qlib_to_polars_returns(portfolio_metric: Any) -> pl.DataFrame:  # noqa: ANN401 — 同上
     """Convert Qlib backtest result to Polars DataFrame."""
     try:
         if hasattr(portfolio_metric, "reset_index"):

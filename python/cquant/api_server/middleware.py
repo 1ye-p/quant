@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -46,7 +47,11 @@ try:
     )
 except Exception:  # pragma: no cover — prometheus_client is normally present
     class _NoopCounter:
-        def labels(self, *args: Any, **kwargs: Any) -> _NoopCounter:
+        def labels(
+            self,
+            *args: Any,  # noqa: ANN401 — Prometheus labels 透传（键值对开放集合）
+            **kwargs: Any,  # noqa: ANN401
+        ) -> _NoopCounter:
             return self
 
         def inc(self, amount: float = 1.0) -> None:  # noqa: ARG002
@@ -124,7 +129,9 @@ class StructuredLoggingMiddleware(BaseHTTPMiddleware):
     and re-raised so FastAPI's exception handlers run normally.
     """
 
-    async def dispatch(self, request: Request, call_next):
+    async def dispatch(
+        self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
         start = time.perf_counter()
         status_code = 500
         response: Response | None = None

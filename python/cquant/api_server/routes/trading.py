@@ -46,7 +46,7 @@ def _get_algo_manager() -> AlgoOrderManager:
     return _algo_manager
 
 
-def _get_broker(name: str):
+def _get_broker(name: str) -> PaperBroker:
     """Get broker by name."""
     if name == "paper":
         return _get_paper_broker()

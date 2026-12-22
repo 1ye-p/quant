@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from cquant.api_server.alert_checker import RULE_TYPES, _ensure_tables, run_all_checks
 from cquant.api_server.deps import CatalogDep
+from cquant.datahub.catalog import Catalog
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -180,7 +181,7 @@ async def check_news_sentiment_endpoint(
 _channel_tables_ensured = False
 
 
-def _ensure_channel_tables(catalog) -> None:
+def _ensure_channel_tables(catalog: Catalog) -> None:
     global _channel_tables_ensured
     if _channel_tables_ensured:
         return

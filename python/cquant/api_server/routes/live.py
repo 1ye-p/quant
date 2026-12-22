@@ -12,6 +12,7 @@ import json
 import logging
 import pathlib
 import re
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from cquant.api_server.deps import CatalogDep
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/live", tags=["live"])
@@ -46,7 +48,7 @@ _kill_switch_activated_at: str | None = None
 _live_table_ensured = False
 
 
-def _ensure_live_table(catalog) -> None:
+def _ensure_live_table(catalog: Catalog) -> None:
     """幂等创建模拟策略表（进程内只执行一次）。"""
     global _live_table_ensured
     if _live_table_ensured:
@@ -138,7 +140,7 @@ async def live_stream(
     request: Request,
     symbols: str = "",
     interval: float = Query(5.0, ge=1.0, le=60.0),
-):
+) -> StreamingResponse:
     """SSE endpoint for real-time quote streaming.
 
     Args:
@@ -147,7 +149,7 @@ async def live_stream(
     """
     symbol_list = [s.strip() for s in symbols.split(",") if s.strip()][:20] if symbols else []
 
-    async def event_generator():
+    async def event_generator() -> AsyncGenerator[str, None]:
         from cquant.datahub.connectors.realtime_connector import QuoteFeed
         feed = QuoteFeed()
 

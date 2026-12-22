@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Annotated
 
@@ -113,7 +114,7 @@ def _build_tools() -> list:
     ]
 
 
-def _get_orchestrator(catalog: CatalogDep, kb: KBServiceDep):
+def _get_orchestrator(catalog: CatalogDep, kb: KBServiceDep) -> AdvisorOrchestrator:
     from cquant.ai_advisor import AdvisorOrchestrator
     return AdvisorOrchestrator(
         provider=_build_provider(),
@@ -228,7 +229,7 @@ async def advisor_stream(
     def emit(event: str, data: dict) -> str:
         return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-    async def event_generator():
+    async def event_generator() -> AsyncGenerator[str, None]:
         try:
             session = await _get_or_create_session(session_id)
             yield emit("session_started", {"session_id": session.session_id, "message": message[:100]})

@@ -11,12 +11,17 @@ from __future__ import annotations
 import logging
 import re
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from cquant.api_server.deps import CatalogDep
+from cquant.datahub.catalog import Catalog
+
+if TYPE_CHECKING:
+    # Q2-1: 注解专用（_serialize_rows 的行来源恒为 catalog.query 的 polars 结果）。
+    import polars as pl
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/query", tags=["query"])
@@ -89,7 +94,7 @@ class CoverageBody(BaseModel):
 # Validation helpers
 # ---------------------------------------------------------------------------
 
-def _table_columns(catalog: Any, table: str) -> list[str]:
+def _table_columns(catalog: Catalog, table: str) -> list[str]:
     """Fetch the real column list from information_schema (with caching)."""
     df = catalog.query(
         "SELECT column_name FROM information_schema.columns "
@@ -173,7 +178,7 @@ def _build_sql(body: QueryBody, valid_columns: list[str]) -> tuple[str, list[Any
     return sql, params
 
 
-def _serialize_rows(df) -> list[dict]:
+def _serialize_rows(df: pl.DataFrame) -> list[dict]:
     """Make DuckDB/Polars types JSON-safe."""
     import datetime as _dt
 

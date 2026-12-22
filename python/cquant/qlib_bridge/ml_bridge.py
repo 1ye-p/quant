@@ -245,7 +245,7 @@ def _train_native(
     )
 
 
-def _compute_metrics(y_true, y_pred) -> dict[str, float]:
+def _compute_metrics(y_true: Any, y_pred: Any) -> dict[str, float]:  # noqa: ANN401 — sklearn 度量输入（ndarray/DataFrame/Series 均合法）
     """Compute regression metrics."""
     import numpy as np
     from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score

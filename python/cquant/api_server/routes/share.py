@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from cquant.api_server.deps import CatalogDep
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS shares (
 )
 """
 
-def _ensure_share_table(catalog) -> None:
+def _ensure_share_table(catalog: Catalog) -> None:
     """Create the shares table if it doesn't exist (idempotent via IF NOT EXISTS)."""
     catalog.execute(_SHARE_DDL)
 

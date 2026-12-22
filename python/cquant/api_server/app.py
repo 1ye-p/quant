@@ -29,11 +29,13 @@ try:
 except ImportError:
     pass
 import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.responses import Response as FastAPIResponse
 
 from cquant.api_server.middleware import (
     StructuredLoggingMiddleware,
@@ -85,7 +87,7 @@ def _get_limiter_key(request: Request) -> str:
 
 
 @asynccontextmanager
-async def _lifespan(app: FastAPI):
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown lifecycle."""
     from cquant.api_server.data_scheduler import start_data_scheduler
     from cquant.api_server.deps import get_catalog
@@ -203,7 +205,9 @@ def create_app(
     _DEFAULT_LIMIT = 100  # req/s
 
     @app.middleware("http")
-    async def _rate_limit_middleware(request: Request, call_next):
+    async def _rate_limit_middleware(
+        request: Request, call_next: Callable[[Request], Awaitable[FastAPIResponse]]
+    ) -> FastAPIResponse:
         client_ip = request.client.host if request.client else "unknown"
         path = request.url.path
         now = time.time()

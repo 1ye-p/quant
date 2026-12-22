@@ -502,7 +502,7 @@ async def risk_check(body: RiskCheckRequest) -> dict:
     }
 
 
-def _create_policy(name: str, params: dict) -> Any:
+def _create_policy(name: str, params: dict) -> Any:  # noqa: ANN401 — riskguard 工厂契约即 Any（策略族构造结果）
     """Thin wrapper over the shared riskguard factory (S0-T3).
 
     The registry itself lives in ``cquant.riskguard.policies.factory`` —

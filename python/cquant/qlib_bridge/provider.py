@@ -9,7 +9,7 @@ so that ``qlib.init()`` can use QuantDB as its data source.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from cquant.qlib_bridge._compat import QLIB_AVAILABLE
 
@@ -43,7 +43,8 @@ if QLIB_AVAILABLE:
         def __init__(self, catalog: Catalog) -> None:
             self._catalog = catalog
 
-        def __call__(self, freq: str, future: bool = False, **kwargs) -> CalendarStorage:
+        def __call__(self, freq: str, future: bool = False, **kwargs: Any,  # noqa: ANN401 — 透传 storage 构造参数
+        ) -> CalendarStorage:
             return QuantDBCalendarStorage(
                 freq=freq,
                 future=future,
@@ -57,7 +58,8 @@ if QLIB_AVAILABLE:
         def __init__(self, catalog: Catalog) -> None:
             self._catalog = catalog
 
-        def __call__(self, market: str, freq: str = "day", **kwargs) -> InstrumentStorage:
+        def __call__(self, market: str, freq: str = "day", **kwargs: Any,  # noqa: ANN401 — 透传 storage 构造参数
+        ) -> InstrumentStorage:
             return QuantDBInstrumentStorage(
                 market=market,
                 freq=freq,
@@ -72,7 +74,7 @@ if QLIB_AVAILABLE:
             self._catalog = catalog
 
         def __call__(
-            self, instrument: str, field: str, freq: str = "day", **kwargs
+            self, instrument: str, field: str, freq: str = "day", **kwargs: Any,  # noqa: ANN401 — 透传 storage 构造参数
         ) -> FeatureStorage:
             return QuantDBFeatureStorage(
                 instrument=instrument,

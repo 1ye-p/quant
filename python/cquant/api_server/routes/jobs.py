@@ -7,6 +7,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 
 from cquant.api_server.deps import CatalogDep, job_queue_stats, request_job_cancel
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -20,7 +21,7 @@ _JOB_TABLES = [
 ]
 
 
-def _find_job(catalog, job_id: str) -> tuple[str, str, str] | None:
+def _find_job(catalog: Catalog, job_id: str) -> tuple[str, str, str] | None:
     """Find a job across all tables. Returns (table, id_col, status) or None."""
     for table, id_col, status_col in _JOB_TABLES:
         try:

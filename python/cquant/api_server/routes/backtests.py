@@ -27,10 +27,16 @@ from cquant.api_server.deps import (
 )
 from cquant.backtest_vector.sensitivity import GridSearchSensitivity
 from cquant.core.jobs import JobCancelledError
+from cquant.datahub.catalog import Catalog
 
 if TYPE_CHECKING:
     # Q1: pandas 仅用于个别函数的懒加载与注解（原引号注解触发 F821）。
+    # Q2-1: 注解专用类型（future annotations 惰性求值，不参与运行时导入）。
     import pandas as pd
+
+    from cquant.backtest_vector.engine import BacktestResult, BacktestSpec
+    from cquant.backtest_vector.run import BacktestRunner, BacktestRunSpec
+    from cquant.knowledge_base import KnowledgeBaseService
 
 _ARTIFACTS_BASE = pathlib.Path("data/backtest_artifacts").resolve()
 _UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
@@ -136,7 +142,7 @@ CREATE TABLE IF NOT EXISTS _api_jobs (
 """
 
 
-def _ensure_job_table(catalog) -> None:
+def _ensure_job_table(catalog: Catalog) -> None:
     """Create the _api_jobs table if it doesn't exist."""
     try:
         catalog.execute(_JOB_DDL)
@@ -147,7 +153,7 @@ def _ensure_job_table(catalog) -> None:
 _schema_ensured = False
 
 
-def _ensure_schema_extensions(catalog) -> None:
+def _ensure_schema_extensions(catalog: Catalog) -> None:
     """Add optional columns to gold_backtest_runs (idempotent, runs once per process)."""
     global _schema_ensured
     if _schema_ensured:
@@ -161,7 +167,7 @@ def _ensure_schema_extensions(catalog) -> None:
     _schema_ensured = True
 
 
-def _save_job(catalog, job_id: str, job_type: str, status: str,
+def _save_job(catalog: Catalog, job_id: str, job_type: str, status: str,
               run_id: str | None = None, error: str | None = None) -> None:
     """Insert or update a job record in DuckDB. Preserves created_at on updates."""
     now = datetime.now(tz=UTC).isoformat()
@@ -184,7 +190,7 @@ def _save_job(catalog, job_id: str, job_type: str, status: str,
         logger.warning("Failed to persist job %s: %s", job_id, exc)
 
 
-def _job_ts(value) -> str:
+def _job_ts(value: Any) -> str:  # noqa: ANN401 — DuckDB TIMESTAMP 列读出类型不定（datetime/str/None）
     """Normalize _api_jobs timestamps for API export.
 
     _api_jobs.created_at/updated_at are naive TIMESTAMP columns: the aware-UTC
@@ -210,7 +216,7 @@ def _terminal_reason_set(job_id: str) -> bool:
     return handle is not None and handle.terminal_reason is not None
 
 
-def _load_job(catalog, job_id: str) -> dict | None:
+def _load_job(catalog: Catalog, job_id: str) -> dict | None:
     """Load a job record from DuckDB. Returns None if not found."""
     try:
         df = catalog.query(
@@ -322,7 +328,7 @@ class BacktestCreateBody(BaseModel):
     risk_policies: list[dict] | None = None
 
 
-def _run_backtest(catalog, spec):
+def _run_backtest(catalog: Catalog, spec: BacktestRunSpec) -> str:
     """Run backtest in thread pool (CPU-bound)."""
     from cquant.backtest_vector.run import BacktestRunner
 
@@ -1500,7 +1506,7 @@ async def best_recent_backtest(catalog: CatalogDep, days: int = 7) -> dict:
     return best or {"run_id": None, "strategy_id": None, "sharpe": None, "max_drawdown": None, "cagr": None}
 
 
-def _infer_strategy_type(catalog, strategy_id: str) -> str:
+def _infer_strategy_type(catalog: Catalog, strategy_id: str) -> str:
     """Fallback strategy_type lookup from meta_strategy_configs (legacy runs)."""
     if not strategy_id:
         return ""
@@ -1678,7 +1684,7 @@ async def get_backtest_attribution(run_id: str, catalog: CatalogDep) -> dict | J
 
     row = attr_df.to_dicts()[0]
 
-    def _parse_json_column(raw, column: str):
+    def _parse_json_column(raw: Any, column: str) -> list | dict | None:  # noqa: ANN401 — DuckDB JSON 列读出 str/list/dict/None
         # 旧数据畸形 JSON → 按 no_attribution 降级（防御性解析，不许 500）
         if raw is None:
             return []
@@ -1802,7 +1808,7 @@ async def get_backtest_signals(
         [run_id, date, page_size, page * page_size],
     )
 
-    def _parse_factor_scores(raw) -> dict:
+    def _parse_factor_scores(raw: Any) -> dict:  # noqa: ANN401 — 同上：畸形 JSON 防御性解析入参
         # 防御性解析：畸形 JSON → {}（log warning，不许 500）
         if raw is None:
             return {}
@@ -2175,7 +2181,7 @@ async def get_return_distribution(
     }
 
 
-def _fetch_position_prices(catalog, run_id: str) -> tuple[list[str], pd.DataFrame]:
+def _fetch_position_prices(catalog: Catalog, run_id: str) -> tuple[list[str], pd.DataFrame]:
     """Fetch asset IDs and price data for a backtest run.
 
     Returns (asset_ids, pandas DataFrame with trade_date, asset_id, close).
@@ -2320,7 +2326,7 @@ _EMPTY_IS = {
 }
 
 
-def _compute_implementation_shortfall(catalog, run_id: str) -> dict:
+def _compute_implementation_shortfall(catalog: Catalog, run_id: str) -> dict:
     """Compute Implementation Shortfall (IS) analysis for a backtest run.
 
     For each fill:
@@ -3637,7 +3643,7 @@ async def run_sensitivity_analysis(
     job_id = str(uuid.uuid4())
     _save_job(catalog, job_id, job_type="sensitivity", status="running", run_id=run_id)
 
-    def _run_sensitivity():
+    def _run_sensitivity() -> None:
         # P5: 旧的运行前单点假超时预检（1800s、只在跑之前检查一次、跑起来
         # 之后永不生效）已删除——超时统一走 job 层 deadline watcher
         # （CQUANT_JOB_TIMEOUT_SEC，默认 3600s）+ 引擎/fill 协作检查点。
@@ -3842,7 +3848,7 @@ MAX_SENSITIVITY_COMBOS = 50        # 与既有 /sensitivity 约束一致的上�
 WF_SUITE_N_FOLDS = 4               # 套件内 walk-forward fold 数
 
 
-def _ensure_validation_table(catalog) -> None:
+def _ensure_validation_table(catalog: Catalog) -> None:
     """Create gold_validation_suites if missing (idempotent)."""
     try:
         catalog.execute(_VALIDATION_SUITE_DDL)
@@ -3878,7 +3884,7 @@ class ValidationChecklist:
         return d
 
 
-def _resolve_dsl_spec(catalog, strategy_id: str, tags: dict) -> dict | None:
+def _resolve_dsl_spec(catalog: Catalog, strategy_id: str, tags: dict) -> dict | None:
     """Resolve the run's DSL spec: run tags first, then strategy config."""
     dsl = tags.get("dsl_spec")
     if dsl:
@@ -3949,13 +3955,20 @@ class _SuiteSensitivity(GridSearchSensitivity):
     """GridSearchSensitivity 的套件适配：DSL 权重 / regime scale / top_n 参数
     通过重建策略生效（基类只 merge extra，无法影响已构建的 strategy）。"""
 
-    def __init__(self, *, runner, run_spec, dsl_base: dict | None, **kwargs) -> None:
+    def __init__(
+        self,
+        *,
+        runner: BacktestRunner,
+        run_spec: BacktestRunSpec,
+        dsl_base: dict | None,
+        **kwargs: Any,  # noqa: ANN401 — 透传 GridSearchSensitivity 基类构造参数
+    ) -> None:
         super().__init__(**kwargs)
         self._suite_runner = runner
         self._suite_run_spec = run_spec
         self._suite_dsl = dsl_base
 
-    def _create_spec_with_params(self, params: dict):
+    def _create_spec_with_params(self, params: dict) -> BacktestSpec:
         import copy
         from dataclasses import replace as dc_replace
 
@@ -4034,7 +4047,7 @@ def _cv(values: list[float]) -> float:
     return std / abs(mean)
 
 
-def _slice_fold_sharpes(result, n_folds: int) -> list[float]:
+def _slice_fold_sharpes(result: BacktestResult, n_folds: int) -> list[float]:
     """兜底 fold 指标：把已持久化的 portfolio_returns 切成 n 折，逐折算 sharpe。"""
     from cquant.backtest_vector.metrics import compute_metrics
 
@@ -4049,7 +4062,7 @@ def _slice_fold_sharpes(result, n_folds: int) -> list[float]:
     ]
 
 
-def _execute_validation_suite(catalog, run_id: str, job_id: str | None = None) -> dict:
+def _execute_validation_suite(catalog: Catalog, run_id: str, job_id: str | None = None) -> dict:
     """执行套件各步（单步失败隔离），返回 {steps, psr, dsr, checklist}。
 
     ``job_id`` 透传 cancel_event 到 suite 内部回测（T7 review Finding 1），
@@ -4397,7 +4410,7 @@ async def get_validation_suite(run_id: str, catalog: CatalogDep) -> dict:
         raise HTTPException(status_code=404, detail=f"No validation suite found for run '{run_id}'")
     row = df.to_dicts()[0]
 
-    def _parse(raw):
+    def _parse(raw: object) -> object:
         if isinstance(raw, str):
             try:
                 return json.loads(raw)
@@ -4428,7 +4441,7 @@ CREATE TABLE IF NOT EXISTS gold_research_reports (
 """
 
 
-def _ensure_research_report_table(catalog) -> None:
+def _ensure_research_report_table(catalog: Catalog) -> None:
     """Create gold_research_reports if missing (idempotent)."""
     try:
         catalog.execute(_RESEARCH_REPORT_DDL)
@@ -4443,7 +4456,7 @@ _REPORT_METRIC_KEYS = (
 )
 
 
-def _build_report_context(catalog, run_id: str) -> tuple[dict, str]:
+def _build_report_context(catalog: Catalog, run_id: str) -> tuple[dict, str]:
     """Collect run metadata + metrics + analysis + validation checklist.
 
     Returns (meta dict for the fallback writer, markdown context string).
@@ -4583,7 +4596,7 @@ def _invoke_report_writer(context_md: str, meta: dict) -> str:
     return content
 
 
-def _append_report_charts(catalog, content_md: str, meta: dict) -> str:
+def _append_report_charts(catalog: Catalog, content_md: str, meta: dict) -> str:
     """Append ``[CHART:...]`` spec markers to the report markdown (backlog #6).
 
     Wires ``ai_advisor.chart_generator`` into the report path: a metric-cards
@@ -4630,7 +4643,9 @@ def _append_report_charts(catalog, content_md: str, meta: dict) -> str:
         return content_md
 
 
-def _mirror_report_to_knowledge_base(kb, report_id: str, run_id: str, content_md: str) -> bool:
+def _mirror_report_to_knowledge_base(
+    kb: KnowledgeBaseService, report_id: str, run_id: str, content_md: str
+) -> bool:
     """Persist the report markdown into the knowledge base (best-effort).
 
     The report is written to a .md file and ingested as a research document.
@@ -4728,7 +4743,7 @@ async def get_research_report(run_id: str, catalog: CatalogDep) -> dict:
 
 
 @router.get("/{run_id}/calendar-analysis")
-async def get_calendar_analysis(run_id: str, catalog: CatalogDep):
+async def get_calendar_analysis(run_id: str, catalog: CatalogDep) -> dict:
     """Calendar effect analysis for a backtest run (month, weekday, month-end)."""
     import polars as pl
 
@@ -4768,7 +4783,7 @@ async def get_calendar_analysis(run_id: str, catalog: CatalogDep):
 
 
 @router.get("/{run_id}/trade-analysis")
-async def get_trade_analysis(run_id: str, catalog: CatalogDep):
+async def get_trade_analysis(run_id: str, catalog: CatalogDep) -> dict:
     """Trade-level analysis: holding periods, win/loss streaks, profit factor."""
 
     from cquant.bt_analyzer.trade_analysis import TradeAnalyzer

@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
+
+from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +25,7 @@ RULE_TYPES = {
 _alert_tables_ensured = False
 
 
-def _ensure_tables(catalog) -> None:
+def _ensure_tables(catalog: Catalog) -> None:
     global _alert_tables_ensured
     if _alert_tables_ensured:
         return
@@ -60,7 +62,7 @@ def _ensure_tables(catalog) -> None:
 
 
 def _save_alert(
-    catalog,
+    catalog: Catalog,
     rule_id: str,
     rule_type: str,
     message: str,
@@ -84,7 +86,7 @@ def _save_alert(
     )
 
 
-def check_data_stale(catalog, rule_id: str, params: dict) -> bool:
+def check_data_stale(catalog: Catalog, rule_id: str, params: dict) -> bool:
     """检查数据是否超过 N 天未更新。"""
     max_days = int(params.get("max_days", 2))
     try:
@@ -109,7 +111,7 @@ def check_data_stale(catalog, rule_id: str, params: dict) -> bool:
     return False
 
 
-def check_factor_ic_low(catalog, rule_id: str, params: dict) -> bool:
+def check_factor_ic_low(catalog: Catalog, rule_id: str, params: dict) -> bool:
     """检查因子 IC 是否持续低于阈值。"""
     factor_name = params.get("factor_name", "")
     threshold = float(params.get("threshold", 0.02))
@@ -141,7 +143,7 @@ def check_factor_ic_low(catalog, rule_id: str, params: dict) -> bool:
     return False
 
 
-def check_pnl_drawdown(catalog, rule_id: str, params: dict) -> bool:
+def check_pnl_drawdown(catalog: Catalog, rule_id: str, params: dict) -> bool:
     """检查策略最大回撤是否超过阈值。"""
     strategy_id = params.get("strategy_id", "")
     threshold_pct = float(params.get("threshold_pct", 10.0)) / 100
@@ -177,7 +179,7 @@ def check_pnl_drawdown(catalog, rule_id: str, params: dict) -> bool:
     return False
 
 
-def check_news_sentiment(catalog, rule_id: str, params: dict) -> bool:
+def check_news_sentiment(catalog: Catalog, rule_id: str, params: dict) -> bool:
     """检查组合持仓的新闻情感是否恶化。
 
     Parameters in *params*:
@@ -305,7 +307,7 @@ def check_news_sentiment(catalog, rule_id: str, params: dict) -> bool:
     return triggered
 
 
-def _cn_date_of(iso_str: str):
+def _cn_date_of(iso_str: str) -> date | None:
     """triggered_at → CN 时区日期（去重日界用；解析失败返回 None）。
 
     注意：meta_alert_history.triggered_at 是 TIMESTAMP 列，_save_alert 存的
@@ -324,7 +326,7 @@ def _cn_date_of(iso_str: str):
     return parsed.astimezone(ZoneInfo("Asia/Shanghai")).date()
 
 
-def check_l2_divergence(catalog, rule_id: str, params: dict) -> bool:
+def check_l2_divergence(catalog: Catalog, rule_id: str, params: dict) -> bool:
     """检查 L2 主力-价格背离（M4，L2-T3b）——gold_l2_indicators 预计算信号.
 
     Parameters in *params*:
@@ -403,7 +405,7 @@ def check_l2_divergence(catalog, rule_id: str, params: dict) -> bool:
     return triggered
 
 
-def _get_portfolio_asset_ids(catalog) -> set[str]:
+def _get_portfolio_asset_ids(catalog: Catalog) -> set[str]:
     """从 PaperBroker 持仓和 gold_live_executions 中收集当前持仓资产 ID。"""
     asset_ids: set[str] = set()
 
@@ -449,7 +451,7 @@ CHECKERS = {
 }
 
 
-def run_all_checks(catalog) -> int:
+def run_all_checks(catalog: Catalog) -> int:
     """运行所有启用的告警规则，返回触发数量。"""
     _ensure_tables(catalog)
     rules_df = catalog.query(

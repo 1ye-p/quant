@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -131,7 +131,7 @@ if QLIB_AVAILABLE:
             freq: str,
             future: bool,
             catalog: Catalog,
-            **kwargs,
+            **kwargs: Any,  # noqa: ANN401 — 透传 qlib 基类构造参数
         ) -> None:
             super().__init__(freq, future, **kwargs)
             self._catalog = catalog
@@ -177,13 +177,13 @@ if QLIB_AVAILABLE:
         def remove(self, value: CalVT) -> None:
             raise NotImplementedError("QuantDBCalendarStorage is read-only")
 
-        def __setitem__(self, i, value) -> None:
+        def __setitem__(self, i: int, value: CalVT) -> None:
             raise NotImplementedError("QuantDBCalendarStorage is read-only")
 
-        def __delitem__(self, i) -> None:
+        def __delitem__(self, i: int) -> None:
             raise NotImplementedError("QuantDBCalendarStorage is read-only")
 
-        def __getitem__(self, i) -> CalVT | list[CalVT]:
+        def __getitem__(self, i: int | slice) -> CalVT | list[CalVT]:
             return self._load_calendar()[i]
 
         def __len__(self) -> int:
@@ -214,7 +214,7 @@ if QLIB_AVAILABLE:
             market: str,
             freq: str,
             catalog: Catalog,
-            **kwargs,
+            **kwargs: Any,  # noqa: ANN401 — 透传 qlib 基类构造参数
         ) -> None:
             super().__init__(market, freq, **kwargs)
             self._catalog = catalog
@@ -288,7 +288,7 @@ if QLIB_AVAILABLE:
         def clear(self) -> None:
             self._cache = None
 
-        def update(self, *args, **kwargs) -> None:
+        def update(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401 — qlib MutableMapping 接口占位（只读实现）
             raise NotImplementedError("QuantDBInstrumentStorage is read-only")
 
         def __setitem__(self, k: InstKT, v: InstVT) -> None:
@@ -341,7 +341,7 @@ if QLIB_AVAILABLE:
             field: str,
             freq: str,
             catalog: Catalog,
-            **kwargs,
+            **kwargs: Any,  # noqa: ANN401 — 透传 qlib 基类构造参数
         ) -> None:
             super().__init__(instrument, field, freq, **kwargs)
             self._catalog = catalog
@@ -420,10 +420,10 @@ if QLIB_AVAILABLE:
             self._series = None
             self._start_idx = None
 
-        def write(self, data_array, index=None):
+        def write(self, data_array: np.ndarray, index: int | None = None) -> None:
             raise NotImplementedError("QuantDBFeatureStorage is read-only")
 
-        def __getitem__(self, i) -> tuple[int, float] | pd.Series:
+        def __getitem__(self, i: int | slice) -> tuple[int, float] | pd.Series:
             s = self._load_data()
             if s.empty:
                 if isinstance(i, int):

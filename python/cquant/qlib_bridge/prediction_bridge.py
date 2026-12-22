@@ -7,15 +7,19 @@ or falls back to the native ``cquant.ml_lab.predict_service``.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from cquant.qlib_bridge._compat import qlib_or_fallback
+
+if TYPE_CHECKING:
+    # Q2-1: 注解专用（运行时 catalog 由调用方注入）。
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
 
 def predict(
-    catalog: Any,
+    catalog: Catalog,
     model_version: str,
     target_date: str | None = None,
     top_n: int = 50,
@@ -64,7 +68,7 @@ def predict(
 
 
 def _native_predict(
-    catalog: Any,
+    catalog: Catalog,
     model_version: str,
     target_date: str | None,
     top_n: int,

@@ -16,6 +16,9 @@ if TYPE_CHECKING:
     # Q1: optimizer 变量注解用（四个具体实现均继承此 ABC）
     from cquant.portfolio_opt.base import PortfolioOptimizer
 
+    # Q2-1: _build_constraint_config 返回注解（函数体内懒加载）
+    from cquant.portfolio_opt.constraints import ConstraintConfig
+
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/optimize", tags=["optimize"])
 
@@ -157,7 +160,7 @@ class FrontierResponse(BaseModel):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-def _build_constraint_config(body: OptimizeRequest):  # noqa: C901
+def _build_constraint_config(body: OptimizeRequest) -> ConstraintConfig:  # noqa: C901
     """Build a ConstraintConfig from the request body.
 
     If `constraint_config` is provided it is used directly; otherwise we

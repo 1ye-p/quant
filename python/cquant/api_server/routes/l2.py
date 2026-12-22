@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 
 from cquant.api_server.deps import CatalogDep
+from cquant.datahub.catalog import Catalog
 from cquant.datahub.pipelines.l2_indicators import (
     MARKET_SENTINEL,
     SOURCE_IFIND_VENDOR,
@@ -92,7 +93,7 @@ _STALE_TOLERANCE = timedelta(minutes=5)
 _l2_tables_ensured = False
 
 
-def _ensure(catalog) -> None:
+def _ensure(catalog: Catalog) -> None:
     """幂等建表（进程级 flag，同 alert_checker 先例）。"""
     global _l2_tables_ensured
     if _l2_tables_ensured:
@@ -172,7 +173,7 @@ def _day_bounds(d: date) -> tuple[datetime, datetime]:
     )
 
 
-def _asset_names(catalog, asset_ids: list[str]) -> dict[str, str]:
+def _asset_names(catalog: Catalog, asset_ids: list[str]) -> dict[str, str]:
     """silver_assets 名称映射；表缺失/空 → {}（name=null 合法）。"""
     if not asset_ids:
         return {}
@@ -407,7 +408,7 @@ async def stock_flow_series(
     }
 
 
-def _minute_price_with_pct(catalog, asset_id: str, trade_date: date) -> list[dict]:
+def _minute_price_with_pct(catalog: Catalog, asset_id: str, trade_date: date) -> list[dict]:
     """分时价格 + 昨收基准 pct_chg；任一依赖缺失 → []（前端走空态文案）。
 
     昨收优先级：silver_prices_1d 前一交易日 → 分钟湖前一日最后 close。
@@ -441,7 +442,7 @@ def _minute_price_with_pct(catalog, asset_id: str, trade_date: date) -> list[dic
     return out
 
 
-def _prev_close(catalog, asset_id: str, trade_date: date) -> float | None:
+def _prev_close(catalog: Catalog, asset_id: str, trade_date: date) -> float | None:
     """昨收：1d 表优先，分钟湖兜底。"""
     try:
         df = catalog.query(

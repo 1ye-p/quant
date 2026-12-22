@@ -94,3 +94,39 @@ class TestFactorCorrelation:
         assert resp.status_code == 200
         assert "error" in resp.json()
         assert resp.json()["matrix"] == []
+
+
+class TestQuickCorrelation:
+    """Q2-1 (2026-12-18): 注解棘轮翻出 /factors/correlation 的同型漏网 bug。
+
+    ``_compute_correlation_sync`` 调 ``polars.Series.corr()``（不存在）——
+    Q1 只修了 /analytics/factor-correlation，本端点漏网：两个已物化因子 +
+    ≥10 联合观测即 AttributeError → 500。修复同型（``pl.corr`` 表达式）。
+    """
+
+    def test_two_factors_quick_correlation_200(self, client: TestClient, catalog: Catalog):
+        _seed_factor_values(catalog)
+        resp = client.post(
+            "/api/v1/factors/correlation",
+            json={"factors": ["f1", "f2"], "feature_set_version": "v1"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        matrix = body["correlation_matrix"]
+        assert set(matrix) == {"f1", "f2"}
+        assert matrix["f1"]["f1"] == 1.0
+        # f2 = 2*f1+1 → perfectly correlated（修复前此处 500）
+        assert abs(matrix["f1"]["f2"] - 1.0) < 1e-9
+        # |r|>0.7 → 高相关 warning（每对一条）
+        assert any("f1" in w and "f2" in w for w in body["warnings"])
+
+    def test_quick_correlation_version_autodetect(self, client: TestClient, catalog: Catalog):
+        """feature_set_version 留空 → 自动取最新版本（现有契约）。"""
+        _seed_factor_values(catalog, version="v1")
+        _seed_factor_values(catalog, version="v2")
+        resp = client.post(
+            "/api/v1/factors/correlation",
+            json={"factors": ["f1", "f2"], "feature_set_version": ""},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["correlation_matrix"] != {}

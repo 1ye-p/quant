@@ -16,7 +16,7 @@ from cquant.backtest_vector.prices import adjusted_ohlc_sql
 from cquant.core.errors import FactorComputeError
 from cquant.datahub.catalog import Catalog
 from cquant.factorlab.factor import FactorRegistry
-from cquant.factorlab.pipeline import FeaturePipeline, PipelineSpec
+from cquant.factorlab.pipeline import FeaturePipeline, FeatureSetVersion, PipelineSpec
 
 logger = logging.getLogger(__name__)
 
@@ -426,7 +426,7 @@ class FactorMaterializer:
             return pl.DataFrame()
         return df
 
-    def _write_factor_values(self, feature_set) -> None:
+    def _write_factor_values(self, feature_set: FeatureSetVersion) -> None:
         """Unpivot feature_set.data and write to gold_factor_values."""
         id_cols = ["asset_id", "trade_date"]
         factor_names = [c for c in feature_set.data.columns if c not in id_cols]

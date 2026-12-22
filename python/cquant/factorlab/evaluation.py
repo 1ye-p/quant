@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import polars as pl
@@ -35,7 +37,8 @@ class FactorEvaluator:
     # helpers
     # ------------------------------------------------------------------
 
-    def _corr_fn(self):
+    def _corr_fn(self) -> Callable[..., Any]:
+        # scipy（无 stubs）→ spearmanr/pearsonr 均为 Any；返回统一 Callable 面
         if self.method == "rank":
             return spearmanr
         elif self.method == "pearson":

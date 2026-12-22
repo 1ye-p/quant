@@ -77,7 +77,7 @@ _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 class GuardError(Exception):
     """Every guard failure carries a machine-readable ``stage`` tag."""
 
-    def __init__(self, stage: str, message: str):
+    def __init__(self, stage: str, message: str) -> None:
         super().__init__(message)
         self.stage = stage
 

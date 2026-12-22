@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 from cquant.datahub.pipelines.announce_backfill import derive_conservative_announce
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from cquant.datahub.catalog import Catalog
     from cquant.scheduler import StrategyScheduler
 
@@ -143,7 +145,7 @@ def _update_from_akshare(
     return _upsert_records(catalog, records, updated_at)
 
 
-def _parse_akshare_financial(df, report_date: str) -> dict | None:
+def _parse_akshare_financial(df: pd.DataFrame | None, report_date: str) -> dict | None:
     """解析 akshare ``stock_financial_abstract`` 返回的财务摘要 DataFrame。
 
     akshare 该接口（新浪财经源）返回长表，列为 ``item``（中文指标名）和
@@ -162,8 +164,6 @@ def _parse_akshare_financial(df, report_date: str) -> dict | None:
     dict | None
         与 silver_fundamentals 列结构一致的 dict；无法提取任何数值时返回 None。
     """
-    import pandas as pd  # noqa: PLC0415
-
     if df is None or getattr(df, "empty", True):
         return None
 
@@ -173,7 +173,7 @@ def _parse_akshare_financial(df, report_date: str) -> dict | None:
     else:  # 宽表：直接以列名作为指标名
         lookup = {str(c): df[c].iloc[0] for c in df.columns}
 
-    def _pick(*keywords: str):
+    def _pick(*keywords: str) -> object | None:
         """返回第一个指标名包含任一关键字的原始值。"""
         for name, raw in lookup.items():
             if any(kw in name for kw in keywords):
@@ -204,12 +204,10 @@ def _parse_akshare_financial(df, report_date: str) -> dict | None:
     if not any(v is not None for k, v in row.items() if k != "report_date"):
         return None
 
-    # 静默消除未使用导入告警（pd 仅用于类型探测，保留以便扩展）
-    _ = pd
     return row
 
 
-def _to_float(value, is_percent: bool = False) -> float | None:
+def _to_float(value: object | None, is_percent: bool = False) -> float | None:
     """将 akshare 字符串指标值安全转换为 float。
 
     处理 ``%``、``亿``、``万``、``--``、空白与千分位逗号；解析失败返回 None。

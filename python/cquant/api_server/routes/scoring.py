@@ -129,10 +129,9 @@ def _run_scoring_task(run_id: str, body: ScoringConfigBody, catalog: Catalog) ->
             penalty_per_missing=body.penalty_per_missing,
         )
 
-        # Q2-1 注解后显式化的存量错配：CrossSectionScorer.__init__ 注解为
-        # DuckDBPyConnection 但运行时按 Catalog 用（其内部 query 调用自带同款
-        # ignore）。修正注解属 factorlab 域（Q2-2 候选），此处零行为保留。
-        scorer = CrossSectionScorer(catalog)  # type: ignore[arg-type]
+        # Q2-2 归因修正收口：CrossSectionScorer.__init__ 已按真实用法注解为
+        # Catalog（factorlab 域），此处 ignore 移除。
+        scorer = CrossSectionScorer(catalog)
         result = scorer.score(config, body.feature_set_version, body.start_date, body.end_date)
 
         if not result.is_empty():

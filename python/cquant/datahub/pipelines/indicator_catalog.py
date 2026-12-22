@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from cquant.datahub.catalog import Catalog
 
@@ -108,12 +109,16 @@ def list_catalog(catalog: Catalog) -> list[dict]:
     return out
 
 
-def _anchor_date(catalog: Catalog):
+def _anchor_date(catalog: Catalog) -> date | None:
+    """价格库时间锚（B2 纪律：``max(trade_date)``，绝不用 ``CURRENT_DATE``）。
+
+    空表时 SQL 聚合仍返回单行 NULL → None。
+    """
     df = catalog.query("SELECT max(trade_date) AS a FROM silver_prices_1d")
     return df.item(0, "a")
 
 
-def _trading_days_behind(catalog: Catalog, latest, anchor) -> int:
+def _trading_days_behind(catalog: Catalog, latest: date, anchor: date) -> int:
     """Trading days in (latest, anchor], counted as actual distinct
     ``silver_prices_1d`` trade dates — exact for a populated prices store."""
     return catalog.query(
@@ -123,7 +128,9 @@ def _trading_days_behind(catalog: Catalog, latest, anchor) -> int:
     ).item(0, "n")
 
 
-def _is_stale(catalog: Catalog, anchor, latest, frequency: str | None) -> bool:
+def _is_stale(
+    catalog: Catalog, anchor: date | None, latest: date | None, frequency: str | None
+) -> bool:
     if anchor is None:
         return False
     if latest is None:

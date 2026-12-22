@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +78,11 @@ class AdjustmentVerifier:
 
     Parameters
     ----------
-    catalog : Any
+    catalog : Catalog
         A DuckDB Catalog instance.
     """
 
-    def __init__(self, catalog: Any):
+    def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
 
     def verify(

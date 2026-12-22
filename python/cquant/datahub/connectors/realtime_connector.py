@@ -13,9 +13,12 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +80,7 @@ class QuoteFeed:
         feed.subscribe(["600036"], callback=my_callback, interval=5)
     """
 
-    def __init__(self, catalog: Any = None) -> None:
+    def __init__(self, catalog: Catalog | None = None) -> None:
         self._catalog = catalog
         self._polling = False
         self._poll_thread: threading.Thread | None = None
@@ -166,7 +169,7 @@ class QuoteFeed:
 
         self._polling = True
 
-        def _poll_loop():
+        def _poll_loop() -> None:
             while self._polling:
                 try:
                     quotes = self.get_quotes(symbols)
@@ -232,9 +235,13 @@ class QuoteFeed:
         except Exception as exc:
             logger.error("Failed to persist quotes: %s", exc)
 
-    def _parse_row(self, code: str, row: Any) -> Quote:
+    def _parse_row(
+        self, code: str, row: Any  # noqa: ANN401 — pandas iterrows() 行（Series，元素 str/float/NaN 混合）
+    ) -> Quote:
         """Parse a DataFrame row into a Quote."""
-        def _safe_float(val: Any, default: float = 0.0) -> float:
+        def _safe_float(
+            val: Any, default: float = 0.0  # noqa: ANN401 — pandas 单元格值（str/float/NaN/None）
+        ) -> float:
             try:
                 if val is None or str(val) == "-":
                     return default
@@ -247,7 +254,9 @@ class QuoteFeed:
             # 毒化 Quote.price 下游（paper sizing / 监控告警）。
             return default if math.isnan(f) else f
 
-        def _safe_int(val: Any, default: int = 0) -> int:
+        def _safe_int(
+            val: Any, default: int = 0  # noqa: ANN401 — 同 _safe_float：pandas 单元格动态值
+        ) -> int:
             try:
                 if val is None or str(val) == "-":
                     return default
@@ -288,7 +297,7 @@ class RealtimeQuoteConnector:
     This is NOT a DataConnector subclass (different interface for real-time vs historical).
     """
 
-    def __init__(self, catalog: Any = None) -> None:
+    def __init__(self, catalog: Catalog | None = None) -> None:
         self._feed = QuoteFeed(catalog=catalog)
 
     @property

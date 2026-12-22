@@ -14,10 +14,13 @@ ExpressionFactor）同层同模式。
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING
 
 from cquant.datahub.external_loader import MARKET_SENTINEL
 from cquant.factorlab.factors._external import ExternalIndicatorFactor
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +35,7 @@ ORDER BY indicator_key
 """
 
 
-def load_external_indicator_factors(catalog: Any) -> list[ExternalIndicatorFactor]:
+def load_external_indicator_factors(catalog: Catalog) -> list[ExternalIndicatorFactor]:
     """扫描 silver_external_indicators，返回个股级 identity factor 实例列表。
 
     表不存在或查询失败时返回空列表（不阻塞物化流程——外部指标是可选数据面）。

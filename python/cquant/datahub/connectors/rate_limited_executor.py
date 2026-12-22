@@ -31,7 +31,7 @@ class RateLimitConfig:
 class RateLimitedExecutor:
     """Executes tasks with rate limiting and retry logic."""
 
-    def __init__(self, config: RateLimitConfig, max_workers: int = 4):
+    def __init__(self, config: RateLimitConfig, max_workers: int = 4) -> None:
         self._config = config
         self._max_workers = max_workers
         self._interval = 60.0 / config.requests_per_minute  # seconds between requests
@@ -39,7 +39,7 @@ class RateLimitedExecutor:
         self._request_count = 0
         self._minute_start = time.time()
 
-    def _wait_for_rate_limit(self):
+    def _wait_for_rate_limit(self) -> None:
         """Wait if necessary to respect rate limit."""
         now = time.time()
 
@@ -66,7 +66,12 @@ class RateLimitedExecutor:
         self._last_request_time = time.time()
         self._request_count += 1
 
-    def execute_with_retry(self, task: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    def execute_with_retry(
+        self,
+        task: Callable[..., T],
+        *args: Any,  # noqa: ANN401 — 透传给具体 connector 任务（Callable[..., T] 开放签名）
+        **kwargs: Any,  # noqa: ANN401 — 同上
+    ) -> T:
         """Execute a single task with retry logic."""
         last_error = None
         for attempt in range(self._config.max_retries + 1):
@@ -96,8 +101,8 @@ class RateLimitedExecutor:
     def execute_parallel(
         self,
         tasks: list[Callable[..., T]],
-        *args: Any,
-        **kwargs: Any,
+        *args: Any,  # noqa: ANN401 — 透传给各任务（execute_with_retry 同款）
+        **kwargs: Any,  # noqa: ANN401 — 同上
     ) -> list[T | Exception]:
         """Execute multiple tasks in parallel with rate limiting."""
         results: list[T | Exception] = [None] * len(tasks)  # type: ignore

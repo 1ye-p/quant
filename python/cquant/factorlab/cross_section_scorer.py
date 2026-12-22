@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-import duckdb
 import numpy as np
 import polars as pl
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +49,7 @@ class ScoringConfig:
 class CrossSectionScorer:
     """截面打分器。"""
 
-    def __init__(self, catalog: duckdb.DuckDBPyConnection):
+    def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
 
     def score(
@@ -95,16 +97,18 @@ class CrossSectionScorer:
         factor_names = [fw.factor_name for fw in config.factors]
         in_ph = ",".join(["?" for _ in factor_names])
         params = [feature_set_version] + factor_names + [start_date, end_date]
-        df = self.catalog.query(  # type: ignore[call-arg]
+        df = self.catalog.query(
             f"SELECT asset_id, trade_date, factor_name, value "
             f"FROM gold_factor_values "
             f"WHERE feature_set_version = ? AND factor_name IN ({in_ph}) "
             f"AND trade_date >= ? AND trade_date <= ?",
-            params,  # type: ignore[arg-type]
+            params,
         )
-        if df.is_empty():  # type: ignore[operator]
-            return df  # type: ignore[return-value]
-        return df.pivot(  # type: ignore[operator]
+        if df.is_empty():
+            return df
+        # polars≥1.0 已将 `columns` 改名 `on`；运行时保留弃用别名（零行为变化），
+        # stub 不识别故 ignore —— api_server/routes/factors.py L1135 同款先例。
+        return df.pivot(  # type: ignore[call-arg]
             index=["asset_id", "trade_date"],
             columns="factor_name",
             values="value",
@@ -301,17 +305,17 @@ class CrossSectionScorer:
         # Load market cap from silver_valuation_daily (trade_date-aligned, PIT-correct)
         if "market_cap" in neutralize:
             try:
-                mktcap_df = self.catalog.query(  # type: ignore[call-arg]
+                mktcap_df = self.catalog.query(
                     """
                     SELECT asset_id, trade_date, market_cap
                     FROM silver_valuation_daily
                     WHERE trade_date >= ? AND trade_date <= ?
                       AND market_cap IS NOT NULL AND market_cap > 0
                     """,
-                    [start_date, end_date],  # type: ignore[arg-type]
+                    [start_date, end_date],
                 )
-                if not mktcap_df.is_empty():  # type: ignore[operator]
-                    mktcap_df = mktcap_df.with_columns(  # type: ignore[operator]
+                if not mktcap_df.is_empty():
+                    mktcap_df = mktcap_df.with_columns(
                         pl.col("market_cap").log().alias("ln_mktcap")
                     ).drop("market_cap")
                     parts.append(mktcap_df)
@@ -328,23 +332,23 @@ class CrossSectionScorer:
                     WHERE industry IS NOT NULL AND industry != ''
                     """
                 )
-                if not industry_df.is_empty():  # type: ignore[operator]
+                if not industry_df.is_empty():
                     # One-hot encode industry
-                    industries = industry_df["industry"].unique().sort().to_list()  # type: ignore[call-arg,operator]
+                    industries = industry_df["industry"].unique().sort().to_list()
                     for ind in industries:
                         safe_name = ind.replace(" ", "_").replace("/", "_")
-                        industry_df = industry_df.with_columns(  # type: ignore[operator]
+                        industry_df = industry_df.with_columns(
                             (pl.col("industry") == ind).cast(pl.Float64).alias(f"industry_{safe_name}")
                         )
-                    industry_df = industry_df.drop("industry")  # type: ignore[operator]
+                    industry_df = industry_df.drop("industry")
 
                     # Get distinct trade_dates from factors
-                    dates_df = self.catalog.query(  # type: ignore[call-arg]
+                    dates_df = self.catalog.query(
                         "SELECT DISTINCT trade_date FROM gold_factor_values "
                         "WHERE trade_date >= ? AND trade_date <= ? ORDER BY trade_date",
-                        [start_date, end_date],  # type: ignore[arg-type]
+                        [start_date, end_date],
                     )
-                    if not dates_df.is_empty():  # type: ignore[operator]
+                    if not dates_df.is_empty():
                         # Cross join to create per-date industry mapping
                         industry_df = industry_df.join(dates_df, how="cross")
                         parts.append(industry_df)

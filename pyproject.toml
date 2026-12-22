@@ -95,7 +95,8 @@ ignore = [
 
 # ── 注解债务棘轮（Q2-1 立规）────────────────────────────────────────────
 # ANN 组已全局 select；下列目录的注解债务尚未清偿，暂缓执法。
-# 执法区（Q2-1 起）：api_server / qlib_bridge —— ruff+mypy 双执法，零 ANN 违规。
+# 执法区（Q2-1 起）：api_server / qlib_bridge；Q2-2 起：datahub / factorlab
+# —— ruff+mypy 双执法，零 ANN 违规。
 #
 # 棘轮纪律（只紧不松）：
 #   1. 本清单只许【删除】条目（= 目录进执法区，收紧），不许【新增】（= 放宽）。
@@ -103,7 +104,7 @@ ignore = [
 #   2. 新建目录不在清单内，默认进执法区（新代码必须注解）。
 #   3. 目录进执法区前须补齐注解至该目录 ruff 绿（流程见 Q2-1 卡）。
 # 债务余额（函数数，mypy 口径）：backtest_vector 35（R0 冻结区，解冻流程另议）/
-#   其余目录合计 50 —— Q2-2 候选清单见 CHANGE.md Q2-1 条目。
+#   其余目录合计 50 —— Q2-3 候选清单见 CHANGE.md Q2-2 条目（首选 scheduler 35）。
 "python/tests/**" = ["ANN"]
 "python/cquant/ai_advisor/**" = ["ANN"]
 "python/cquant/backtest_event/**" = ["ANN"]
@@ -111,9 +112,7 @@ ignore = [
 "python/cquant/bt_analyzer/**" = ["ANN"]
 "python/cquant/cli/**" = ["ANN"]
 "python/cquant/core/**" = ["ANN"]
-"python/cquant/datahub/**" = ["ANN"]
 "python/cquant/execution/**" = ["ANN"]
-"python/cquant/factorlab/**" = ["ANN"]
 "python/cquant/indicator/**" = ["ANN"]
 "python/cquant/knowledge_base/**" = ["ANN"]
 "python/cquant/market_calendar/**" = ["ANN"]
@@ -151,7 +150,13 @@ disallow_untyped_defs = false
 #   2. 新模块默认不进执法区，但公共 API 目录建议直接进（注解即契约）。
 #   3. 进执法区前须补齐注解至该模块 mypy 绿（含 disallow_untyped_defs）。
 # Q2-1 执法区：api_server（86 函数）/ qlib_bridge（43 函数）。
-module = ["cquant.api_server.*", "cquant.qlib_bridge.*"]
+# Q2-2 执法区：datahub（44 函数）/ factorlab（18 函数，随批修 CrossSectionScorer 注解失真）。
+module = [
+    "cquant.api_server.*",
+    "cquant.qlib_bridge.*",
+    "cquant.datahub.*",
+    "cquant.factorlab.*",
+]
 disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]

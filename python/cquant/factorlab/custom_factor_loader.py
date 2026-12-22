@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING
 
 from cquant.factorlab.factors.expression_factor import ExpressionFactor
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +28,7 @@ CREATE TABLE IF NOT EXISTS meta_custom_factors (
 """
 
 
-def load_custom_factors(catalog: Any) -> list[ExpressionFactor]:
+def load_custom_factors(catalog: Catalog) -> list[ExpressionFactor]:
     """读取 meta_custom_factors 表，返回 ExpressionFactor 实例列表。
 
     表不存在或读取失败时返回空列表（不阻塞物化流程）。

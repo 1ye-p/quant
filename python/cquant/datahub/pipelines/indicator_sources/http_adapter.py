@@ -64,7 +64,7 @@ def _weekday_sequence(start: date, end: date) -> list[date]:
 class HTTPIndicatorAdapter:
     """Standard refresh-protocol adapter over a :class:`CustomHTTPConfig`."""
 
-    def __init__(self, name: str, cfg: CustomHTTPConfig):
+    def __init__(self, name: str, cfg: CustomHTTPConfig) -> None:
         self.name = name  # 'custom_http:' + source_name（refresh 日志/目录行用）
         self.cfg = cfg
 

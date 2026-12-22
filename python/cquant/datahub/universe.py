@@ -17,9 +17,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +69,7 @@ class PointInTimeUniverse:
 
     Parameters
     ----------
-    catalog : Any
+    catalog : Catalog
         A DuckDB Catalog instance.
     metadata_table : str
         Table containing stock metadata with list_date, delist_date columns.
@@ -75,9 +78,9 @@ class PointInTimeUniverse:
 
     def __init__(
         self,
-        catalog: Any,
+        catalog: Catalog,
         metadata_table: str = "silver_assets",
-    ):
+    ) -> None:
         _ALLOWED_TABLES = {"silver_assets", "silver_fundamentals"}
         if metadata_table not in _ALLOWED_TABLES:
             raise ValueError(f"metadata_table '{metadata_table}' not in allowed tables: {_ALLOWED_TABLES}")

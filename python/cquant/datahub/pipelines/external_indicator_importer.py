@@ -335,7 +335,7 @@ class ExternalIndicatorImporter:
             return 0
 
     @staticmethod
-    def _to_date(v) -> date | None:
+    def _to_date(v: object) -> date | None:
         if v is None:
             return None
         if isinstance(v, date):

@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Protocol, runtime_checkable
@@ -209,7 +210,9 @@ _UNIT_PRECHECKS = {"north_acc_trillion": _precheck_north_acc_trillion}
 # ---------------------------------------------------------------------------
 
 
-def _to_polars(raw: Any, context: str) -> pl.DataFrame:
+def _to_polars(
+    raw: Any, context: str  # noqa: ANN401 — 源接口返回帧（pd/pl 混合，akshare/tushare 无 stubs）
+) -> pl.DataFrame:
     if isinstance(raw, pl.DataFrame):
         return raw
     try:
@@ -231,7 +234,7 @@ def _parse_date_col(df: pl.DataFrame, col: str, context: str) -> pl.Series:
 
 
 def _standardize(
-    raw: Any,
+    raw: Any,  # noqa: ANN401 — 源接口返回帧（pd/pl 混合，_to_polars 统一收口）
     *,
     date_col: str,
     value_col: str,
@@ -314,7 +317,7 @@ class AkshareIndicatorAdapter:
     def __init__(self) -> None:
         self._ak: Any = None
 
-    def _client(self) -> Any:
+    def _client(self) -> Any:  # noqa: ANN401 — akshare 模块对象（无 stubs，lazy import）
         if self._ak is None:
             try:
                 import akshare as ak  # lazy（realtime_connector.py 先例）
@@ -370,7 +373,7 @@ class AkshareIndicatorAdapter:
 
     def _day_loop(
         self,
-        fn: Any,
+        fn: Callable[..., Any],  # noqa: ANN401 — getattr(akshare 模块) 得到的动态接口
         m: AkIndicatorMapping,
         start: date,
         end: date,
@@ -462,7 +465,7 @@ class TushareIndicatorAdapter:
             self._token = tok or os.environ.get("TUSHARE_TOKEN", "")
         self._pro: Any = None
 
-    def _client(self) -> Any:
+    def _client(self) -> Any:  # noqa: ANN401 — tushare pro_api 客户端（无 stubs，lazy import）
         if not self._token:
             raise IndicatorFetchError(
                 "tushare adapter: no token available (explicit arg > "

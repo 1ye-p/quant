@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-23] Q2-2：注解债务 ratchet 第二批——datahub + factorlab 双执法区成立，CrossSectionScorer 注解失真归因修正收口（类型: 质量 / Q2-1 偿还层续卡）
+
+- **执行**：data-engineer（worktree agent-a2491e1f1da24ac27，基线 main `452580e`）· 依据任务卡 `docs/plans/2026-12-23-q2-2-annotation-datahub.md`
+- **ratchet 推进（Q2-1 机制直接套用，`pyproject.toml`）**：ruff per-file-ignores 删 `python/cquant/datahub/**` 与 `python/cquant/factorlab/**` 两行（**只删未增**）；mypy 执法区 module 列表增 `cquant.datahub.*` + `cquant.factorlab.*`（**只增未删**）；执法区注释与债务余额同步更新。完成后执法区 = api_server / qlib_bridge / **datahub / factorlab**（ruff+mypy 双执法，零 ANN 违规）
+- **注解补齐（21 文件 +171/-89，含 scoring.py ignore 删除）**：ruff ANN **62 → 0**（datahub 44 项/14 文件 + factorlab 18 项/6 文件，与 Q2-1 清点 44+18 精确一致——两目录无增量债务）；mypy 口径 **45 个 def** 补齐（datahub 37 + factorlab 8）。注解策略延续 Q2-1：①湖/连接器既有风格延续零重构（L2-T1/T2 适配器的 lazy-import 边界原样保留）；②`catalog: Any` 类失真全部归位 `Catalog`（quality_scorer/universe/adjustment_verifier/realtime_connector/两 loader——`Catalog.query() -> pl.DataFrame` 使 df 链路同步获得真实类型）；③`indicator_catalog` 的 `MAX(trade_date)` 锚定三件套精确注解 `date | None`（universe 锚定教训同域代码，注解即文档）；④诚实 `Any`+`noqa: ANN401` 带理由 13 处（adapters 无 stubs 动态边界 5 + executor `Callable[..., T]` 透传 4 + realtime pandas 行/单元格值 3 + `_get_conn` 后端原始连接 1）；⑤`__exit__` 协议完整签名（TracebackType 三参，替代 `*_: Any`）
+- **CrossSectionScorer 归因修正（Q2-1 遗留失真收口）**：`__init__` 注解 `duckdb.DuckDBPyConnection` → `Catalog`（真实用法；factorlab 域修正后）——连带**删除其内部 16 处因失真而生的 `type: ignore`**（query call-arg/arg-type/is_empty operator/pivot return-value 等全链）+ **删除 scoring.py 侧 `type: ignore[arg-type]`**（Q2-1 时显式化的存量错配，本卡归因修正非遮罩）；`import duckdb` 一并清除。保留 1 处带理由 ignore：`pivot(columns=)` polars≥1.0 弃用别名（运行时验证可用 + DeprecationWarning，与 factors.py L1135 同款先例；`on=` 迁移属现代化批次）
+- **棘轮翻出的类型级问题（1 处，stub 联合误报非真 bug）**：`quality_scorer.py:300` `Series.std()` 被 polars stub 过宽注解为 `float | timedelta`（Duration 序列情形），`std_ret > 0` 触发 operator 错误——价格收益率序列运行时恒为 float，`isinstance(std_ret, float)` 零行为收窄（不可达的 timedelta 路径从 TypeError 崩溃变为跳过离群检测，严格更稳健）。**未翻出运行时真 bug**（与 Q2-1 correlation 先例对照：本批两目录的动态边界原本就以 try/except 显式转译，注解收窄未暴露新断层）
+- **import 期求值安全（技术红线，双重核查）**：①静态——20 个触碰文件逐一 `grep -L` 确认 `from __future__ import annotations` 在位（新增 TYPE_CHECKING 导入 12 名全部惰性化：Catalog×8 + pl/pd/psycopg/DuckDBBackend；9 处新建块 + 2 处并入既有块）；②行为——新鲜解释器（`python -I` + worktree sys.path 显式钉入，避免误验主仓安装包）21 模块导入 **21/21 OK**；③A2 零注入 tripwire（`test_catalog_observation_isolation.py` 4 用例）全过——datahub/factorlab 导入面零环境副作用保持
+- **门禁**：ruff `python/cquant` All checks passed；mypy `python/cquant/datahub python/cquant/factorlab` 82 文件 **0 issues**（执法区新配置下含 disallow_untyped_defs）+ 全量 `mypy python/cquant` **393 文件 0 issues**；相关子集两批（12+10 测试文件）exit 0；全量 unit `pytest python/tests/unit -q --no-cov` **exit 0 = 0 failed / 0 errored**（pytest 退出码语义；收集规模同 A2 批 2895——本批零测试文件增删；本机 load≈3.6 wall ≈50min）
+- **剩余债务清单（Q2-3 候选，ruff ANN `--isolated` 口径）**：backtest_vector 53（**R0 冻结区，解冻流程另议**）· **scheduler 35（Q2-3 首选）** · riskguard 17 · ml_lab 11（含 `feature_importance` 提升进 Trainer ABC）· ai_advisor 9 · newsflow 7 · knowledge_base 7 · backtest_event 6（冻结区）· cli 4 · vibe_bridge/strategy_dsl/market_calendar/execution/bt_analyzer 各 3 · pipeline/indicator/core 各 1；tests 目录 3655 项 ANN（独立批次）
+- **关联**：Q2-1（棘轮立规 + CrossSectionScorer 失真显式化——本卡收口）· A2（零注入 tripwire 复验）· Q2-3（scheduler 35 首选）
+
+---
+
 ## [2026-12-22] A2：环境注入面彻底收敛——显式 env bootstrap + app.py 模块级收敛 + JOB_SEMAPHORE 懒化（类型: 架构收敛 / flake 温床根治第二期）
 
 - **执行**：platform-engineer（worktree agent-a852e4c0d23d7c9c8，基线 main `66623bd`）· 依据任务卡 `docs/plans/2026-12-22-a2-env-bootstrap-convergence.md`（A1 续卡——A1 关闭了数据层→api_server 注入向量，本卡做完整解法）

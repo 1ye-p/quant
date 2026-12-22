@@ -21,8 +21,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import polars as pl
+
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -127,11 +132,11 @@ class DataQualityScorer:
 
     Parameters
     ----------
-    catalog : Any
+    catalog : Catalog
         A DuckDB Catalog instance with ``query()`` and ``execute()`` methods.
     """
 
-    def __init__(self, catalog: Any):
+    def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
 
     def score(
@@ -194,7 +199,7 @@ class DataQualityScorer:
         )
 
     def _score_completeness(
-        self, df: Any, start_date: str, end_date: str
+        self, df: pl.DataFrame, start_date: str, end_date: str
     ) -> CompletenessReport:
         """Score data completeness."""
 
@@ -246,7 +251,7 @@ class DataQualityScorer:
             column_missing=col_missing,
         )
 
-    def _score_consistency(self, df: Any) -> ConsistencyReport:
+    def _score_consistency(self, df: pl.DataFrame) -> ConsistencyReport:
         """Score data consistency (outliers, OHLC violations)."""
         total_rows = len(df)
         issues: list[str] = []
@@ -292,7 +297,10 @@ class DataQualityScorer:
                 if len(returns) > 0:
                     mean_ret = returns.mean()
                     std_ret = returns.std()
-                    if std_ret and std_ret > 0:
+                    # polars stub 将 Series.std() 过宽注解为 float | timedelta
+                    # （Duration 序列情形）；价格收益率序列运行时恒为 float，
+                    # isinstance 即零行为收窄。
+                    if std_ret and isinstance(std_ret, float) and std_ret > 0:
                         outliers = returns.filter((returns - mean_ret).abs() > 5 * std_ret)
                         outlier_count = len(outliers)
             except Exception:
@@ -321,7 +329,7 @@ class DataQualityScorer:
             cross_field_issues=issues,
         )
 
-    def _score_freshness(self, df: Any, expected_end: str) -> FreshnessReport:
+    def _score_freshness(self, df: pl.DataFrame, expected_end: str) -> FreshnessReport:
         """Score data freshness."""
         latest_date = ""
         if "trade_date" in df.columns:
@@ -360,7 +368,7 @@ class DataQualityScorer:
         )
 
 
-def _parse_date(date_str: str):
+def _parse_date(date_str: str) -> date | None:
     """Parse a date string."""
     from datetime import datetime as dt
     try:

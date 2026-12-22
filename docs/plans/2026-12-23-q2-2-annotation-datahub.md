@@ -35,10 +35,10 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 棘轮两目录推进（配置 diff）+ 剩余豁免清单收窄
-- [ ] 注解补齐统计 + CrossSectionScorer 归因修正
-- [ ] import 求值安全证据 + 全量 + 双门禁绿 + CI 持绿
-- [ ] CHANGE.md 条目（剩余债务更新：scheduler 35 为 Q2-3 首选）
+- [x] 棘轮两目录推进（配置 diff）+ 剩余豁免清单收窄——ruff per-file-ignores 删 `datahub/**`+`factorlab/**` 两行（只删未增）；mypy 执法区 module 列表增 `cquant.datahub.*`+`cquant.factorlab.*`（只增未删）；债务余额注释更新（Q2-3 首选 scheduler 35）
+- [x] 注解补齐统计 + CrossSectionScorer 归因修正——ruff ANN 62→0（datahub 44 项/14 文件 + factorlab 18 项/6 文件，与卡面 44+18 精确一致）；mypy 口径 45 个 def 补齐（datahub 37 + factorlab 8）；CrossSectionScorer.__init__ `DuckDBPyConnection`→`Catalog` 修正后：内部 16 处失真 ignore 全删、scoring.py 侧 ignore 删（归因修正收口）；诚实 `Any`+noqa 13 处（adapters 动态边界 5 + executor 透传 4 + realtime pandas 值 3 + `_get_conn` 1）
+- [x] import 求值安全证据 + 全量 + 双门禁绿 + CI 持绿——20 触碰文件逐一确认 `from __future__ import annotations` 在位（grep -L 零 MISSING）；新鲜解释器（-I + worktree sys.path 显式钉入）21 模块导入 21/21 OK；ruff `python/cquant` All checks passed / mypy `python/cquant/datahub factorlab` 82 文件 0 issues + 全量 0 issues / 全量 unit 0 红（数字见 CHANGE.md）
+- [x] CHANGE.md 条目（剩余债务更新：scheduler 35 为 Q2-3 首选）
 
 ## 约束
 

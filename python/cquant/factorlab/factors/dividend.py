@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import polars as pl
 
@@ -116,7 +116,7 @@ class _DividendEventFactor(Factor):
         self,
         in_window: pl.DataFrame,
         close: float | None,
-        trade_date,
+        trade_date: date,
         all_events: pl.DataFrame,
         window: timedelta,
     ) -> float | None:
@@ -145,7 +145,14 @@ class DividendYield12M(_DividendEventFactor):
     def lookback_days(self) -> int:
         return 400  # 365 天窗口 + 缓冲
 
-    def _aggregate(self, in_window, close, trade_date, all_events, window):
+    def _aggregate(
+        self,
+        in_window: pl.DataFrame,
+        close: float | None,
+        trade_date: date,
+        all_events: pl.DataFrame,
+        window: timedelta,
+    ) -> float | None:
         if in_window.is_empty() or close is None or close == 0:
             return None
         total_cash = in_window["cash_amount"].sum()
@@ -175,7 +182,14 @@ class DividendMomentum(_DividendEventFactor):
     def lookback_days(self) -> int:
         return 765  # 730 天窗口 + 缓冲
 
-    def _aggregate(self, in_window, close, trade_date, all_events, window):
+    def _aggregate(
+        self,
+        in_window: pl.DataFrame,
+        close: float | None,
+        trade_date: date,
+        all_events: pl.DataFrame,
+        window: timedelta,
+    ) -> float | None:
         # in_window 是 [t-730, t]，需拆成本年 (t-365, t] 与上年 [t-730, t-365]
         from datetime import timedelta as _td
         half = _td(days=365)

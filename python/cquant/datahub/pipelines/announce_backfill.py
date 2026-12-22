@@ -20,6 +20,10 @@ import calendar
 import datetime as dt
 import logging
 from datetime import date
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +89,7 @@ _CANDIDATE_WHERE = (
 )
 
 
-def backfill_announce_dates(catalog, *, dry_run: bool = False) -> dict:
+def backfill_announce_dates(catalog: Catalog, *, dry_run: bool = False) -> dict:
     """Backfill announce_date on silver_fundamentals covering two row classes
     (idempotent):
 

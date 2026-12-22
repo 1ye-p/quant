@@ -6,9 +6,12 @@ Pattern: Short-lived psycopg v3 connections, no pool.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
+
+if TYPE_CHECKING:
+    import psycopg
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +31,10 @@ class PostgresBackend:
         self._dsn = dsn
         self._connect_timeout = connect_timeout
         self._statement_timeout_ms = statement_timeout_ms
-        self._conn = None
+        self._conn: psycopg.Connection[Any] | None = None
         logger.info("PostgreSQL backend initialized")
 
-    def _get_conn(self):
+    def _get_conn(self) -> psycopg.Connection[Any]:
         """Get or create short-lived connection."""
         import psycopg
         if self._conn is not None and not self._conn.closed:

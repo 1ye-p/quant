@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 import polars as pl
@@ -24,6 +25,7 @@ from cquant.core.errors import CatalogError
 
 if TYPE_CHECKING:
     from cquant.datahub.backend import CatalogBackend
+    from cquant.datahub.backends.duckdb_backend import DuckDBBackend
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +117,7 @@ def _observe_duckdb(operation: str) -> Iterator[None]:
         yield
 
 
-def _try_alter_add_column(backend, stmt: str, exc: Exception) -> bool:
+def _try_alter_add_column(backend: CatalogBackend, stmt: str, exc: Exception) -> bool:
     """Auto-heal: if a DDL statement fails because a column is missing, try ALTER TABLE ADD COLUMN.
 
     Returns True if the error was resolved (caller should continue), False otherwise.
@@ -187,15 +189,21 @@ class Catalog:
             if not read_only:
                 self._start_checkpoint_thread()
 
-    def _get_conn(self):
-        """Compatibility shim — returns the raw backend connection if available."""
+    def _get_conn(self) -> Any:  # noqa: ANN401 — 后端特定原始连接（duckdb/psycopg 无公共基类）
+        """Compatibility shim — returns the raw backend connection if available.
+
+        后端特定原始连接（DuckDBBackend → DuckDBPyConnection，
+        PostgresBackend → psycopg Connection），无统一基类故 Any。
+        """
         return getattr(self._backend, "_conn", None)
 
     # ------------------------------------------------------------------
     # Connection self-heal (WAL governance)
     # ------------------------------------------------------------------
 
-    def _connect_duckdb_with_self_heal(self, db_path: str, read_only: bool):
+    def _connect_duckdb_with_self_heal(
+        self, db_path: str, read_only: bool
+    ) -> DuckDBBackend:
         """Open a DuckDB backend, quarantining a corrupt WAL and retrying once.
 
         Both CLI and API obtain their connection through :class:`Catalog`, so
@@ -584,7 +592,12 @@ CREATE TABLE IF NOT EXISTS meta_model_registry (
     def __enter__(self) -> Catalog:
         return self
 
-    def __exit__(self, *_: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         self.close()
 
 

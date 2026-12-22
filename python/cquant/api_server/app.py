@@ -8,29 +8,22 @@ Usage::
     # Or via Python:
     from cquant.api_server.app import create_app
     app = create_app()
+
+A2 (2026-12-22): importing this module is side-effect free — the process-env
+setup (proxy clearing + ``.env`` bootstrap) and every route import now live
+inside :func:`create_app`. The module-level ``app`` attribute is provided
+lazily via PEP 562 ``__getattr__`` so that ``uvicorn cquant.api_server.app:app``
+and ``from cquant.api_server.app import app`` keep working without assembling
+the app at import time.
 """
 
 from __future__ import annotations
 
-# Disable system proxy for data fetching
-import os
-
-os.environ.setdefault("NO_PROXY", "*")
-os.environ.setdefault("no_proxy", "*")
-os.environ.pop("HTTP_PROXY", None)
-os.environ.pop("HTTPS_PROXY", None)
-os.environ.pop("http_proxy", None)
-os.environ.pop("https_proxy", None)
-
-# Load .env file
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
 import logging
+import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -41,34 +34,7 @@ from cquant.api_server.middleware import (
     StructuredLoggingMiddleware,
     configure_structured_logging,
 )
-from cquant.api_server.routes import (
-    advisor,
-    alerts,
-    auth,
-    backtests,
-    datasets,
-    demo,
-    factors,
-    health,
-    indicators,
-    jobs,
-    knowledge,
-    l2,
-    live,
-    market,
-    metrics,
-    ml,
-    news,
-    optimize,
-    pipeline,
-    plugins,
-    query,
-    risk,
-    scoring,
-    share,
-    strategies,
-    trading,
-)
+from cquant.core.env_bootstrap import ensure_env_loaded
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +50,24 @@ _DESCRIPTION = (
 def _get_limiter_key(request: Request) -> str:
     """Use client IP as rate limit key."""
     return request.client.host if request.client else "unknown"
+
+
+def _configure_process_env() -> None:
+    """Process-entry env setup, in the pre-A2 module-level order.
+
+    1. Disable system proxy for data fetching (unchanged semantics).
+    2. Bootstrap ``.env`` exactly once via :func:`ensure_env_loaded` — the
+       sole dotenv call site in the codebase. This MUST run before any route
+       module import so env-consuming singletons (``deps.JOB_SEMAPHORE`` lazy
+       build, ``CQUANT_AUTH_MODE``, engine flags) observe ``.env`` values.
+    """
+    os.environ.setdefault("NO_PROXY", "*")
+    os.environ.setdefault("no_proxy", "*")
+    os.environ.pop("HTTP_PROXY", None)
+    os.environ.pop("HTTPS_PROXY", None)
+    os.environ.pop("http_proxy", None)
+    os.environ.pop("https_proxy", None)
+    ensure_env_loaded()
 
 
 @asynccontextmanager
@@ -152,6 +136,41 @@ def create_app(
     debug: bool = False,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
+    # ── Process-entry env bootstrap (A2) ──────────────────────────────────────
+    # Proxy clearing + one-shot .env load happen before the route imports
+    # below — this preserves the pre-A2 module-level ordering semantics
+    # (env setup → import routes) while making module import side-effect free.
+    _configure_process_env()
+
+    from cquant.api_server.routes import (  # noqa: F401 — assembled below
+        advisor,
+        alerts,
+        auth,
+        backtests,
+        datasets,
+        demo,
+        factors,
+        health,
+        indicators,
+        jobs,
+        knowledge,
+        l2,
+        live,
+        market,
+        metrics,
+        ml,
+        news,
+        optimize,
+        pipeline,
+        plugins,
+        query,
+        risk,
+        scoring,
+        share,
+        strategies,
+        trading,
+    )
+
     app = FastAPI(
         title=_TITLE,
         description=_DESCRIPTION,
@@ -282,7 +301,20 @@ def create_app(
     return app
 
 
-# Module-level app instance for uvicorn
-app: FastAPI = create_app()
+# ── Lazy module-level app (PEP 562) ─────────────────────────────────────────
+# ``uvicorn cquant.api_server.app:app`` and ``from cquant.api_server.app
+# import app`` resolve this attribute lazily: the first access assembles the
+# application (bootstrap → routes → middleware), the result is cached in
+# module globals, and merely *importing* the module stays side-effect free
+# (A2: zero-injection tripwire covers ``import cquant.api_server``).
+
+
+def __getattr__(name: str) -> Any:  # noqa: ANN401 — PEP 562 规范签名
+    """Lazily provide the module-level ``app`` singleton on first access."""
+    if name == "app":
+        application = create_app()
+        globals()["app"] = application
+        return application
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

@@ -7,6 +7,7 @@ import logging
 import sys
 from datetime import date
 
+from cquant.core.env_bootstrap import ensure_env_loaded
 from cquant.datahub.catalog import Catalog
 
 # Commands that only read from the catalog — safe to run in read-only mode
@@ -1066,6 +1067,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Main CLI entry point."""
+    # Process-entry .env bootstrap (A2) — before any subcommand (or the
+    # scheduler / live subcommands it spawns into) consumes env-dependent
+    # configuration. Idempotent; library modules must never call this.
+    ensure_env_loaded()
     parser = build_parser()
     args = parser.parse_args()
 

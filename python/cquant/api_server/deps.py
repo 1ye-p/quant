@@ -7,6 +7,16 @@ This module also owns the global job concurrency primitives: a bounded
 ``JOB_SEMAPHORE`` that gates heavy background jobs (backtest / factors / ML /
 scoring / datasets / pipeline) and a ``JobQueueStats`` counter that tracks how
 many jobs are waiting and running for frontend display.
+
+A2 (2026-12-22): ``JOB_SEMAPHORE`` is built **lazily on first use** (module
+``__getattr__`` / :func:`get_job_semaphore`) instead of at import time. The
+cap comes from ``CQUANT_MAX_CONCURRENT_JOBS`` — building lazily guarantees the
+value is read *after* the process entry point ran
+``cquant.core.env_bootstrap.ensure_env_loaded`` (G4 wiring: ``.env`` setting
+``CQUANT_MAX_CONCURRENT_JOBS=5`` must yield a capacity-5 semaphore, unset must
+yield the default 2). A module-level read here would silently freeze the
+import-time environment and cut that wire — that exact failure mode is what
+A1's rejection was about.
 """
 
 from __future__ import annotations
@@ -30,12 +40,18 @@ from cquant.core.jobs import JobCancelledError
 
 __all__ = [
     "JOB_REGISTRY",
+    # NOTE: JOB_SEMAPHORE is intentionally absent from __all__ — it is
+    # materialized lazily into module globals (A2), so a static __all__
+    # entry would be an F822 (undefined name). Attribute access and
+    # from-imports still work via the module __getattr__; programmatic
+    # callers should prefer get_job_semaphore().
     "JobCancelledError",
     "JobHandle",
     "activate_job",
     "check_job_cancel",
     "get_job_cancel_event",
     "get_job_progress",
+    "get_job_semaphore",
     "register_job",
     "request_job_cancel",
     "run_job_async",
@@ -57,9 +73,41 @@ from cquant.knowledge_base import KnowledgeBaseService
 # runs them on the event loop where ``async with JOB_SEMAPHORE`` actually
 # blocks, then dispatches the (synchronous) job body to a worker thread via
 # ``asyncio.to_thread`` to avoid blocking the loop while the job runs.
+#
+# A2: the semaphore is NOT built at import time. ``CQUANT_MAX_CONCURRENT_JOBS``
+# is read on first use (after the process entry bootstrapped .env). Resolution
+# order in :func:`get_job_semaphore` is globals-first so tests that
+# ``monkeypatch.setattr(deps, "JOB_SEMAPHORE", ...)`` keep overriding the lazy
+# build, and ``deps.JOB_SEMAPHORE`` attribute access falls back to the module
+# ``__getattr__`` below — both external contract surfaces are unchanged.
 
-#: Maximum number of heavy jobs that may execute concurrently.
-JOB_SEMAPHORE = asyncio.Semaphore(int(os.getenv("CQUANT_MAX_CONCURRENT_JOBS", "2")))
+
+def get_job_semaphore() -> asyncio.Semaphore:
+    """Return the process-wide job semaphore, building it on first use.
+
+    The capacity (``CQUANT_MAX_CONCURRENT_JOBS``, default 2) is read here,
+    i.e. after the process entry point bootstrapped the environment. An
+    already-materialized ``JOB_SEMAPHORE`` in module globals (including one
+    injected by tests via setattr) always wins over a fresh build.
+
+    Concurrency: first use happens on the event loop (``run_job_async``) or
+    during route setup — single-threaded by construction, so the
+    check-then-set below needs no lock.
+    """
+    semaphore = globals().get("JOB_SEMAPHORE")
+    if semaphore is None:
+        semaphore = asyncio.Semaphore(
+            int(os.getenv("CQUANT_MAX_CONCURRENT_JOBS", "2"))
+        )
+        globals()["JOB_SEMAPHORE"] = semaphore
+    return semaphore
+
+
+def __getattr__(name: str) -> Any:  # noqa: ANN401 — PEP 562 规范签名
+    """Lazily materialize ``JOB_SEMAPHORE`` on first module-attribute access."""
+    if name == "JOB_SEMAPHORE":
+        return get_job_semaphore()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class JobQueueStats:
@@ -370,7 +418,10 @@ async def run_job_async(
     if job_id:
         handle = register_job(job_id, job_type=job_type)
     try:
-        async with JOB_SEMAPHORE:
+        # Lazy semaphore (A2): resolved at call time so the capacity reflects
+        # the bootstrapped environment; globals() lookup keeps monkeypatched
+        # replacements (test_job_cooperative_cancel) authoritative.
+        async with get_job_semaphore():
             job_queue_stats.acquire()
             if handle is not None and job_id is not None:
                 # Deadline starts only now (queue wait doesn't burn budget);

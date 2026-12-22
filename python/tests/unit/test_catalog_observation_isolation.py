@@ -146,3 +146,126 @@ def test_metrics_route_reexports_neutral_histogram():
         "routes/metrics.py must re-export the histogram from "
         "cquant.datahub.observation, not construct a second one"
     )
+
+
+# ---------------------------------------------------------------------------
+# A2 (2026-12-22): zero-injection tripwire — importing any cquant subpackage
+# must leave the process environment untouched. Before A2, importing
+# ``cquant.api_server`` (any route pulling the package ``__init__``) executed
+# module-level proxy-env clearing + ``load_dotenv()`` in app.py, injecting the
+# repo-root ``.env`` into whatever process did the import.
+# ---------------------------------------------------------------------------
+
+#: Representative import surface for the tripwire. Covers the A1 data-layer
+#: modules, the whole API package (including ``app`` and ``deps`` — the lazy
+#: JOB_SEMAPHORE / lazy ``app`` attributes must not fire at import), the CLI
+#: module (entry bootstrap lives in ``main()``, not at import), scheduler,
+#: and the remaining light library packages. Heavy optional-dependency
+#: packages (ml_lab / ai_advisor / knowledge_base / mcp_server /
+# backtest_event) are excluded: their import cost and optional deps add
+#: flake surface without any distinct env-writing path.
+_TRIPWIRE_MODULES = (
+    "cquant.core.config",
+    "cquant.core.env_bootstrap",
+    "cquant.core.jobs",
+    "cquant.datahub.catalog",
+    "cquant.datahub.observation",
+    "cquant.datahub.ingest",
+    "cquant.factorlab",
+    "cquant.riskguard",
+    "cquant.backtest_vector",
+    "cquant.execution",
+    "cquant.portfolio_opt",
+    "cquant.registry",
+    "cquant.scheduler",
+    "cquant.scheduler.data_scheduler",
+    "cquant.scheduler.scheduler_lock",
+    "cquant.api_server",
+    "cquant.api_server.app",
+    "cquant.api_server.deps",
+    "cquant.cli.main",
+    "cquant.bt_analyzer",
+    "cquant.strategy_dsl.market_context",
+    "cquant.market_calendar",
+)
+
+#: Env keys whose *set presence* must not change across the imports. The
+#: proxy keys are included because pre-A2 app.py cleared/set them at module
+#: level — same import-side-effect class, pinned alongside.
+_TRIPWIRE_KEY_PREFIXES = ("CQUANT_", "NO_PROXY", "no_proxy", "HTTP_PROXY",
+                          "HTTPS_PROXY", "http_proxy", "https_proxy")
+
+
+def _tripwire_keys() -> dict[str, str]:
+    import os
+
+    return {
+        k: os.environ.get(k, "<absent>")
+        for k in os.environ
+        if k.startswith(_TRIPWIRE_KEY_PREFIXES)
+    }
+
+
+_TRIPWIRE_CHILD = f"""
+import importlib
+import sys
+sys.path.insert(0, sys.argv[1])
+
+snapshot_before = {{
+    k: v for k, v in __import__("os").environ.items()
+    if k.startswith({_TRIPWIRE_KEY_PREFIXES!r})
+}}
+
+for name in {_TRIPWIRE_MODULES!r}:
+    importlib.import_module(name)
+
+import os
+
+snapshot_after = {{
+    k: os.environ.get(k, "<absent>")
+    for k in set(snapshot_before) | {{
+        k for k in os.environ if k.startswith({_TRIPWIRE_KEY_PREFIXES!r})
+    }}
+}}
+
+changed = {{
+    k: (snapshot_before.get(k, "<absent>"), v)
+    for k, v in snapshot_after.items()
+    if snapshot_before.get(k, "<absent>") != v
+}}
+assert not changed, f"imports mutated the process env: {{changed}}"
+
+# The bootstrap flag must also be untouched: importing modules is not an
+# entry point, so .env was never loaded.
+from cquant.core.env_bootstrap import env_bootstrap_done
+
+assert env_bootstrap_done() is False, "an import bootstrapped .env"
+print("CHILD_OK")
+"""
+
+
+def test_importing_subpackages_injects_no_env(tmp_path):
+    """Zero-injection tripwire: the tripwire module set imports cleanly and
+    leaves every CQUANT_*/proxy env key (present or absent) byte-identical.
+
+    Fresh interpreter, cwd scrubbed to tmp_path and all CQUANT_* keys
+    stripped from the child env — a single ``os.environ[...] = ...`` or
+    ``load_dotenv()`` sneaking back into any import path fails this.
+    """
+    child = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(_TRIPWIRE_CHILD), str(_PKG_ROOT)],
+        capture_output=True,
+        text=True,
+        env={
+            k: v
+            for k, v in __import__("os").environ.items()
+            if not k.startswith("CQUANT_")
+        },
+        cwd=str(tmp_path),
+        timeout=300,
+    )
+    assert child.returncode == 0, (
+        "subpackage imports mutated the process env (or broke):\n"
+        f"stdout:\n{child.stdout}\nstderr:\n{child.stderr}"
+    )
+    assert "CHILD_OK" in child.stdout

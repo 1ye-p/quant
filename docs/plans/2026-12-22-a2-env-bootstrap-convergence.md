@@ -46,11 +46,11 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 零注入 tripwire（导入任意子包 env 不变）
-- [ ] JOB_SEMAPHORE 两态接线测试绿
-- [ ] bootstrap 幂等测试（重复调用单次注入）
-- [ ] 全量 + ruff/mypy（Q2-1 棘轮下 api_server 已在执法区——注解纪律保持）绿；CI 红线
-- [ ] G4 接线清单（.env 可配项 → 消费点）
+- [x] 零注入 tripwire（导入任意子包 env 不变）
+- [x] JOB_SEMAPHORE 两态接线测试绿
+- [x] bootstrap 幂等测试（重复调用单次注入）
+- [x] 全量 + ruff/mypy（Q2-1 棘轮下 api_server 已在执法区——注解纪律保持）绿；CI 红线
+- [x] G4 接线清单（.env 可配项 → 消费点）
 
 ## 约束
 

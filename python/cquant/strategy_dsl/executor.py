@@ -75,10 +75,10 @@ class DSLStrategy(Strategy):
         self._factor_registry = dict(factor_registry) if factor_registry else {}
         # 复用 CrossSectionScorer 的纯截面数学（_normalize_cross_section /
         # _weighted_sum 不触库；catalog 仅用于其 DB 相关方法，此处不调用）。
-        # catalog=None 是既有用法（DSL 测试路径不触库）；CrossSectionScorer 形参
-        # 注解为 Catalog（Q2-2 归位）——其放宽为 Catalog | None 属 factorlab 域
-        # 归因修正候选（Q2-1 scoring.py 同款先例）。
-        self._scorer = CrossSectionScorer(catalog)  # type: ignore[arg-type]
+        # F1 归因修正收口：CrossSectionScorer.__init__ 已放宽为 Catalog | None
+        # （None=纯截面态，两态契约见其类 docstring；Lead 裁决留痕
+        # docs/plans/2026-12-23-f1-scorer-widening.md），此处 ignore 移除。
+        self._scorer = CrossSectionScorer(catalog)
         self._config = ScoringConfig(
             name=f"dsl:{spec.name}",
             factors=[

@@ -5,7 +5,10 @@ from __future__ import annotations
 import logging
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import httpx
 
 from cquant.core.errors import IngestError
 from cquant.newsflow.connectors.base import (
@@ -28,7 +31,7 @@ class RSSConnector(NewsConnector):
         feed_url: str,
         source_name: str = "rss",
         timeout: float = 10.0,
-        client: Any | None = None,
+        client: httpx.AsyncClient | None = None,
     ) -> None:
         self.source_name = source_name  # Allow override per feed
         self._feed_url = feed_url
@@ -80,7 +83,7 @@ class RSSConnector(NewsConnector):
             if own:
                 await client.aclose()
 
-    def _build_client(self) -> Any:
+    def _build_client(self) -> httpx.AsyncClient:
         import httpx
         return httpx.AsyncClient(timeout=self._timeout, headers={"User-Agent": "cQuant/0.1 newsflow"})
 

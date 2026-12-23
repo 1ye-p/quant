@@ -5,14 +5,17 @@ from __future__ import annotations
 import logging
 from datetime import UTC
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 import polars as pl
 
 logger = logging.getLogger(__name__)
 
 
-def _load_model(trainer_name: str, model_path: str) -> Any:
+def _load_model(trainer_name: str, model_path: str) -> Any:  # noqa: ANN401 — lgb.Booster / xgb.XGBRegressor 二选一，无公共 stubs 基类
     p = Path(model_path)
     if not p.exists():
         raise FileNotFoundError(f"Model file not found: {model_path}")
@@ -42,7 +45,12 @@ def _load_model(trainer_name: str, model_path: str) -> Any:
         raise ValueError(f"Unsupported trainer for prediction: {trainer_name}")
 
 
-def _predict_with_model(model: Any, trainer_name: str, features: pl.DataFrame, feature_names: list[str]) -> pl.Series:
+def _predict_with_model(
+    model: Any,  # noqa: ANN401 — 鸭子类型 .predict(X)（Booster/XGBRegressor 无公共基类）
+    trainer_name: str,
+    features: pl.DataFrame,
+    feature_names: list[str],
+) -> pl.Series:
     import numpy as np
 
     X = features.select(feature_names).to_numpy().astype(np.float64)
@@ -51,7 +59,7 @@ def _predict_with_model(model: Any, trainer_name: str, features: pl.DataFrame, f
 
 
 def run_online_prediction(
-    catalog,
+    catalog: Catalog,
     model_version: str,
     target_date: str | None = None,
     top_n: int = 50,

@@ -58,7 +58,7 @@ class Trainer(ABC):
         self,
         features: pl.DataFrame,
         model_artifact: ModelArtifact,
-        catalog: Any,
+        catalog: Catalog,
         horizon: str = "5d",
         fold_id: str | None = None,
     ) -> pl.Series:
@@ -71,6 +71,24 @@ class Trainer(ABC):
         predictions = self.predict(features, model_artifact)
         persist_predictions(model_artifact, features, predictions, catalog, horizon, fold_id=fold_id)
         return predictions
+
+    def feature_importance(
+        self,
+        model_artifact: ModelArtifact,
+        importance_type: str = "gain",
+    ) -> dict[str, float]:
+        """Return feature_name -> importance score for a fitted model.
+
+        Optional capability (Q2-1 attribution fix, promoted in Q2-3): the
+        base implementation raises :class:`NotImplementedError`; trainers
+        backed by libraries exposing importances (e.g. LightGBM) override it.
+        Callers catch the raise and fall back to artifact metadata /
+        ``model.feature_importances_`` (see ``api_server/routes/ml.py``
+        ``_extract_feature_importance``).
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not expose feature importance"
+        )
 
 
 def infer_feature_names(

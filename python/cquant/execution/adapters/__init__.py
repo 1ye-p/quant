@@ -23,7 +23,9 @@ def register_adapter(name: str, cls: type[BrokerAdapter]) -> None:
     _ADAPTERS[name] = cls
 
 
-def create_adapter(name: str, **config: Any) -> BrokerAdapter:
+def create_adapter(
+    name: str, **config: Any  # noqa: ANN401 — 各 adapter 构造配置透传（qmt/paper 字段各异）
+) -> BrokerAdapter:
     """Create a broker adapter by name.
 
     Args:

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import httpx
 
 from cquant.core.errors import IngestError
 from cquant.newsflow.connectors.base import (
@@ -31,7 +34,7 @@ class SinaFinanceConnector(NewsConnector):
         pageid: str = "155",
         lid: str = "1686",
         timeout: float = 10.0,
-        client: Any | None = None,
+        client: httpx.AsyncClient | None = None,
     ) -> None:
         self._endpoint = endpoint
         self._pageid = pageid
@@ -99,7 +102,7 @@ class SinaFinanceConnector(NewsConnector):
             if own:
                 await client.aclose()
 
-    def _build_client(self) -> Any:
+    def _build_client(self) -> httpx.AsyncClient:
         import httpx
         return httpx.AsyncClient(timeout=self._timeout, headers={"User-Agent": "cQuant/0.1 newsflow"})
 

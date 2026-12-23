@@ -6,6 +6,10 @@ import logging
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cquant.ai_advisor.orchestrator import AdvisorSession
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +73,7 @@ class SessionStore:
             ))
         return result
 
-    def save(self, session) -> None:
+    def save(self, session: AdvisorSession) -> None:
         """Persist *session* (INSERT or UPDATE)."""
         now = datetime.now(tz=UTC).isoformat()
         history_json = self._serialize_history(session.history)
@@ -85,7 +89,7 @@ class SessionStore:
                 [session.session_id, history_json, created_at, now],
             )
 
-    def load(self, session_id: str):
+    def load(self, session_id: str) -> AdvisorSession | None:
         """Return an AdvisorSession for *session_id*, or None if not found."""
         from cquant.ai_advisor.orchestrator import AdvisorSession
         with sqlite3.connect(self._db_path, timeout=10) as conn:

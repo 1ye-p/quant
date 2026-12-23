@@ -34,9 +34,9 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 非冻结区源代码注解债务清零（棘轮豁免清单仅剩两冻结区）
-- [ ] import 求值安全 + 全量 + 双门禁 + CI 持绿
-- [ ] CHANGE.md 条目（终态债务表：冻结区 59 + tests 3655 的后续建议）
+- [x] 非冻结区源代码注解债务清零（棘轮豁免清单仅剩两冻结区）—— ruff per-file-ignores 21→3 行（只删）；mypy 执法区 4→22 模块（只增）；isolated 口径 167→59（= backtest_vector 53 + backtest_event 6，对账闭合）
+- [x] import 求值安全 + 全量 + 双门禁 + CI 持绿 —— 51 触碰文件 `__future__` 全在位 + 新鲜解释器 51/51 导入 OK；ruff All checks passed / mypy 393 文件 0 issues；全量 unit exit 0（2896 collected、lastfailed 空、零测试文件增删）；触碰域子集 4 批全绿
+- [x] CHANGE.md 条目（终态债务表：冻结区 59 + tests 3655 的后续建议）—— 见 CHANGE.md Q2-3 条目
 
 ## 约束
 

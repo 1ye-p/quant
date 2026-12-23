@@ -204,7 +204,7 @@ class AnalysisEngine:
     def _run_walk_forward_refit(
         result: BacktestResult,
         spec: AnalysisSpec,
-        refit_callback=None,
+        refit_callback: Callable[[BacktestSpec, date, date], BacktestSpec] | None = None,
     ) -> list[ValidationWindow]:
         """Run WalkForwardRefit and convert folds to ValidationWindow format.
 

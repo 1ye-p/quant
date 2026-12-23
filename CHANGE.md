@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-23] Q2-3：注解棘轮非冻结区收官——全部源代码目录进执法区，`feature_importance` 提升进 Trainer ABC（类型: 质量 / Q2-2 偿还层续卡 · 棘轮工程地标）
+
+- **执行**：data-engineer（worktree agent-ae5bcddb5f7b5be02，基线 main `33fc278`）· 依据任务卡 `docs/plans/2026-12-23-q2-3-annotation-final-sweep.md`
+- **ratchet 终态（`pyproject.toml`，棘轮工程地标）**：ruff per-file-ignores **删 18 行**（Q2-2 后清单 21 行 → 3 行，**只删未增**）；mypy 执法区 module 列表 **增 18 模块**（4 → 22，**只增未删**）。完成后源代码豁免清单**仅剩两冻结区**（backtest_vector/backtest_event，R0 位级冻结）+ tests——**非冻结区源代码注解债务清零**
+- **注解补齐（51 文件 +278/-148）**：ruff ANN **108 → 0**（非冻结区；与 Q2-2 清点精确一致：scheduler 35 / riskguard 17 / ml_lab 11 / ai_advisor 9 / newsflow 7 / knowledge_base 7 / cli 4 / vibe_bridge·strategy_dsl·market_calendar·execution·bt_analyzer 各 3 / pipeline·indicator·core 各 1）；isolated 全量 167 → **59**（= 冻结区 53+6，对账闭合）。注解策略：①`catalog: Any` 失真群归位 `Catalog`（本批 29 处：scheduler 25——data_scheduler 17 + cleanup 5 + catalog_backup 2 + strategy_optimizer 1；ml_lab/predict_service + pipeline/strategy_dsl·market_context + strategy_dsl·executor（`Catalog | None`）各 1；TYPE_CHECKING 惰性）；②动态模块对象 `-> Any` 归位 `ModuleType`（ml_lab 三 trainer 的 `_lightgbm`/`_xgboost` + kb `_openai`）；③异构载荷收窄 `object`（providers `_parse_response` ×2 + kb `_jsonable` + newsflow `parse_vendor_datetime` + bt_analyzer `_to_date` + strategy_optimizer `_json`/`data`）；④精确契约（newsflow 三 connector `client`→`httpx.AsyncClient`、execution `AlgoOrderManager.broker`→`Broker` 基类、ml_lab `_create_trainer`→`Trainer`、cli `_get_broker`→`PaperBroker`/`_print_order`→`Order`、riskguard `breach`/`rearm_ok`→`Callable[[float,float],bool]` + scipy 目标函数 `np.ndarray→float` + factory `default: float/int` + 返回 `RiskPolicy | ForcedExitPolicy` union、bt_analyzer `refit_callback` 镜像 WalkForwardRefit 契约、StatusFetcher Protocol 零成本鸭子面、indicator `fn: Callable[..., pl.Series]`）；⑤诚实 Any+noqa 21 处带理由（pyo3 无 stub 动态边界 5 / 无 stubs SDK 透传 7——`_with_retry` 2 + `_safe` 2 + predict_service 2 + vector_lance 1 / pydantic 构造面 kwargs 3——kb service 2 + embedder 1 / vibe zoo 动态因子 2 / PEP 562 规范签名 1 / 工厂 config 透传 2 / 事件总线载荷 1）
+- **Trainer ABC 归因修正（Q2-1 遗留收口）**：`feature_importance` 提升进 `ml_lab/base.py` Trainer ABC（基类默认 raise NotImplementedError + 签名 `(model_artifact, importance_type="gain") -> dict[str, float]` 与 LGBMTrainer 覆写对齐）；**删 api_server/routes/ml.py 两处 `type: ignore[attr-defined]`**（Q2-1 时显式化的可选协议失配，本卡归因修正非遮罩）
+- **棘轮翻出的类型级问题（2 处，1 处需跟进）**：①openai_provider `_parse_response` 对 `object` 的 `response.choices` 直属性访问（mypy attr-defined）——改为单次 getattr + 真值判断（行为等价，原来就 getattr 两次）；②strategy_dsl/executor `CrossSectionScorer(catalog)`：catalog=None 是 DSL 测试真实路径（仅用纯截面数学不触库），Q2-2 归位的 `Catalog` 注解窄于实际容忍度——scope 内诚实注解 `Catalog | None` + 1 处带理由 `type: ignore[arg-type]`，**CrossSectionScorer 放宽 `Catalog | None` 列为 factorlab 域下批归因修正候选**（Q2-1 scoring.py 同款先例）。**未翻出运行时真 bug**
+- **import 期求值安全（技术红线，双重核查）**：①静态——51 个触碰文件逐一确认 `from __future__ import annotations` 在位（新增 TYPE_CHECKING 导入 12 名全部惰性化）；②行为——新鲜解释器（`python -I` + worktree sys.path 显式钉入）51 模块导入 **51/51 OK**
+- **门禁**：ruff `python/cquant` **All checks passed**（新执法区配置态，含 5 处 I001 import 重排自动修复——均无副作用 stdlib 排序）；mypy 全量 **393 文件 0 issues**（执法区 22 模块含 disallow_untyped_defs）；触碰域单测子集 4 批全绿（scheduler 5 文件 68 用例 / ml+calendar 6 文件 87 / riskguard+ai_advisor+dsl 9 文件 122）；全量 unit 见卡内验收记录；冻结区零触碰（git diff 无 backtest_vector/backtest_event 文件）
+- **终态债务表与后续建议**：源代码非冻结区 **0**；冻结区 **59**（backtest_vector 53 + backtest_event 6——R0 位级冻结 + 51 确定性闸门，注解补齐须走解冻流程，建议与位级参照重放验证同批）；tests **3655**（ruff/mypy CI 不覆盖 `python/tests`，建议按目录分批 + 新测试强制注解先行）
+- **关联**：Q2-1（棘轮立规 + feature_importance 失配显式化——本卡收口）· Q2-2（方法论复用：只删只增/求值安全双核查/诚实 Any/归因修正优先）· R0（冻结区解冻流程）
+
+---
+
 ## [2026-12-23] Q2-2：注解债务 ratchet 第二批——datahub + factorlab 双执法区成立，CrossSectionScorer 注解失真归因修正收口（类型: 质量 / Q2-1 偿还层续卡）
 
 - **执行**：data-engineer（worktree agent-a2491e1f1da24ac27，基线 main `452580e`）· 依据任务卡 `docs/plans/2026-12-23-q2-2-annotation-datahub.md`

@@ -19,9 +19,10 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
@@ -32,6 +33,9 @@ from cquant.scheduler.strategy_health import (
     HealthResult,
     StrategyHealthChecker,
 )
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +99,7 @@ class OptimizationReport:
     def to_dict(self) -> dict[str, Any]:
         """JSON-safe serialization for persistence."""
 
-        def _json(v: Any) -> Any:
+        def _json(v: object) -> object:
             if v is None:
                 return None
             if isinstance(v, HealthResult):
@@ -133,11 +137,11 @@ class StrategyOptimizationJob:
 
     def __init__(
         self,
-        catalog,
+        catalog: Catalog,
         max_grid: int = 50,
         health_checker: StrategyHealthChecker | None = None,
-        wf_evaluator=None,  # callable(strategy_id, params, data) -> metrics dict
-        ml_trainer=None,  # callable(config) -> retrain info dict
+        wf_evaluator: Callable[[str, dict, object], dict] | None = None,  # (strategy_id, params, data) -> metrics dict
+        ml_trainer: Callable[[dict], dict | None] | None = None,  # (config) -> retrain info dict
     ) -> None:
         self._catalog = catalog
         self._max_grid = max_grid
@@ -148,7 +152,7 @@ class StrategyOptimizationJob:
 
     # ------------------------------------------------------------------ run
 
-    def run(self, strategy_id: str, config: dict, data: Any = None) -> OptimizationReport:
+    def run(self, strategy_id: str, config: dict, data: object = None) -> OptimizationReport:
         """Execute the full optimization pipeline for one strategy.
 
         ``config`` is the strategy's parsed_config dict (may include
@@ -167,7 +171,7 @@ class StrategyOptimizationJob:
             )
 
     def _run_inner(
-        self, strategy_id: str, config: dict, data: Any
+        self, strategy_id: str, config: dict, data: object
     ) -> OptimizationReport:
         # 1) Health gate.
         health = self._health_checker.check(strategy_id)
@@ -311,7 +315,7 @@ class StrategyOptimizationJob:
 
     # ------------------------------------------------------------- wf eval
 
-    def _evaluate_candidate(self, strategy_id: str, params: dict, data: Any) -> dict:
+    def _evaluate_candidate(self, strategy_id: str, params: dict, data: object) -> dict:
         """Run walk-forward for a candidate parameter set (WalkForwardRefit).
 
         ``data`` must carry ``spec`` (a BacktestSpec) and optional

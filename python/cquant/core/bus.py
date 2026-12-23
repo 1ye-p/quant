@@ -54,7 +54,7 @@ class EventBus:
         except ValueError:
             pass
 
-    def publish(self, event_type: str, payload: Any = None) -> None:
+    def publish(self, event_type: str, payload: Any = None) -> None:  # noqa: ANN401 — 事件载荷随事件类型任意（总线契约）
         """Dispatch *payload* to all handlers subscribed to *event_type*.
 
         Handlers are called synchronously in registration order.

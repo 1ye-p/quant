@@ -14,7 +14,10 @@ import logging
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 import polars as pl
 
@@ -34,7 +37,7 @@ class PipelineOrchestrator:
         Pipeline configuration.  Uses defaults when omitted.
     """
 
-    def __init__(self, catalog: Any, config: PipelineConfig | None = None) -> None:
+    def __init__(self, catalog: Catalog, config: PipelineConfig | None = None) -> None:
         self._catalog = catalog
         self._config = config or PipelineConfig()
         self._last_run: dict[str, Any] | None = None

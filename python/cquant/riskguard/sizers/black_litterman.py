@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import numpy as np
 import polars as pl
@@ -122,8 +123,8 @@ class BlackLittermanSizer(PositionSizer):
             mu_bl = M_inv @ (tau_sigma_inv @ pi + P.T @ omega_inv @ Q)
 
             # Optimize with posterior returns
-            def neg_obj(w):
-                return -(mu_bl @ w - self._risk_aversion / 2 * w @ sigma @ w)
+            def neg_obj(w: np.ndarray) -> float:
+                return float(-(mu_bl @ w - self._risk_aversion / 2 * w @ sigma @ w))
 
             constraints = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}]
             bounds = [(0.0, 1.0)] * n
@@ -144,7 +145,7 @@ class BlackLittermanSizer(PositionSizer):
         )
 
 
-def _bl_equal_weight(assets: list[str], as_of_date, sizer_name: str) -> TargetWeights:
+def _bl_equal_weight(assets: list[str], as_of_date: date, sizer_name: str) -> TargetWeights:
     n = len(assets)
     return TargetWeights(
         strategy_id="",

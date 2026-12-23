@@ -16,7 +16,7 @@ class AlertStatusTool(AdvisorTool):
     description = "Query current alert status and history. Returns active alert rules, recent triggers, and unread count."
 
     async def invoke(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        def _query():
+        def _query() -> str:
             catalog = ctx.catalog
             parts = []
 

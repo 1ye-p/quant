@@ -15,7 +15,7 @@ from cquant.knowledge_base.ingest.url_loader import URLLoader
 from cquant.knowledge_base.schemas.document import IngestRequest, IngestResult
 
 if TYPE_CHECKING:
-    from cquant.knowledge_base.process.chunking import TextChunker
+    from cquant.knowledge_base.process.chunking import Chunk, TextChunker
     from cquant.knowledge_base.process.embedder import EmbeddingProvider
     from cquant.knowledge_base.store.catalog import KBCatalog
     from cquant.knowledge_base.store.vector_base import VectorStore
@@ -106,7 +106,7 @@ class IngestOrchestrator:
             "Supported: .pdf, .md, .txt, .csv, .xlsx, http://, https://"
         )
 
-    def _embed_and_store(self, chunks) -> None:
+    def _embed_and_store(self, chunks: list[Chunk]) -> None:
         from cquant.knowledge_base.store.vector_base import VectorRow
         texts = [c.text for c in chunks]
         try:

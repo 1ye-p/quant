@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any
+from types import ModuleType
 
 from cquant.knowledge_base.process.embedder import EmbeddingProvider
 
 logger = logging.getLogger(__name__)
 
 
-def _openai() -> Any:
+def _openai() -> ModuleType:
     try:
         import openai
         return openai

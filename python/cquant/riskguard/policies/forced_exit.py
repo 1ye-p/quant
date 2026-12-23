@@ -22,7 +22,7 @@ class ForcedExit:
     urgency: str = "normal"  # normal | high | critical
     exit_fraction: float = 1.0  # 1.0=全平（默认），0<f<1=部分平仓
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not (0.0 < self.exit_fraction <= 1.0):
             raise ValueError(
                 f"exit_fraction must be in (0.0, 1.0], got {self.exit_fraction}"

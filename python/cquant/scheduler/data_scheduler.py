@@ -25,9 +25,14 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from cquant.scheduler.scheduler_lock import acquire_scheduler_lock, lock_path_from_env
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
+
+T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +67,12 @@ _HOST_EXCLUSIVE_JOBS = ("gold_cleanup", "weekly_retrain", "strategy_optimization
 # ---------------------------------------------------------------------------
 
 def _with_retry(
-    fn: Callable[..., Any],
-    *args: Any,
+    fn: Callable[..., T],
+    *args: Any,  # noqa: ANN401 — 透传给 fn 的位置参数，类型由 fn 契约持有
     max_retries: int = 3,
     base_delay: float = 2.0,
-    **kwargs: Any,
-) -> Any:
+    **kwargs: Any,  # noqa: ANN401 — 透传给 fn 的关键字参数，类型由 fn 契约持有
+) -> T:
     """Call *fn* with exponential-backoff retry.
 
     Parameters
@@ -110,7 +115,7 @@ def _with_retry(
 # Job implementations
 # ---------------------------------------------------------------------------
 
-def _job_price_ingest(catalog: Any) -> None:
+def _job_price_ingest(catalog: Catalog) -> None:
     """Incremental price ingestion: latest silver date -> today."""
     from cquant.core.enums import Frequency, Market
     from cquant.datahub.connectors.akshare_connector import AKShareConnector
@@ -143,7 +148,7 @@ def _job_price_ingest(catalog: Any) -> None:
     logger.info("DataScheduler: price ingest completed")
 
 
-def _job_fundamentals(catalog: Any) -> None:
+def _job_fundamentals(catalog: Catalog) -> None:
     """Update fundamentals from the configured data source."""
     from cquant.datahub.pipelines.fundamentals_updater import update_fundamentals
 
@@ -151,7 +156,7 @@ def _job_fundamentals(catalog: Any) -> None:
     logger.info("DataScheduler: fundamentals updated (%d rows)", count)
 
 
-def _job_valuation_daily(catalog: Any) -> None:
+def _job_valuation_daily(catalog: Catalog) -> None:
     """Update silver_valuation_daily for all assets (latest trade date)."""
     from datetime import date
 
@@ -170,7 +175,7 @@ def _job_valuation_daily(catalog: Any) -> None:
     logger.info("DataScheduler: valuation daily updated (%d assets)", count)
 
 
-def _load_asset_ids(catalog: Any) -> list[str]:
+def _load_asset_ids(catalog: Catalog) -> list[str]:
     """Load all asset IDs from silver_assets."""
     try:
         df = catalog.query("SELECT DISTINCT asset_id FROM silver_assets LIMIT 5000")
@@ -179,7 +184,7 @@ def _load_asset_ids(catalog: Any) -> list[str]:
         return []
 
 
-def _job_alerts(catalog: Any) -> None:
+def _job_alerts(catalog: Catalog) -> None:
     """Check for alert conditions (price limits, drawdown, etc.)."""
     logger.info("DataScheduler: alert check started")
     # Placeholder — integrate with riskguard alerts when available
@@ -197,7 +202,7 @@ def _job_alerts(catalog: Any) -> None:
         logger.info("DataScheduler: alert check completed (no snapshot table)")
 
 
-def _job_daily_prediction(catalog: Any) -> None:
+def _job_daily_prediction(catalog: Catalog) -> None:
     """Run daily prediction using the production model from the registry."""
     logger.info("DataScheduler: daily prediction started")
     try:
@@ -233,7 +238,7 @@ def _job_daily_prediction(catalog: Any) -> None:
         logger.error("DataScheduler: daily prediction job failed: %s", exc)
 
 
-def _job_health(catalog: Any) -> None:
+def _job_health(catalog: Catalog) -> None:
     """Daily health check: verify data freshness and table integrity."""
     logger.info("DataScheduler: health check started")
     checks: dict[str, str] = {}
@@ -261,7 +266,7 @@ def _job_health(catalog: Any) -> None:
     logger.info("DataScheduler: health check completed")
 
 
-def _job_gold_cleanup(catalog: Any) -> None:
+def _job_gold_cleanup(catalog: Catalog) -> None:
     """Daily gold-layer retention cleanup.
 
     - Cascade-delete run-scoped gold data older than the retention window
@@ -292,7 +297,7 @@ def _job_gold_cleanup(catalog: Any) -> None:
         logger.info("DataScheduler: gold factor-cache cleanup — nothing evicted")
 
 
-def _job_strategy_optimization(catalog: Any) -> None:
+def _job_strategy_optimization(catalog: Catalog) -> None:
     """Weekly strategy optimization: run StrategyOptimizationJob for every
     configured strategy and notify via registered channels when a report
     requires human review. Reports are persisted by the job itself; this
@@ -345,7 +350,7 @@ def _job_strategy_optimization(catalog: Any) -> None:
         logger.info("DataScheduler: strategy optimization completed — no reviews needed")
 
 
-def _notify_needs_review(catalog: Any, strategy_ids: list[str]) -> None:
+def _notify_needs_review(catalog: Catalog, strategy_ids: list[str]) -> None:
     """Send an alert through all enabled notification channels (best-effort)."""
     import json as _json
 
@@ -385,7 +390,7 @@ def _notify_needs_review(catalog: Any, strategy_ids: list[str]) -> None:
             logger.warning("Notification via %s failed: %s", ch.channel_type, exc)
 
 
-def _job_catalog_backup(catalog: Any) -> None:
+def _job_catalog_backup(catalog: Catalog) -> None:
     """Backup the catalog (CHECKPOINT → copy → gzip → rotate). F3."""
     from cquant.scheduler.catalog_backup import run_catalog_backup
 
@@ -394,7 +399,7 @@ def _job_catalog_backup(catalog: Any) -> None:
         raise RuntimeError(result["error"])
 
 
-def _job_ext_indicator_refresh(catalog: Any) -> None:
+def _job_ext_indicator_refresh(catalog: Catalog) -> None:
     """Refresh builtin external indicators via adapters (akshare/tushare)."""
     from cquant.datahub.pipelines.indicator_sources.refresh import (
         run_external_indicator_refresh,
@@ -407,7 +412,7 @@ def _job_ext_indicator_refresh(catalog: Any) -> None:
     )
 
 
-def _job_minute_ingest(catalog: Any) -> None:
+def _job_minute_ingest(catalog: Catalog) -> None:
     """T1-A: 分钟级增量回灌（iFinD → parquet 湖；锚定 manifest 后追加）。
 
     就绪前置：``CQUANT_IFIND_REFRESH_TOKEN``（真实）或 ``CQUANT_IFIND_MOCK=1``
@@ -457,7 +462,7 @@ def _job_minute_ingest(catalog: Any) -> None:
     )
 
 
-def _job_fundflow_ingest(catalog: Any) -> None:
+def _job_fundflow_ingest(catalog: Catalog) -> None:
     """L2-T1: THS_HF 资金流增量回灌（监视池范围 → fundflow 湖 dataset）。
 
     就绪前置与 minute_ingest 同（``CQUANT_IFIND_REFRESH_TOKEN`` 或
@@ -519,7 +524,7 @@ def _job_fundflow_ingest(catalog: Any) -> None:
     )
 
 
-def _job_l2_indicator_refresh(catalog: Any) -> None:
+def _job_l2_indicator_refresh(catalog: Catalog) -> None:
     """L2-T2: L2 指标刷新（读本地湖 → gold_l2_indicators + D4 日聚合 S2 桥）。
 
     纯湖内派生——无 API 凭证前置（与 minute/fundflow ingest 不同）。湖内
@@ -559,7 +564,7 @@ def _job_l2_indicator_refresh(catalog: Any) -> None:
     )
 
 
-def _job_weekly_retrain(catalog: Any) -> None:
+def _job_weekly_retrain(catalog: Catalog) -> None:
     """Weekly retrain: run the full automated ML pipeline."""
     logger.info("DataScheduler: weekly retrain started")
     try:
@@ -596,7 +601,7 @@ class DataScheduler:
         IANA timezone string (default ``"Asia/Shanghai"``).
     """
 
-    def __init__(self, catalog: Any, timezone: str = "Asia/Shanghai") -> None:
+    def __init__(self, catalog: Catalog, timezone: str = "Asia/Shanghai") -> None:
         self._catalog = catalog
         self._tz = timezone
         self._scheduler: Any = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -10,7 +11,9 @@ if TYPE_CHECKING:
 _registry: dict[str, type[TradingRules]] = {}
 
 
-def register_rules(market: str):
+def register_rules(
+    market: str,
+) -> Callable[[type[TradingRules]], type[TradingRules]]:
     """Decorator to register a TradingRules class for a market."""
     def decorator(cls: type[TradingRules]) -> type[TradingRules]:
         _registry[market.upper()] = cls

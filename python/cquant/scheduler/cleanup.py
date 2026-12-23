@@ -25,7 +25,10 @@ Both methods are safe to call on a catalog whose gold tables do not yet exist
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +64,7 @@ class GoldTableCleaner:
         An initialised ``Catalog`` instance exposing ``query``/``execute``.
     """
 
-    def __init__(self, catalog: Any) -> None:
+    def __init__(self, catalog: Catalog) -> None:
         self._catalog = catalog
 
     # ------------------------------------------------------------------
@@ -98,7 +101,7 @@ class GoldTableCleaner:
     # ------------------------------------------------------------------
     # run-scoped cascade cleanup
     # ------------------------------------------------------------------
-    def cleanup_run_scoped(self, catalog: Any | None = None, retention_days: int = 90) -> dict[str, int]:
+    def cleanup_run_scoped(self, catalog: Catalog | None = None, retention_days: int = 90) -> dict[str, int]:
         """Cascade-delete run-scoped gold data older than ``retention_days``.
 
         Resolution order:
@@ -191,7 +194,7 @@ class GoldTableCleaner:
     # ------------------------------------------------------------------
     # factor cache cleanup (version-scoped, NOT run-scoped)
     # ------------------------------------------------------------------
-    def cleanup_factor_cache(self, catalog: Any | None = None, keep_versions: int = 10) -> dict[str, int]:
+    def cleanup_factor_cache(self, catalog: Catalog | None = None, keep_versions: int = 10) -> dict[str, int]:
         """Evict the oldest ``feature_set_version`` slices from the factor cache.
 
         ``gold_factor_values`` is keyed by ``feature_set_version`` and shared
@@ -277,7 +280,7 @@ class GoldTableCleaner:
     # ------------------------------------------------------------------
     # internals
     # ------------------------------------------------------------------
-    def _table_exists_with(self, cat: Any, table: str) -> bool:
+    def _table_exists_with(self, cat: Catalog, table: str) -> bool:
         """Existence check using an explicit catalog (module-level helper
         is bound to ``self._catalog``; pass-through used during overrides)."""
         try:
@@ -299,7 +302,7 @@ class GoldTableCleaner:
                 return False
 
     def _delete_run_ids(
-        self, cat: Any, table: str, column: str, run_ids: list[str]
+        self, cat: Catalog, table: str, column: str, run_ids: list[str]
     ) -> int:
         """Delete rows where ``column`` matches any of ``run_ids``.
 

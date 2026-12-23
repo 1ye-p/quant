@@ -70,7 +70,7 @@ def _load_metrics(path_str: str) -> dict[str, Any]:
     return {}
 
 
-def _jsonable(v: Any) -> Any:
+def _jsonable(v: object) -> object:
     try:
         json.dumps(v)
         return v

@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from cquant.datahub.catalog import Catalog
+    from cquant.execution.broker import Broker
 
 logger = logging.getLogger(__name__)
 
@@ -397,7 +398,7 @@ class AlgoOrderManager:
         manager.execute_due_slices(order.order_id)
     """
 
-    def __init__(self, broker: Any) -> None:
+    def __init__(self, broker: Broker) -> None:
         self._broker = broker
         self._orders: dict[str, AlgoOrder] = {}
         self._twap_engine = TWAPEngine()

@@ -95,7 +95,10 @@ class RustRiskBridge:
             return
         self._state_machine = self._find_state_machine(self._module)
 
-    def _find_state_machine(self, module: Any) -> Any | None:
+    def _find_state_machine(
+        self,
+        module: Any,  # noqa: ANN401 — cquant_py pyo3 扩展无 stubs，鸭子类型探测入口
+    ) -> Any | None:  # noqa: ANN401 — 探测到的状态机为 pyo3 动态对象，无静态契约
         """Duck-type probe for a compatible risk state machine in the module."""
         required = ("pre_trade_check", "apply_fill", "snapshot")
         for name in ("PyRiskEngine", "PyRiskStateMachine", "create_risk_engine", "create_risk_state_machine"):
@@ -125,7 +128,7 @@ class RustRiskBridge:
 
     # ── Type coercion helpers ──────────────────────────────────────────────────
 
-    def _to_rust_snapshot(self, snap: RiskSnapshot) -> Any:
+    def _to_rust_snapshot(self, snap: RiskSnapshot) -> Any:  # noqa: ANN401 — 返回 RiskSnapshot 或 pyo3 PyRiskSnapshot（无 stubs）
         if self._module is None:
             return snap
         cls = getattr(self._module, "PyRiskSnapshot", None)
@@ -136,7 +139,11 @@ class RustRiskBridge:
         except Exception:
             return snap
 
-    def _coerce_decision(self, raw: Any, intent: OrderIntent) -> RiskDecision:
+    def _coerce_decision(
+        self,
+        raw: Any,  # noqa: ANN401 — Rust 侧决策对象（RiskDecision 或 pyo3 dict-like）
+        intent: OrderIntent,
+    ) -> RiskDecision:
         if isinstance(raw, RiskDecision):
             return raw
         payload: dict = {}
@@ -159,7 +166,7 @@ class RustRiskBridge:
         payload.setdefault("policy_names", ["rust"])
         return RiskDecision(**payload)
 
-    def _coerce_snapshot(self, raw: Any) -> RiskSnapshot:
+    def _coerce_snapshot(self, raw: Any) -> RiskSnapshot:  # noqa: ANN401 — Rust 侧快照对象（RiskSnapshot 或 pyo3 dict-like）
         if isinstance(raw, RiskSnapshot):
             return raw
         if hasattr(raw, "model_dump"):

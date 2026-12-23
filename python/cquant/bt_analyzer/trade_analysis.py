@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 import polars as pl
@@ -402,7 +403,7 @@ class TradeAnalyzer:
         )
 
 
-def _parse_date(date_str: str):
+def _parse_date(date_str: str) -> date:
     """Parse a date string to a date object."""
     from datetime import datetime
     cleaned = str(date_str)[:10].replace("/", "-")

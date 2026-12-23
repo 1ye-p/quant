@@ -4,16 +4,30 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from typing import Protocol
 
 from cquant.core.enums import AssetStatus
 
 logger = logging.getLogger(__name__)
 
 
+class StatusFetcher(Protocol):
+    """StatusTracker 的数据源鸭子面（Catalog 或测试替身）。"""
+
+    def get_delist_date(self, asset_id: str) -> date | None: ...
+    def fetch_st_status(
+        self, asset_ids: list[str], trade_date: date
+    ) -> dict[str, str]: ...
+
+
 class StatusTracker:
     """Tracks asset status (ST, delisted, etc.) with three-tier data strategy."""
 
-    def __init__(self, fetcher=None, cache_table: str = "market_status_cache"):
+    def __init__(
+        self,
+        fetcher: StatusFetcher | None = None,
+        cache_table: str = "market_status_cache",
+    ) -> None:
         self._cache: dict[tuple, str] = {}
         self._fetcher = fetcher
         self._cache_table = cache_table

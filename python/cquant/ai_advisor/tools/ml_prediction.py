@@ -16,7 +16,7 @@ class MLPredictionTool(AdvisorTool):
     description = "Query ML model predictions. Accepts optional model_version and asset_ids. Returns latest predictions and model info."
 
     async def invoke(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        def _query():
+        def _query() -> str:
             catalog = ctx.catalog
             model_version = args.get("model_version", "")
             asset_ids = args.get("asset_ids", [])

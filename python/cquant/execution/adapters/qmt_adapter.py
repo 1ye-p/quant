@@ -43,7 +43,7 @@ class QMTAdapter(BrokerAdapter):
         host: str = "127.0.0.1",
         port: int = 58610,
         account_id: str = "",
-        **kwargs: Any,
+        **kwargs: Any,  # noqa: ANN401 — 吸收 QMT 连接的可选配置项（向后兼容）
     ) -> None:
         self._host = host
         self._port = port

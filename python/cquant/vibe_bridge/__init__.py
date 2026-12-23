@@ -5,10 +5,12 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 from cquant.vibe_bridge._compat import VIBE_AVAILABLE, require_vibe, vibe_or_fallback
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:  # noqa: ANN401 — PEP 562 规范签名
     """延迟导入子模块（避免循环导入和启动时依赖错误）。"""
     if name == "load_zoo":
         from cquant.vibe_bridge.alpha_zoo import load_zoo

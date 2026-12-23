@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ from cquant.ml_lab.base import (
 )
 
 
-def _lightgbm() -> Any:
+def _lightgbm() -> ModuleType:
     try:
         import lightgbm as lgb
         return lgb

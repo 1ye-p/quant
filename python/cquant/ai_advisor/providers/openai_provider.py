@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from cquant.ai_advisor.providers.base import (
     LLMProvider,
     Message,
@@ -63,8 +61,9 @@ class OpenAIProvider(LLMProvider):
     def _resolved_key(self) -> str:
         return (self._api_key or settings.openai_api_key).strip()
 
-    def _parse_response(self, response: Any) -> ModelResponse:
-        choice = response.choices[0] if getattr(response, "choices", None) else None
+    def _parse_response(self, response: object) -> ModelResponse:
+        choices = getattr(response, "choices", None)
+        choice = choices[0] if choices else None
         content = ""
         if choice is not None and getattr(choice, "message", None) is not None:
             content = str(getattr(choice.message, "content", "") or "")

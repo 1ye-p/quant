@@ -66,7 +66,7 @@ def ensure_utc(ts: datetime | None) -> datetime | None:
     return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
 
 
-def parse_vendor_datetime(value: Any) -> datetime | None:
+def parse_vendor_datetime(value: object) -> datetime | None:
     """Parse common vendor timestamp formats into UTC-aware datetimes."""
     if isinstance(value, datetime):
         return ensure_utc(value)

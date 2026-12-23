@@ -1,6 +1,8 @@
 """GlobalStopPolicy — portfolio-wide take-profit / stop-loss with optional tiers."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from cquant.riskguard.policies.forced_exit import ForcedExit, ForcedExitPolicy
 
 MAX_TIERS_PER_SIDE = 3
@@ -228,8 +230,8 @@ class GlobalStopPolicy(ForcedExitPolicy):
         fired_tiers: dict,
         tiers: list[dict],
         side: str,
-        breach,
-        rearm_ok,
+        breach: Callable[[float, float], bool],
+        rearm_ok: Callable[[float, float], bool],
     ) -> list[ForcedExit]:
         """Evaluate one side's tier ladder (ratchet + rearm)."""
         sides = self._sides(fired_tiers, asset_id)

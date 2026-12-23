@@ -9,13 +9,15 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from cquant.ml_lab.base import Trainer
+
 if TYPE_CHECKING:
     from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
 
-def _create_trainer(model_type: str, model_params: dict | None = None):
+def _create_trainer(model_type: str, model_params: dict | None = None) -> Trainer:
     """Create the appropriate trainer based on model type.
 
     Parameters

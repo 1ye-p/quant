@@ -88,7 +88,7 @@ class KnowledgeBaseService:
         self,
         path: str | Path,
         logical_type: str = "research",
-        **kwargs: Any,
+        **kwargs: Any,  # noqa: ANN401 — IngestRequest（pydantic）字段透传
     ) -> IngestResult:
         """Convenience wrapper for local file ingestion."""
         return self.ingest(IngestRequest(
@@ -103,7 +103,9 @@ class KnowledgeBaseService:
         """Hybrid search across the knowledge base."""
         return self._search.search(query)
 
-    def search_text(self, text: str, top_k: int = 10, **kwargs: Any) -> SearchResponse:
+    def search_text(
+        self, text: str, top_k: int = 10, **kwargs: Any  # noqa: ANN401 — SearchQuery（pydantic）字段透传
+    ) -> SearchResponse:
         """Convenience wrapper for text-only queries."""
         return self.search(SearchQuery(text=text, top_k=top_k, **kwargs))
 

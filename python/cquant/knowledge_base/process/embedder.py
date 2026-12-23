@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,9 @@ class NullEmbeddingProvider(EmbeddingProvider):
         return [[0.0] * self._dim for _ in texts]
 
 
-def get_embedding_provider(name: str = "null", **kwargs) -> EmbeddingProvider:
+def get_embedding_provider(
+    name: str = "null", **kwargs: Any  # noqa: ANN401 — provider 构造参数透传（null/openai 签名各异）
+) -> EmbeddingProvider:
     """Factory function to create embedding providers.
 
     Args:

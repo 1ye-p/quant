@@ -8,7 +8,7 @@ MLflow errors.
 from __future__ import annotations
 
 import logging
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
@@ -107,7 +107,12 @@ class ExperimentTracker:
             return
         self._safe(mlflow.log_artifact, str(path))
 
-    def _safe(self, fn: Any, *args: Any, **kwargs: Any) -> None:
+    def _safe(
+        self,
+        fn: Callable[..., object],
+        *args: Any,  # noqa: ANN401 — 透传给 mlflow 动态 API（无 stubs）的参数
+        **kwargs: Any,  # noqa: ANN401 — 透传给 mlflow 动态 API（无 stubs）的参数
+    ) -> None:
         try:
             fn(*args, **kwargs)
         except Exception as exc:

@@ -133,7 +133,7 @@ class KBCatalog:
         result_count: int,
         latency_ms: int,
         session_id: str = "",
-        filters_json: Any = None,
+        filters_json: dict[str, Any] | None = None,
         top_k: int = 10,
     ) -> None:
         import json as _json

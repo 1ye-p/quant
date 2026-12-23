@@ -6,6 +6,11 @@ import argparse
 import logging
 import sys
 from datetime import date
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cquant.execution.broker import Order
+    from cquant.execution.paper_broker import PaperBroker
 
 from cquant.core.env_bootstrap import ensure_env_loaded
 from cquant.datahub.catalog import Catalog
@@ -484,7 +489,7 @@ def cmd_quote(args: argparse.Namespace) -> None:
         print(f"Watching {list(quotes.keys())} (Ctrl+C to stop)...\n")
         _print_quotes_header()
 
-        def _on_update(updated_quotes):
+        def _on_update(updated_quotes: dict) -> None:
             _print_quotes(updated_quotes)
 
         import time
@@ -515,7 +520,7 @@ def _print_quotes(quotes: dict) -> None:
               f"{q.volume:>12,} {q.bid1:>10.2f} {q.ask1:>10.2f}")
 
 
-def _get_broker(name: str):
+def _get_broker(name: str) -> PaperBroker:
     """Get broker instance by name."""
     if name == "paper":
         from cquant.execution.paper_broker import PaperBroker
@@ -667,7 +672,7 @@ def cmd_trade_sell(args: argparse.Namespace) -> None:
     _print_order(result)
 
 
-def _print_order(order) -> None:
+def _print_order(order: Order) -> None:
     print(f"\n=== Order {order.order_id} ===\n")
     print(f"  Asset:    {order.asset_id}")
     print(f"  Side:     {order.side}")

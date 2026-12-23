@@ -633,9 +633,9 @@ def _extract_feature_importance(trainer: Trainer, artifact: ModelArtifact) -> di
     trainer_name = artifact.trainer_name
     if "lightgbm" in trainer_name:
         try:
-            # feature_importance 仅部分 trainer 实现（Trainer ABC 未声明，
-            # 运行时缺失由下方 except 兜底）——Q2-2 候选：提升进 ABC。
-            return trainer.feature_importance(artifact, importance_type="gain")  # type: ignore[attr-defined]
+            # feature_importance 已提升进 Trainer ABC（Q2-3 归因修正）：
+            # 基类默认 raise NotImplementedError，运行时缺失由下方 except 兜底。
+            return trainer.feature_importance(artifact, importance_type="gain")
         except Exception:
             pass
     elif "xgboost" in trainer_name:
@@ -649,7 +649,7 @@ def _extract_feature_importance(trainer: Trainer, artifact: ModelArtifact) -> di
             pass
     # Fallback: try generic approach
     try:
-        return trainer.feature_importance(artifact)  # type: ignore[attr-defined]  # 可选协议：缺失由 except 兜底
+        return trainer.feature_importance(artifact)
     except Exception:
         return {}
 

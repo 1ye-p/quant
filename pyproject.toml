@@ -95,37 +95,21 @@ ignore = [
 
 # ── 注解债务棘轮（Q2-1 立规）────────────────────────────────────────────
 # ANN 组已全局 select；下列目录的注解债务尚未清偿，暂缓执法。
-# 执法区（Q2-1 起）：api_server / qlib_bridge；Q2-2 起：datahub / factorlab
-# —— ruff+mypy 双执法，零 ANN 违规。
+# 执法区（Q2-1 起）：api_server / qlib_bridge；Q2-2 起：datahub / factorlab；
+# Q2-3 收官：全部非冻结源代码目录进执法区（scheduler/riskguard/ml_lab/
+# ai_advisor/newsflow/knowledge_base/cli + 六小尾巴 + 零债务目录直接收编）
+# —— ruff+mypy 双执法，零 ANN 违规。非冻结区源代码注解债务清零。
 #
 # 棘轮纪律（只紧不松）：
 #   1. 本清单只许【删除】条目（= 目录进执法区，收紧），不许【新增】（= 放宽）。
 #      放宽须 Team Lead 裁决并在 CHANGE.md 留痕。
 #   2. 新建目录不在清单内，默认进执法区（新代码必须注解）。
 #   3. 目录进执法区前须补齐注解至该目录 ruff 绿（流程见 Q2-1 卡）。
-# 债务余额（函数数，mypy 口径）：backtest_vector 35（R0 冻结区，解冻流程另议）/
-#   其余目录合计 50 —— Q2-3 候选清单见 CHANGE.md Q2-2 条目（首选 scheduler 35）。
+# 债务余额（ruff ANN --isolated 口径）：仅剩两冻结区（backtest_vector 53 /
+#   backtest_event 6，R0 位级冻结，解冻流程另议）+ tests 3655（独立批次）。
 "python/tests/**" = ["ANN"]
-"python/cquant/ai_advisor/**" = ["ANN"]
 "python/cquant/backtest_event/**" = ["ANN"]
 "python/cquant/backtest_vector/**" = ["ANN"]
-"python/cquant/bt_analyzer/**" = ["ANN"]
-"python/cquant/cli/**" = ["ANN"]
-"python/cquant/core/**" = ["ANN"]
-"python/cquant/execution/**" = ["ANN"]
-"python/cquant/indicator/**" = ["ANN"]
-"python/cquant/knowledge_base/**" = ["ANN"]
-"python/cquant/market_calendar/**" = ["ANN"]
-"python/cquant/mcp_server/**" = ["ANN"]
-"python/cquant/ml_lab/**" = ["ANN"]
-"python/cquant/newsflow/**" = ["ANN"]
-"python/cquant/pipeline/**" = ["ANN"]
-"python/cquant/portfolio_opt/**" = ["ANN"]
-"python/cquant/registry/**" = ["ANN"]
-"python/cquant/riskguard/**" = ["ANN"]
-"python/cquant/scheduler/**" = ["ANN"]
-"python/cquant/strategy_dsl/**" = ["ANN"]
-"python/cquant/vibe_bridge/**" = ["ANN"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -151,11 +135,33 @@ disallow_untyped_defs = false
 #   3. 进执法区前须补齐注解至该模块 mypy 绿（含 disallow_untyped_defs）。
 # Q2-1 执法区：api_server（86 函数）/ qlib_bridge（43 函数）。
 # Q2-2 执法区：datahub（44 函数）/ factorlab（18 函数，随批修 CrossSectionScorer 注解失真）。
+# Q2-3 收官执法区：其余全部非冻结模块（scheduler 35 / riskguard 17 / ml_lab 11 /
+#   ai_advisor 9 / newsflow 7 / knowledge_base 7 / cli 4 / 六小尾巴各 ≤3 /
+#   mcp_server / portfolio_opt / registry 零债务直接收编）——非冻结区源代码
+#   注解债务清零；豁免仅剩 backtest_vector / backtest_event（R0 冻结）与 tests。
 module = [
     "cquant.api_server.*",
     "cquant.qlib_bridge.*",
     "cquant.datahub.*",
     "cquant.factorlab.*",
+    "cquant.ai_advisor.*",
+    "cquant.bt_analyzer.*",
+    "cquant.cli.*",
+    "cquant.core.*",
+    "cquant.execution.*",
+    "cquant.indicator.*",
+    "cquant.knowledge_base.*",
+    "cquant.market_calendar.*",
+    "cquant.mcp_server.*",
+    "cquant.ml_lab.*",
+    "cquant.newsflow.*",
+    "cquant.pipeline.*",
+    "cquant.portfolio_opt.*",
+    "cquant.registry.*",
+    "cquant.riskguard.*",
+    "cquant.scheduler.*",
+    "cquant.strategy_dsl.*",
+    "cquant.vibe_bridge.*",
 ]
 disallow_untyped_defs = true
 

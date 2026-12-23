@@ -72,7 +72,7 @@ def _parse_ts(raw: str | None) -> datetime:
     return datetime.now(tz=UTC)
 
 
-def _to_date(value) -> date:
+def _to_date(value: object) -> date:
     """Coerce a trade_date cell (date | datetime | str) to datetime.date."""
     if isinstance(value, datetime):
         return value.date()

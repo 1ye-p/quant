@@ -46,7 +46,7 @@ class LanceVectorStore(VectorStore):
         self._db_path.mkdir(parents=True, exist_ok=True)
         self._db = lancedb.connect(str(self._db_path))
 
-    def _get_table(self, dim: int) -> Any:
+    def _get_table(self, dim: int) -> Any:  # noqa: ANN401 — lancedb 表对象（无官方 stubs，动态 schema API）
         import pyarrow as pa
 
         schema = pa.schema([

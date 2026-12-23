@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import polars as pl
@@ -19,7 +20,7 @@ def register(
     category: str,
     description: str,
     params: list[tuple[str, type, Any]],
-    fn: Any,
+    fn: Callable[..., pl.Series],
 ) -> None:
     """Register an indicator in the global registry.
 

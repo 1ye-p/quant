@@ -38,6 +38,7 @@ from datetime import date
 
 import polars as pl
 
+from cquant.datahub.catalog import Catalog
 from cquant.datahub.external_loader import (
     MARKET_SENTINEL,
     load_external_series,
@@ -77,7 +78,7 @@ class MarketSeriesContext:
         )
     """
 
-    def __init__(self, catalog) -> None:
+    def __init__(self, catalog: Catalog) -> None:
         self._catalog = catalog
         self._maxsize = _cache_maxsize()
         self._cache_enabled = self._maxsize > 0

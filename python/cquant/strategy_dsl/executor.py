@@ -13,6 +13,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
+    from cquant.riskguard.sizers.base import PositionSizer
 from typing import Any
 
 import polars as pl
@@ -61,7 +66,7 @@ class DSLStrategy(Strategy):
     def __init__(
         self,
         spec: StrategyDSL,
-        catalog: Any = None,
+        catalog: Catalog | None = None,
         factor_registry: Mapping[str, Any] | None = None,
         top_n: int = 10,
     ) -> None:
@@ -69,8 +74,11 @@ class DSLStrategy(Strategy):
         self._top_n = top_n
         self._factor_registry = dict(factor_registry) if factor_registry else {}
         # 复用 CrossSectionScorer 的纯截面数学（_normalize_cross_section /
-        # _weighted_sum 不触库；catalog 仅用于其 DB 相关方法，此处不调用）
-        self._scorer = CrossSectionScorer(catalog)
+        # _weighted_sum 不触库；catalog 仅用于其 DB 相关方法，此处不调用）。
+        # catalog=None 是既有用法（DSL 测试路径不触库）；CrossSectionScorer 形参
+        # 注解为 Catalog（Q2-2 归位）——其放宽为 Catalog | None 属 factorlab 域
+        # 归因修正候选（Q2-1 scoring.py 同款先例）。
+        self._scorer = CrossSectionScorer(catalog)  # type: ignore[arg-type]
         self._config = ScoringConfig(
             name=f"dsl:{spec.name}",
             factors=[
@@ -175,7 +183,7 @@ class DSLStrategy(Strategy):
 
     # ── position / risk 映射（由 runner / 引擎挂载） ──────────────────────
 
-    def build_sizer(self):
+    def build_sizer(self) -> PositionSizer:
         """PositionDef.method → 既有 PositionSizer 实例（params 透传构造器）。"""
         from cquant.riskguard.sizers.base import PositionSizer
         from cquant.riskguard.sizers.black_litterman import BlackLittermanSizer

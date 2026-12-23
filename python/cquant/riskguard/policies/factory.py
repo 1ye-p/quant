@@ -19,8 +19,10 @@ from collections.abc import Callable
 from typing import Any
 
 from cquant.riskguard.policies.atr_stop_loss import ATRStopLossPolicy
+from cquant.riskguard.policies.base import RiskPolicy
 from cquant.riskguard.policies.drawdown_breaker import DrawdownBreakerPolicy
 from cquant.riskguard.policies.factor_exposure_limit import FactorExposureLimitPolicy
+from cquant.riskguard.policies.forced_exit import ForcedExitPolicy
 from cquant.riskguard.policies.global_stop import GlobalStopPolicy
 from cquant.riskguard.policies.leverage_limit import LeverageLimitPolicy
 from cquant.riskguard.policies.max_holding_days import MaxHoldingDaysPolicy
@@ -32,7 +34,7 @@ from cquant.riskguard.policies.stop_loss import (
 )
 
 
-def _coerce_float(params: dict[str, Any], key: str, default: Any) -> float:
+def _coerce_float(params: dict[str, Any], key: str, default: float) -> float:
     """Return ``params[key]`` as float, accepting numeric strings.
 
     The UI strategy-config editor lets users hand-edit JSON, so numeric
@@ -61,7 +63,7 @@ def _coerce_float(params: dict[str, Any], key: str, default: Any) -> float:
         ) from exc
 
 
-def _coerce_int(params: dict[str, Any], key: str, default: Any) -> int:
+def _coerce_int(params: dict[str, Any], key: str, default: int) -> int:
     """Like :func:`_coerce_float` but requires an integral value."""
     value = _coerce_float(params, key, default)
     iv = int(value)
@@ -80,7 +82,7 @@ def _coerce_opt_float(params: dict[str, Any], key: str) -> float | None:
     return _coerce_float(params, key, raw)
 
 
-_REGISTRY: dict[str, Callable[[dict[str, Any]], Any]] = {
+_REGISTRY: dict[str, Callable[[dict[str, Any]], RiskPolicy | ForcedExitPolicy]] = {
     "fixed_stop_loss": lambda p: FixedStopLossPolicy(
         stop_pct=-abs(_coerce_float(p, "stop_pct", 0.05)),
         exit_fraction=_coerce_float(p, "exit_fraction", 1.0),
@@ -129,7 +131,9 @@ _REGISTRY: dict[str, Callable[[dict[str, Any]], Any]] = {
 SUPPORTED_RISK_POLICIES: tuple[str, ...] = tuple(sorted(_REGISTRY))
 
 
-def build_risk_policy(name: str, params: dict[str, Any] | None = None) -> Any:
+def build_risk_policy(
+    name: str, params: dict[str, Any] | None = None
+) -> RiskPolicy | ForcedExitPolicy:
     """Build a risk policy instance by registry name.
 
     Raises:

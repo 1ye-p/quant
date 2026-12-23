@@ -49,7 +49,7 @@ class VibeFactor(Factor):
     def __init__(
         self,
         name_: str,
-        vibe_fn: Any,
+        vibe_fn: Any,  # noqa: ANN401 — vibe-trading zoo 因子函数（外部无 stubs 动态契约）
         tags_: list[str] | None = None,
         lookback_days_: int = 60,
     ) -> None:
@@ -126,7 +126,7 @@ def _build_panel(frame: pl.DataFrame) -> dict[str, Any]:
 
 
 def _wide_to_series(
-    result: Any,
+    result: Any,  # noqa: ANN401 — zoo 因子返回值（pd.DataFrame/Series 动态形状）
     original_frame: pl.DataFrame,
     factor_name: str,
 ) -> pl.Series:

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from cquant.ai_advisor.providers.base import (
     LLMProvider,
     Message,
@@ -68,7 +66,7 @@ class ClaudeProvider(LLMProvider):
     def _resolved_key(self) -> str:
         return (self._api_key or settings.anthropic_api_key).strip()
 
-    def _parse_response(self, response: Any) -> ModelResponse:
+    def _parse_response(self, response: object) -> ModelResponse:
         blocks = getattr(response, "content", [])
         text = "\n".join(
             b.text for b in blocks

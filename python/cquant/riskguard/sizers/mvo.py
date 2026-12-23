@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import numpy as np
 import polars as pl
@@ -83,10 +84,10 @@ class MVOSizer(PositionSizer):
 
             # Optimize: maximize mu'w - (risk_aversion/2) * w'Sigma w
             # subject to: sum(w) = 1, 0 <= w_i <= max_weight
-            def neg_objective(w):
+            def neg_objective(w: np.ndarray) -> float:
                 ret = mu @ w
                 risk = w @ cov_matrix @ w
-                return -(ret - self._risk_aversion / 2 * risk)
+                return float(-(ret - self._risk_aversion / 2 * risk))
 
             constraints = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}]
             bounds = [(0.0, self._max_weight)] * n
@@ -120,7 +121,7 @@ class MVOSizer(PositionSizer):
         )
 
 
-def _equal_weight_fallback(assets: list[str], as_of_date, sizer_name: str) -> TargetWeights:
+def _equal_weight_fallback(assets: list[str], as_of_date: date, sizer_name: str) -> TargetWeights:
     n = len(assets)
     return TargetWeights(
         strategy_id="",

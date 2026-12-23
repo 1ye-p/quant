@@ -16,7 +16,7 @@ class OptimizeResultTool(AdvisorTool):
     description = "Provide portfolio optimization guidance (MVO, Risk Parity, Cost-Aware). Returns price data for given assets and optimization best practices."
 
     async def invoke(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        def _query():
+        def _query() -> str:
             catalog = ctx.catalog
             parts = []
 

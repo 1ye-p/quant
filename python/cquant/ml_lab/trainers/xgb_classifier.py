@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ from cquant.ml_lab.base import (
 )
 
 
-def _xgboost() -> Any:
+def _xgboost() -> ModuleType:
     try:
         import xgboost as xgb
         return xgb

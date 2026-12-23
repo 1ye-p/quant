@@ -30,7 +30,10 @@ import shutil
 import time
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +44,7 @@ DEFAULT_BACKUP_DIR = Path("data/backups")
 KEY_TABLES = ("silver_prices_1d", "silver_assets", "silver_fundamentals")
 
 
-def _catalog_db_path(catalog: Any) -> Path:
+def _catalog_db_path(catalog: Catalog) -> Path:
     path = getattr(catalog, "_db_path", None)
     if path is None:
         raise ValueError(
@@ -95,7 +98,7 @@ def rotate_backups(
 
 
 def run_catalog_backup(
-    catalog: Any, backup_dir: Path = DEFAULT_BACKUP_DIR
+    catalog: Catalog, backup_dir: Path = DEFAULT_BACKUP_DIR
 ) -> dict:
     """Backup the catalog database; never raises. See module docstring.
 

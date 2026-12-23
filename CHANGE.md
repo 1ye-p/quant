@@ -5,6 +5,19 @@
 
 ---
 
+## [2026-12-23] W1：fills_persisted 前端消费——回测详情 fills 空表三态原因显示（类型: UX 债收口 / backlog 元老项 #1）
+
+- **执行**：web-engineer（worktree agent-a74dd19cbc46db0d7，基线 main `ea1810b`）· 依据任务卡 `docs/plans/2026-12-23-w1-fills-persisted-ux.md`
+- **债的来历**：`tags.fills_persisted` 自 S1-T8 起生产 run 全部落盘，但前端从未消费——fills 空表只显示无解释的通用「暂无成交记录」。此前批次已做 false 态顶部 banner（含 `fills_error` 结构化原因），本卡补齐**空表本身的三态**（团队纪律：空态必须带原因）
+- **三态空态（`BacktestFillsTab.tsx`，表格 emptyText 与散点视图共用同一判定）**：①`fills_persisted=false` → 「该 run 未落盘成交明细（fills_persisted=false）」+ 何时发生（回测结束写 gold_fills 阶段失败）+ 恢复指引（重跑可恢复；指标不受影响）——详情仍由既有 banner 承载 `fills_error`；②`fills_persisted=true` 且 fills query 已 settle 确认为空 → 「该 run 无成交。零成交也是有效结果——可检查信号触发条件、标的池范围与涨跌停/流动性约束」（零成交也是信息）；③tag 缺席（S1-T8 前旧 run）→ 兼容显示通用空态。**防闪断言**：「无成交」判定带 `isSuccess` 门槛，loading 期永不误报
+- **散点视图一致性**：`view=scatter` 空时原先整屏空白无解释——字面复用 `DataState` 组件（`isEmpty` + 同一三态 emptyText + `isLoading`）包裹 TradeScatter，与团队「空态带原因」模式对齐
+- **测试（`BacktestFillsTab.test.tsx` 4 用例全绿）**：false 态断言空表文案含「该 run 未落盘成交明细（fills_persisted=false）」（banner 断言沿用）；true+空 断言「该 run 无成交」出现且通用文案不出现；**旧 run 兼容（tags=null）断言通用空态出现且另两态不出现**；malformed tags（非 dict JSON）回落通用态不炸
+- **i18n 双语**：新增 `component.fills.empty_not_persisted` / `component.fills.empty_zero_fills` 两键，zh-CN 与 en-US 同步写入；全量键一致校验 **zh=3035 / en=3035，零单侧缺键**
+- **门禁**：`npx tsc --noEmit` 0 错；vitest 全量 **45 文件 270 用例全过**（含本卡 4 例）；`npm run build` 成功（chunk>500kB 警告为既有状况，Monaco 已分离，与本卡无关）；后端零改动（tag 既有）
+- **关联**：S1-T8（fills_persisted 落盘 + gold_fills schema 迁移——tag 生产侧源头）· backlog #1（web-engineer 角色定义元老项，本卡收口）
+
+---
+
 ## [2026-12-23] Q2-3：注解棘轮非冻结区收官——全部源代码目录进执法区，`feature_importance` 提升进 Trainer ABC（类型: 质量 / Q2-2 偿还层续卡 · 棘轮工程地标）
 
 - **执行**：data-engineer（worktree agent-ae5bcddb5f7b5be02，基线 main `33fc278`）· 依据任务卡 `docs/plans/2026-12-23-q2-3-annotation-final-sweep.md`

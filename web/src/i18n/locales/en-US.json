@@ -973,6 +973,8 @@
       },
       "scatter_title": "Trade Timing",
       "empty": "No trade records",
+      "empty_not_persisted": "This run did not persist fill details (fills_persisted=false). Fills are written to gold_fills when the backtest finishes and that write failed; backtest metrics are unaffected — re-running the backtest restores them.",
+      "empty_zero_fills": "This run produced no fills. Zero fills is itself a valid result — check signal triggers, the universe, and price-limit/liquidity constraints.",
       "persist_failed_title": "Fills persistence failed",
       "persist_failed_hint": "Writing this run's fills to gold_fills failed; the list below may be empty. Backtest metrics are unaffected — re-run the backtest or check the data lake."
     },

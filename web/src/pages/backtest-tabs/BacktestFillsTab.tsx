@@ -4,6 +4,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { backtestsApi } from '@/lib/api'
 import { DataTable } from '@/components/ui/DataTable'
+import { DataState } from '@/components/ui/DataState'
 import { TradeScatter, type TradePoint } from '@/components/charts/TradeScatter'
 import { TradeKlineChart } from '@/components/backtests/TradeKlineChart'
 import { queryKeys } from '@/lib/queryKeys'
@@ -28,7 +29,7 @@ export function BacktestFillsTab() {
   const fillsPageSize = 50
   const { t } = useTranslation()
 
-  const { data: fillsData } = useQuery({
+  const { data: fillsData, isLoading: fillsLoading, isSuccess: fillsSuccess } = useQuery({
     queryKey: queryKeys.backtests.fills(selectedId!, fillsPage * fillsPageSize, fillsPageSize),
     queryFn: () => backtestsApi.getFills(selectedId!, fillsPage * fillsPageSize, fillsPageSize),
     enabled: !!selectedId,
@@ -46,6 +47,24 @@ export function BacktestFillsTab() {
   const runTags = useMemo(() => parseRunTags(runDetail?.tags), [runDetail?.tags])
   const fillsPersistFailed = runTags.fills_persisted === false
   const fillsError = typeof runTags.fills_error === 'string' ? runTags.fills_error : ''
+
+  // W1 three-state empty text — the empty fills table must explain WHY it is
+  // empty instead of showing a bare generic message:
+  //   fills_persisted=false            → not persisted (write failed at backtest
+  //                                      end) + recovery hint; detail lives in
+  //                                      the banner above
+  //   fills_persisted=true + confirmed → zero fills is itself a result (check
+  //                                      signals/universe/constraints)
+  //   tag absent (pre-S1-T8 old runs)  → generic empty state (compat)
+  // The "zero fills" state is only asserted once the fills query has settled,
+  // so the loading phase never flashes a false "no fills" verdict.
+  const fillsConfirmedEmpty =
+    fillsSuccess && (fillsData?.total ?? fillsData?.items?.length ?? 0) === 0
+  const emptyText = fillsPersistFailed
+    ? t('component.fills.empty_not_persisted')
+    : runTags.fills_persisted === true && fillsConfirmedEmpty
+      ? t('component.fills.empty_zero_fills')
+      : t('component.fills.empty')
 
   // Transform fills data for TradeScatter chart
   const tradePoints = useMemo((): TradePoint[] => {
@@ -153,9 +172,11 @@ export function BacktestFillsTab() {
         </button>
       </div>
 
-      {/* Trade Scatter Chart */}
-      {view === 'scatter' && tradePoints.length > 0 && (
-        <TradeScatter data={tradePoints} title={t('component.fills.scatter_title')} />
+      {/* Trade Scatter Chart — same three-state empty text as the table */}
+      {view === 'scatter' && (
+        <DataState isEmpty={tradePoints.length === 0} emptyText={emptyText} isLoading={fillsLoading}>
+          <TradeScatter data={tradePoints} title={t('component.fills.scatter_title')} />
+        </DataState>
       )}
 
       {/* K-line Chart */}
@@ -171,7 +192,7 @@ export function BacktestFillsTab() {
           pageSize={fillsPageSize}
           enableExport
           exportFilename={`fills_${selectedId?.slice(0, 8) ?? 'backtest'}`}
-          emptyText={t('component.fills.empty')}
+          emptyText={emptyText}
           rowClassName={(row: Record<string, unknown>) =>
             row.reason === 'delist_forced_liquidation' ? 'bg-orange-50' : ''
           }

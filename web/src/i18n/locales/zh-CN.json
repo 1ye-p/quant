@@ -973,6 +973,8 @@
       },
       "scatter_title": "交易时点",
       "empty": "暂无成交记录",
+      "empty_not_persisted": "该 run 未落盘成交明细（fills_persisted=false）。成交明细在回测结束时写入 gold_fills，该次写入失败；回测指标不受影响，重新运行可恢复。",
+      "empty_zero_fills": "该 run 无成交。零成交也是有效结果——可检查信号触发条件、标的池范围与涨跌停/流动性约束。",
       "persist_failed_title": "成交记录持久化失败",
       "persist_failed_hint": "本次回测的成交明细写入 gold_fills 失败，下方列表可能为空。回测指标本身不受影响，可重新运行或检查数据湖状态。"
     },

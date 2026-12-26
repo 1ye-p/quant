@@ -14,7 +14,36 @@
 - **验证**：新钉 standalone 2 passed（4.9s）+ **era 内核 venv 下先红后绿自证**（悬案一症状在旧内核复现红、当前内核绿）；双门禁 ruff/mypy 钉版绿（新文件 0 违规）；全量 unit 0 红；探针复跑 digest 与矩阵一致（`3d7a14887a2e785c` 族）；rust 子模块指针用后恢复 `0b6cc42`（era wheel 仅存在于 /tmp 隔离 venv，共享环境未动）
 - **关联**：任务卡 `docs/plans/2026-12-23-c1-correctness-investigations.md`（结果节全矩阵）· R4 S64（根因本体）· A2 环境注入收敛（引擎翻转温床）· R3-P0 诚实声明①②（悬案来源）· R3-P2D（chunk/ulp 机制排除参照）· R3-P2H（A/B 免疫漂移设计参照）
 
+---
 
+## [2026-12-23] F1：CrossSectionScorer 放宽 `Catalog | None`（两态契约）+ vectorbt 死 override 清理（类型: 质量 / Q2-3 归因修正候选收口 · 小额归因修正卡）
+
+- **执行**：factor-engineer（worktree agent-aaeffc6dd0cd69b1b，基线 main `ea1810b`）· 依据任务卡 `docs/plans/2026-12-23-f1-scorer-widening.md`
+- **放宽（Lead 裁决留痕，Q2-3 遗留项收口）**：`factorlab/cross_section_scorer.py` `__init__` 注解 `Catalog` → `Catalog | None`——语义正当（None=纯截面不触库），类 docstring 写明两态契约（DB 态 score() 全链路 / 纯截面态仅 `_normalize_cross_section`+`_weighted_sum`，即 strategy_dsl/executor.py 复用路径）。新私有守卫 `_require_catalog() -> Catalog`：DB 方法（`_load_factors`/`_load_neutralization_data` 共 4 处 query）在纯截面态显式 RuntimeError（优于 None 的 AttributeError），兼作 mypy union-attr 收窄（`strict_optional` 下 `self.catalog.query` 的必然报错），零新 ignore。`score()` docstring 标注 DB 态前置
+- **ignore 删除（归因修正收口，Q2-1/Q2-2 同款先例）**：`strategy_dsl/executor.py` `CrossSectionScorer(catalog)` 行的 `type: ignore[arg-type]` 移除（Q2-3 显式化的注解窄于实际容忍度，本卡放宽后自然消解）；注释块同步改写指向 F1 留痕
+- **死 override 清理（`pyproject.toml`）**：mypy `ignore_missing_imports` 覆盖清单删 `vectorbt.*`——删除前自查确认全仓无 `import vectorbt`（仅 `backtest_vector/engine.py` L11/L341 注释 + `__init__.py` L1 docstring 历史残留）。顺查清单其余 20 条目（akshare/tushare/yfinance/qlib/xtquant/trafilatura/pdfplumber/playwright/mlflow/scipy/openpyxl/sklearn/apscheduler/pyarrow/jsonpath_ng/lancedb/fitz/src.*/cquant_py）逐一 grep 确认各至少 1 处真实 import，**无第二条死条目**
+- **None 态纯截面测试显式化**：`test_dsl_strategy.py` `TestDSLStrategyExecutor._strategy()` 显式传 `catalog=None`（此前靠形参默认值隐式成立）+ 新增 `test_catalog_none_pure_cross_section` 钉制两态契约（断言 `strat._scorer.catalog is None` + generate_signals 出 3 信号——若误触库即 AttributeError 转红，通过即证纯截面路径）
+- **行为影响**：零（放宽仅扩容忍度；DB 态调用方 `api_server/routes/scoring.py:134` 传 Catalog 不变；纯截面态 DB 方法从 AttributeError 变为带契约说明的 RuntimeError，属错误信息改善）
+- **门禁**：触碰域子集（test_dsl_strategy + test_cross_section_scorer + test_last_score_detail）53 passed；ruff `python/cquant` All checks passed；mypy 全量 `python/cquant` **393 文件 0 issues**（放宽后零新错误、零新 ignore）；全量 unit `pytest python/tests/unit -q --no-cov -p no:warnings` **exit 0**（2896 collected = Q2-3 批 2895 + 本卡新增 1；lastfailed 空）
+- **Lead 复测**：DSL 测试 + ruff/mypy 双门禁复跑绿；冲突解序 F1 置顶
+- **关联**：Q2-3（本卡即其「CrossSectionScorer 放宽列为 factorlab 域归因修正候选」+「vectorbt 死 override」两发现）· Q2-2（scorer 注解归位先例）· Q2-1（scoring.py ignore 删除同款先例）
+
+---
+
+## [2026-12-23] W1：fills_persisted 前端消费——回测详情 fills 空表三态原因显示（类型: UX 债收口 / backlog 元老项 #1）
+
+- **执行**：web-engineer（worktree agent-a74dd19cbc46db0d7，基线 main `ea1810b`）· 依据任务卡 `docs/plans/2026-12-23-w1-fills-persisted-ux.md`
+- **债的来历**：`tags.fills_persisted` 自 S1-T8 起生产 run 全部落盘，但前端从未消费——fills 空表只显示无解释的通用「暂无成交记录」。此前批次已做 false 态顶部 banner（含 `fills_error` 结构化原因），本卡补齐**空表本身的三态**（团队纪律：空态必须带原因）
+- **三态空态（`BacktestFillsTab.tsx`，表格 emptyText 与散点视图共用同一判定）**：①`fills_persisted=false` → 「该 run 未落盘成交明细（fills_persisted=false）」+ 何时发生（回测结束写 gold_fills 阶段失败）+ 恢复指引（重跑可恢复；指标不受影响）——详情仍由既有 banner 承载 `fills_error`；②`fills_persisted=true` 且 fills query 已 settle 确认为空 → 「该 run 无成交。零成交也是有效结果——可检查信号触发条件、标的池范围与涨跌停/流动性约束」（零成交也是信息）；③tag 缺席（S1-T8 前旧 run）→ 兼容显示通用空态。**防闪断言**：「无成交」判定带 `isSuccess` 门槛，loading 期永不误报
+- **散点视图一致性**：`view=scatter` 空时原先整屏空白无解释——字面复用 `DataState` 组件（`isEmpty` + 同一三态 emptyText + `isLoading`）包裹 TradeScatter，与团队「空态带原因」模式对齐
+- **测试（`BacktestFillsTab.test.tsx` 4 用例全绿）**：false 态断言空表文案含「该 run 未落盘成交明细（fills_persisted=false）」（banner 断言沿用）；true+空 断言「该 run 无成交」出现且通用文案不出现；**旧 run 兼容（tags=null）断言通用空态出现且另两态不出现**；malformed tags（非 dict JSON）回落通用态不炸
+- **i18n 双语**：新增 `component.fills.empty_not_persisted` / `component.fills.empty_zero_fills` 两键，zh-CN 与 en-US 同步写入；全量键一致校验 **zh=3035 / en=3035，零单侧缺键**
+- **门禁**：`npx tsc --noEmit` 0 错；vitest 全量 **45 文件 270 用例全过**（含本卡 4 例）；`npm run build` 成功（chunk>500kB 警告为既有状况，Monaco 已分离，与本卡无关）；后端零改动（tag 既有）
+- **关联**：S1-T8（fills_persisted 落盘 + gold_fills schema 迁移——tag 生产侧源头）· backlog #1（web-engineer 角色定义元老项，本卡收口）
+
+---
+
+## [2026-12-23] Q2-3：注解棘轮非冻结区收官——全部源代码目录进执法区，`feature_importance` 提升进 Trainer ABC（类型: 质量 / Q2-2 偿还层续卡 · 棘轮工程地标）
 
 - **执行**：data-engineer（worktree agent-ae5bcddb5f7b5be02，基线 main `33fc278`）· 依据任务卡 `docs/plans/2026-12-23-q2-3-annotation-final-sweep.md`
 - **ratchet 终态（`pyproject.toml`，棘轮工程地标）**：ruff per-file-ignores **删 18 行**（Q2-2 后清单 21 行 → 3 行，**只删未增**）；mypy 执法区 module 列表 **增 18 模块**（4 → 22，**只增未删**）。完成后源代码豁免清单**仅剩两冻结区**（backtest_vector/backtest_event，R0 位级冻结）+ tests——**非冻结区源代码注解债务清零**

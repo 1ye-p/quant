@@ -9,6 +9,9 @@
 
 | 日期 | 操作 | 说明 |
 |------|------|------|
+| 2026-12-18 | R3-P 性能系列收官 | P0-P3 七卡全合：MF 5000×500 全链 17.6→13.5s（persist -98%/ctx -82%/Breakout 4.9×），全程位级等价；R4 rust sizing 语义对齐（R0 S64） |
+| 2026-12-23 | CI 治理+质量棘轮 | CI 四日战役九层剥除后七连绿（依赖全钉版+pip 精确栈）；Q2 棘轮三批非冻结区源代码注解债清零；A1/A2 环境注入面收敛（观测解耦+显式 bootstrap） |
+| 2026-12-15 | L2 指标平台 MVP | 湖（fundflow）+11 指标（天眼/情绪/衍生）+S2 桥+L2MonitorPage 三区看板+M4 告警——合成湖全链就绪，等 iFinD 凭证接真实数据 |
 | 2026-12-05 | R1.5 lookup 迁 Rust | fill 内核 lookup 构建（84% 瓶颈）迁入 Rust：5000×500 rust 路径 1.42s→0.26s（5.5×）；`CQUANT_RUST_FILL=1` 启用；子模块 main 推送 |
 | 2026-12-05 | R1 Rust fill 内核 | cQuant 首个生产 Rust 组件：939 行 fill_kernel.rs（S08-S26 全语义位级复刻）+ pyo3 绑定；31 项 parity + 100 种子 fuzz 全绿 |
 | 2026-12-05 | D1 指数回填 | akshare 7 宽基指数行情（2024-01~2025-12 全覆盖）+ 4,589 成分股导入生产；idx_* universe 全部可用；benchmark beta/IR/TE 不再 null |
@@ -131,9 +134,10 @@ graph TD
 | `python/cquant/portfolio_opt` | Python | 组合优化（MVO/风险平价/协方差估计） | 2 | ✅ 完成 |
 | `python/cquant/execution` | Python | 执行层（Paper Broker/QMT适配器） | 2 | ✅ 完成 |
 | `python/cquant/scheduler` | Python | 策略调度 + 健康检查 | 2 | ✅ 完成 |
-| `rust/crates/cquant-core` | Rust | 基础金融类型 | 2 | 未开始 |
-| `rust/crates/cquant-event-engine` | Rust | 市场回放、撮合 | 2 | 未开始 |
-| `rust/crates/cquant-portfolio` | Rust | 持仓、风控状态机 | 2 | 未开始 |
+| `rust/crates/cquant-core` | Rust | 基础金融类型 | 2 | ✅ 生产（R1/R2 依赖） |
+| `rust/crates/cquant-event-engine` | Rust | fill 内核+lookup+引擎日循环+风控状态机（R1/R1.5/R2，`CQUANT_RUST_ENGINE=1` 启用） | 2 | ✅ 生产（5000×500 引擎段 69×） |
+| `rust/crates/cquant-py` | Rust | pyo3 绑定（cquant_py wheel，CI 双 job 均构建） | 2 | ✅ 生产 |
+| `rust/crates/cquant-portfolio` | Rust | 持仓、风控状态机独立 crate | 2 | 未激活（语义已并入 event-engine） |
 
 ---
 

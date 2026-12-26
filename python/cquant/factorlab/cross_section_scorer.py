@@ -47,10 +47,27 @@ class ScoringConfig:
 
 
 class CrossSectionScorer:
-    """截面打分器。"""
+    """截面打分器。
 
-    def __init__(self, catalog: Catalog) -> None:
+    catalog 两态契约（F1 放宽，Lead 裁决留痕 docs/plans/2026-12-23-f1-scorer-widening.md）：
+
+    - ``Catalog``（DB 态）：``score()`` 全链路可用——因子加载与中性化数据均触库。
+    - ``None``（纯截面态）：仅 ``_normalize_cross_section`` / ``_weighted_sum``
+      纯截面数学可用（strategy_dsl/executor.py 复用路径，不触库）；
+      ``score()`` 等 DB 方法经 ``_require_catalog`` 显式拒绝。
+    """
+
+    def __init__(self, catalog: Catalog | None) -> None:
         self.catalog = catalog
+
+    def _require_catalog(self) -> Catalog:
+        """DB 态守卫：纯截面态（catalog=None）调用 DB 方法时给出显式契约错误。"""
+        if self.catalog is None:
+            raise RuntimeError(
+                "CrossSectionScorer 为纯截面态（catalog=None），DB 相关方法不可用；"
+                "构造时传入 Catalog 可用 score() 全链路（两态契约见类 docstring）"
+            )
+        return self.catalog
 
     def score(
         self,
@@ -60,7 +77,7 @@ class CrossSectionScorer:
         end_date: str,
     ) -> pl.DataFrame:
         """
-        执行截面打分。
+        执行截面打分（要求 DB 态——catalog 非 None，纯截面态见类 docstring 两态契约）。
 
         Returns: pl.DataFrame with columns [trade_date, asset_id, score, rank]
         """
@@ -94,10 +111,11 @@ class CrossSectionScorer:
         self, config: ScoringConfig, feature_set_version: str, start_date: str, end_date: str
     ) -> pl.DataFrame:
         """从 gold_factor_values 加载指定因子，pivot 为宽表。"""
+        catalog = self._require_catalog()
         factor_names = [fw.factor_name for fw in config.factors]
         in_ph = ",".join(["?" for _ in factor_names])
         params = [feature_set_version] + factor_names + [start_date, end_date]
-        df = self.catalog.query(
+        df = catalog.query(
             f"SELECT asset_id, trade_date, factor_name, value "
             f"FROM gold_factor_values "
             f"WHERE feature_set_version = ? AND factor_name IN ({in_ph}) "
@@ -300,12 +318,13 @@ class CrossSectionScorer:
 
         Returns: pl.DataFrame with columns [asset_id, trade_date, ln_mktcap, industry_*]
         """
+        catalog = self._require_catalog()
         parts: list[pl.DataFrame] = []
 
         # Load market cap from silver_valuation_daily (trade_date-aligned, PIT-correct)
         if "market_cap" in neutralize:
             try:
-                mktcap_df = self.catalog.query(
+                mktcap_df = catalog.query(
                     """
                     SELECT asset_id, trade_date, market_cap
                     FROM silver_valuation_daily
@@ -325,7 +344,7 @@ class CrossSectionScorer:
         # Load industry from silver_assets
         if "industry" in neutralize:
             try:
-                industry_df = self.catalog.query(
+                industry_df = catalog.query(
                     """
                     SELECT asset_id, industry
                     FROM silver_assets
@@ -343,7 +362,7 @@ class CrossSectionScorer:
                     industry_df = industry_df.drop("industry")
 
                     # Get distinct trade_dates from factors
-                    dates_df = self.catalog.query(
+                    dates_df = catalog.query(
                         "SELECT DISTINCT trade_date FROM gold_factor_values "
                         "WHERE trade_date >= ? AND trade_date <= ? ORDER BY trade_date",
                         [start_date, end_date],

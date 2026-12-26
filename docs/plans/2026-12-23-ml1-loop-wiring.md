@@ -42,11 +42,11 @@ docs/plans/本卡验收勾选
 
 ## 验收
 
-- [ ] 体检报告（组件×门禁矩阵 + 发现清单）
-- [ ] 基线模型全链 G3 冒烟绿（训练→工件→回测非零信号→IC 可算）
-- [ ] DSR/PSR 初步读数产出
-- [ ] 全量 + 双门禁 + CI 红线（八连绿态保持）
-- [ ] ML-2/ML-3 卡骨架
+- [x] 体检报告（组件×门禁矩阵 + 发现清单）——见变更报告（ruff+mypy 零欠账；G3 断层=无 ML 全链生产装配冒烟，本卡补齐；发现清单 5 项归 ML-2/Lead）
+- [x] 基线模型全链 G3 冒烟绿（训练→工件→回测非零信号→IC 可算）——`python/tests/unit/test_ml_loop_wiring.py` 11 用例（合成市场全链：PurgedKFold→MLflow→gold_predictions→MLModelStrategy 生产装配→非零成交→RankIC/衰减/分层）
+- [x] DSR/PSR 初步读数产出——单测内 SharpeMetrics+AnalysisRunner 落库断言 + 真数据初读（catalog 副本 top-500 / 2025 全年 16 因子，读数见变更报告，只求能算出）
+- [x] 全量 + 双门禁 + CI 红线（八连绿态保持）——全量 unit 2907 passed；ruff/mypy 域内零违规（CI 由 Lead 合并后触发）
+- [x] ML-2/ML-3 卡骨架——`docs/plans/2026-12-26-ml2-cross-sectional-ranking.md` + `docs/plans/2026-12-26-ml3-regime-ml.md`
 
 ## 约束
 

@@ -258,13 +258,16 @@ def persist_predictions(
         ])
     )
 
-    pred_rows = pred_df.rows()
-    assert not pred_rows or len(pred_rows[0]) == 7, (
-        f"Column mismatch: {len(pred_rows[0])} values vs 7 placeholders"
+    # R3-P0 批量路径：传 polars DataFrame（Arrow register + 单条
+    # INSERT OR REPLACE ... SELECT）。ML-1 实测：legacy 逐行 executemany
+    # 在大 catalog 上写 ~2.7 万行预测需 10+ 分钟（DuckDB 每语句提交开销），
+    # 批量路径等价（backend 侧 dedup keep=last 复刻逐行 last-wins）。
+    assert pred_df.width == 7, (
+        f"Column mismatch: {pred_df.width} columns vs 7 expected"
     )
     catalog.upsert(
         "gold_predictions",
         ["model_version", "trade_date", "asset_id", "prediction", "horizon", "label_name", "confidence"],
-        pred_rows,
+        pred_df,
         ["model_version", "trade_date", "asset_id"],
     )

@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
@@ -15,6 +16,212 @@ if TYPE_CHECKING:
     from cquant.datahub.catalog import Catalog
 
 logger = logging.getLogger(__name__)
+
+
+def _lt(a: Any, b: Any) -> bool:  # noqa: ANN401 — polars 标量联合类型（date/int/…），运行时同列同 dtype
+    """Runtime 同 dtype 的标量比较（polars Series.min/max 返回联合类型，
+    mypy 拒绝直接 ``<``；运行时两侧来自同一列，类型必然一致）。"""
+    return bool(a < b)
+
+
+@dataclass(frozen=True)
+class FoldSummary:
+    """ML-1：单个 PurgedKFold 折的接线元数据。
+
+    ``model_version`` 是该折 OOS 预测在 gold_predictions 里的完整键
+    （``f"{composite_model_id}_{fold_id}"``）；``valid_start`` / ``valid_end``
+    是该折验证窗边界。最后一张折（``is_chronological=True``）的训练集
+    完全位于验证窗之前（purge 间隔已扣除），是唯一无未来信息折——
+    回测/IC 评估若要严格时序无泄漏，应只用该折。
+    """
+
+    fold_id: str
+    model_version: str
+    valid_start: object  # trade_date dtype (date / int64 ...) 随上游 frame
+    valid_end: object
+    is_chronological: bool
+    artifact_path: str
+    metrics: dict[str, float]
+
+
+@dataclass(frozen=True)
+class BaselineRunResult:
+    """ML-1 基线训练的返回摘要。"""
+
+    composite_model_id: str
+    folds: list[FoldSummary]
+
+
+def run_purged_cv_pipeline(
+    catalog: Catalog,
+    features: pl.DataFrame,
+    target_col: str = "ret_5d",
+    model_id_prefix: str = "ml1",
+    n_splits: int = 4,
+    purge_window: int = 10,
+    embargo_days: int = 5,
+    horizon: str = "5d",
+    model_type: str = "lgbm",
+    model_params: dict | None = None,
+    tracking_uri: str | None = None,
+    model_dir: str | None = None,
+) -> BaselineRunResult:
+    """ML-1 基线：PurgedKFold 切分训练 + MLflow 工件落盘 + OOS 预测持久化。
+
+    与 :func:`run_ml_prediction_pipeline`（WalkForwardValidator，生产
+    walk-forward 训练路径）并列的**基线接线**入口：
+
+    1. ``PurgedKFold(n_splits, purge_window, embargo_days)`` 按既有语义切分
+       （purge + embargo 双侧防泄漏，M5-18）；
+    2. 每折 ``trainer.fit`` → ``ExperimentTracker`` 逐折记录 params /
+       metrics / model 工件（MLflow 落盘，不可用时按既有语义优雅降级）；
+    3. 每折在自身验证窗生成 OOS 预测并以 ``{composite}_{fold_id}`` 为
+       model_version 写入 gold_predictions（MLModelStrategy 按前缀消费）。
+
+    防泄漏论证（见任务卡 ML-1 约束「gap ≥ label horizon」）：
+    标签默认为未来 5 个交易日收益的截面排名
+    （``cquant.ml_lab.labels.DEFAULT_LABEL_HORIZON_DAYS``）。purge_window
+    默认 10 个**日历**日 ≈ 7 个交易日 > 5 日标签成熟期，训练样本的标签
+    窗口不可能越过 purge 边界与验证窗重叠；embargo_days=5 进一步隔离
+    验证窗结束后的序列相关。PurgedKFold / WalkForwardValidator 既有
+    切分语义零改动——本函数只是新的装配层消费者。
+
+    参数
+    ----
+    catalog:
+        已初始化的 Catalog 连接（写 gold_predictions）。
+    features:
+        ``[asset_id, trade_date, feature_cols..., target_col]`` 宽表。
+    target_col:
+        标签列名（ML-1 默认 ``labels.DEFAULT_LABEL_NAME``）。
+    model_id_prefix:
+        组合 model_id 前缀（``"{prefix}_pcv_{n_splits}folds"``）。
+    n_splits / purge_window / embargo_days:
+        PurgedKFold 参数（日历日语义，见 ``purged_kfold.py``）。
+    horizon:
+        写入 gold_predictions.horizon 的周期标签。
+    model_type / model_params:
+        透传 ``_create_trainer``。
+    tracking_uri:
+        MLflow tracking URI 覆盖（测试/离线冒烟用 file:// store）；
+        ``None`` → settings 默认（与既有行为一致）。
+    model_dir:
+        模型工件落盘目录覆盖（测试/冒烟指向独立目录，避免污染仓库
+        ``artifacts/``）；``None`` → trainer 默认。
+
+    返回
+    ----
+    :class:`BaselineRunResult`——组合 model_id + 逐折摘要（含唯一无未来
+    信息折的标记，供回测侧选择）。
+    """
+    from cquant.ml_lab.experiments import ExperimentTracker
+    from cquant.ml_lab.purged_kfold import PurgedKFold
+
+    required = {"asset_id", "trade_date", target_col}
+    missing = required - set(features.columns)
+    if missing:
+        raise ValueError(f"features 缺少必要列：{missing}")
+
+    pkf = PurgedKFold(
+        n_splits=n_splits,
+        purge_window=purge_window,
+        embargo_days=embargo_days,
+    )
+    splits = pkf.split(features)
+
+    trainer = _create_trainer(model_type, model_params)
+    composite_id = f"{model_id_prefix}_pcv_{n_splits}folds"
+    tracker = ExperimentTracker(tracking_uri=tracking_uri)
+
+    fold_summaries: list[FoldSummary] = []
+    for i, (train_df, valid_df) in enumerate(splits):
+        fold_id = f"fold{i}"
+        fold_model_version = f"{composite_id}_{fold_id}"
+        valid_dates = valid_df.get_column("trade_date")
+        valid_start = valid_dates.min()
+        valid_end = valid_dates.max()
+
+        train_fit = train_df.drop_nulls([target_col])
+        if train_fit.is_empty():
+            raise ValueError(
+                f"PurgedKFold 折 {fold_id} 训练集在 drop_nulls(target) 后为空 — "
+                "标签覆盖不足或 purge/embargo 过大"
+            )
+
+        logger.info(
+            "PurgedKFold 训练折 %d/%d，训练集 %d 行，OOS %d 行",
+            i + 1, len(splits), len(train_fit), len(valid_df),
+        )
+
+        with tracker.start_run(
+            run_name=f"{composite_id}_{fold_id}",
+            tags={"pipeline": "ml1_purged_cv", "fold": fold_id},
+        ):
+            tracker.log_params({
+                "model_type": model_type,
+                "target": target_col,
+                "horizon": horizon,
+                "n_splits": n_splits,
+                "purge_window": purge_window,
+                "embargo_days": embargo_days,
+                "train_rows": len(train_fit),
+                "valid_rows": len(valid_df),
+            })
+            # 折级唯一 model_id：工件文件按折落盘（不互相覆盖），
+            # gold_predictions 完整键 = fold_model_version（fold_id 置空）。
+            artifact = trainer.fit(
+                train_fit,
+                valid_df.drop_nulls([target_col]),
+                {
+                    "target_name": target_col,
+                    "model_id": fold_model_version,
+                    "params": model_params or {},
+                    **({"model_dir": model_dir} if model_dir else {}),
+                    "metadata": {
+                        "prefix": model_id_prefix,
+                        "fold": i,
+                        "pipeline": "ml1_purged_cv",
+                    },
+                },
+            )
+            tracker.log_metrics(artifact.metrics)
+            tracker.log_artifact(artifact.model_path)
+
+        # OOS 预测：model_version 即 fold_model_version
+        trainer.predict_and_persist(
+            features=valid_df,
+            model_artifact=artifact,
+            catalog=catalog,
+            horizon=horizon,
+        )
+
+        # 末折训练集全部位于验证窗之前（PurgedKFold 连续分块的固有性质：
+        # 最后一块之后无未来数据可入训练集），是唯一严格时序无泄漏折。
+        train_dates = train_df.get_column("trade_date")
+        train_max = train_dates.max()
+        is_chronological = bool(
+            not train_df.is_empty() and train_max is not None and _lt(train_max, valid_start)
+        )
+        fold_summaries.append(
+            FoldSummary(
+                fold_id=fold_id,
+                model_version=fold_model_version,
+                valid_start=valid_start,
+                valid_end=valid_end,
+                is_chronological=is_chronological,
+                artifact_path=artifact.model_path,
+                metrics=dict(artifact.metrics),
+            )
+        )
+
+    logger.info(
+        "PurgedCV 基线训练完成，共 %d 折，组合 model_id=%s",
+        len(fold_summaries), composite_id,
+    )
+    return BaselineRunResult(
+        composite_model_id=composite_id,
+        folds=fold_summaries,
+    )
 
 
 def _create_trainer(model_type: str, model_params: dict | None = None) -> Trainer:

@@ -5,7 +5,16 @@
 
 ---
 
-## [2026-12-23] Q2-3：注解棘轮非冻结区收官——全部源代码目录进执法区，`feature_importance` 提升进 Trainer ABC（类型: 质量 / Q2-2 偿还层续卡 · 棘轮工程地标）
+## [2026-12-26] C1：正确性悬案收案——signal_details 跨引擎置换 = S64 误读（已修）；snapshot run-to-run 漂移 = 不可复现，位级可复现入 R0 为不变式（类型: 调查 / R3-P0 诚实声明①②收口）
+
+- **执行**：backtest-engineer（worktree agent-a818887546f3b884b，基线 main `ea1810b`；429[1308] 中断数日后续跑收口）· 依据任务卡 `docs/plans/2026-12-23-c1-correctness-investigations.md`
+- **悬案一（signal_details python↔rust「同值集分布在不同资产」）根因闭环**：①平凡解释先排除——固定环境（hash=0 × polars 池 12 × 独立进程）今日代码双引擎 8 表 digest 全等（MF/DSL × 500×250/5000×500/60×40）；②era 复现（`git archive b3633bf` + 子模块 `7a9686e` era wheel 隔离 venv + **MF 20 资产 × top_n=50** 负强度暴露面——R4 闸门矩阵当时「fixtures 全用等权正强度」的缺口）：signal_details/positions/fills 全分歧；③**分歧分解**：键集/行序/score/rank/action/factor_json 全等、资产零置换（`days_with_action_displacement`=0），差异仅在 prev_weight/new_weight 数值列且比值恰为 S64 特征（python 正强度 1/n 重归一 0.1 vs rust 发出集 1/n 剔负 0.05）——R3-P0 的「置换」是对权重数值列分歧的误读，非 detail 捕获时点差（两引擎 detail 共用 `_generate_day_signals` + read-after-clear）非 tie 序分歧；④根因即 R0 S64（R4 @`0b6cc42` 已修），今日同口径双引擎与 era-python oracle 三方逐位一致，本卡无需新修
+- **悬案二（snapshot 表 run-to-run 浮点漂移）实证边界**：双跑矩阵 11 格全稳定（跨进程/hash 随机/polars 池 12↔4/同进程双跑 × {MF, DSL} × 三规模 × 双引擎 × {今日, era} 代码）——R3-P2D chunk/ulp 机制在回测落盘面不触发、dict/set 迭代序不入累加路径；R3-P0 时代观察最佳解释 = era 引擎翻转（`.env` 注入链，R3-P2H 实证）× S64 叠加，两因子已闭合（R4 + A2 @`24560f2` env_bootstrap 收敛）。**R0 裁决（决议⑥/S65 新增）**：落盘表 run-to-run 位级可复现为规范、漂移即 bug——「快照浮点序不保证」类语义豁免被显式**否决**；非确定面仅限 run 级随机键列
+- **变更**（2 新 + 2 改）：①`scripts/c1_cross_engine_probe.py`——判别探针（真实装配 → 临时 catalog → 全键 ORDER BY + float.hex dump + sha256 digest；compare 子命令含「值集 vs 资产归属」分解；era 复现用法在 docstring）②`python/tests/unit/test_c1_persisted_table_parity.py`——双回归钉：跨引擎落盘表位级（S64 暴露面 fixture，负强度暴露由「首持仓日持仓数<资产总数」先决断言自证防空洞）+ 同配置双跑位级；dispatch 非 rust/off 即红（G5）③R0 清刊 S65 + S64 补 C1 实证链 + 决议表⑥（`docs/research/2026-12-02-r0-semantic-inventory.md`）④任务卡结果节
+- **验证**：新钉 standalone 2 passed（4.9s）+ **era 内核 venv 下先红后绿自证**（悬案一症状在旧内核复现红、当前内核绿）；双门禁 ruff/mypy 钉版绿（新文件 0 违规）；全量 unit 0 红；探针复跑 digest 与矩阵一致（`3d7a14887a2e785c` 族）；rust 子模块指针用后恢复 `0b6cc42`（era wheel 仅存在于 /tmp 隔离 venv，共享环境未动）
+- **关联**：任务卡 `docs/plans/2026-12-23-c1-correctness-investigations.md`（结果节全矩阵）· R4 S64（根因本体）· A2 环境注入收敛（引擎翻转温床）· R3-P0 诚实声明①②（悬案来源）· R3-P2D（chunk/ulp 机制排除参照）· R3-P2H（A/B 免疫漂移设计参照）
+
+
 
 - **执行**：data-engineer（worktree agent-ae5bcddb5f7b5be02，基线 main `33fc278`）· 依据任务卡 `docs/plans/2026-12-23-q2-3-annotation-final-sweep.md`
 - **ratchet 终态（`pyproject.toml`，棘轮工程地标）**：ruff per-file-ignores **删 18 行**（Q2-2 后清单 21 行 → 3 行，**只删未增**）；mypy 执法区 module 列表 **增 18 模块**（4 → 22，**只增未删**）。完成后源代码豁免清单**仅剩两冻结区**（backtest_vector/backtest_event，R0 位级冻结）+ tests——**非冻结区源代码注解债务清零**

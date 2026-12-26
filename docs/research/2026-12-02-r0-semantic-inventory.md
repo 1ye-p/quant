@@ -56,7 +56,7 @@
 - **S29** S1-T7 确定序（breakout）：buy sort([strength desc, asset_id asc])、sell sort(asset_id)；注意 max_positions 截断先按 strength 单键 sort+head（截断处平值 resolution 依赖 Polars sort 内部行为）。[F] （strategies/breakout_pullback.py:494-507）
 - **S30** [缺口] MultiFactor 截断无 tiebreaker：sort("_composite", desc) 单键 → head(top_n)，平值截断序未规范（与 S29 标准不一致）。[F] （strategies/multi_factor.py:184, 200）
 - **S31** 信号行重复 asset：dict 语义后行覆盖。[D] （engine.py:993-994; fill_simulator.py:345-347）
-- **S64** [R4 补录 2026-12-16] 默认 sizing（spec.sizer=None）负强度语义：**先 filter(strength>0) 再 1/n 重归一**——n 只计正强度条目（含重复行，dict 后行覆盖），负强度/零强度既不入 dict 也不占分母。单正强度 pick → 权重 1.0；全负 → 空 weights_dict（committed 保留，同 S63 下游）。规范 = python oracle（engine.py:979-981）；实证链：R3-P2H（`docs/plans/2026-12-16-r3p2h-cache-contract-guards.md` 追加节）——rust engine_loop 曾实现为「发出集 1/n 剔负不重归一」（负强度不入 dict 但占分母），在 `CQUANT_RUST_ENGINE=1` 生产路径造成仓位系统性偏差（保留现金 1-1/n），R4 卡修复对齐（S28 EqualWeightSizer 不受影响：其 |strength|>1e-9 active 集含负重，两侧本就一致）。[D] （engine.py:979-981; rust engine_loop.rs size_signals）
+- **S64** [R4 补录 2026-12-16] 默认 sizing（spec.sizer=None）负强度语义：**先 filter(strength>0) 再 1/n 重归一**——n 只计正强度条目（含重复行，dict 后行覆盖），负强度/零强度既不入 dict 也不占分母。单正强度 pick → 权重 1.0；全负 → 空 weights_dict（committed 保留，同 S63 下游）。规范 = python oracle（engine.py:979-981）；实证链：R3-P2H（`docs/plans/2026-12-16-r3p2h-cache-contract-guards.md` 追加节）——rust engine_loop 曾实现为「发出集 1/n 剔负不重归一」（负强度不入 dict 但占分母），在 `CQUANT_RUST_ENGINE=1` 生产路径造成仓位系统性偏差（保留现金 1-1/n），R4 卡修复对齐（S28 EqualWeightSizer 不受影响：其 |strength|>1e-9 active 集含负重，两侧本就一致）。C1（2026-12-26）补证：R3-P0 上报的「gold_bt_signal_details 同值集分布在不同资产上」经 era 复现（b3633bf + 内核 7a9686e + MF 20×60 负强度）分解为**纯 prev_weight/new_weight 数值列分歧**（0.1 vs 0.05 = 本 S64 特征比），(asset, score, rank, action) 配对全等、零资产置换——非 detail 捕获时点差、非 tie 序分歧；两引擎 detail 捕获共 code（engine.py / engine_rust.py 同一 `_generate_day_signals` + read-after-clear 块）。[D] （engine.py:979-981; rust engine_loop.rs size_signals）
 
 （1/3 完——E-J 域见 2/3，闸门矩阵/D1-D4/R1 见 3/3）
 
@@ -103,6 +103,7 @@
 
 - **S58** 引擎路径零 RNG；random_seed 全链传播但零消费（装饰性字段）。外部 RNG 用户（api risk.py、bt_analyzer statistical_tests、qlib_bridge 模型 seed=42）各自 local rng，不进引擎。[D] （grep 证据：engine.py:85 定义后无消费点）
 - **S59** Polars rolling 起点 1-ULP 敏感（S1-T7 发现）：策略层 rolling 必须全序列评估（截断尾部更快但会移动读值 1 ULP → 翻转 top-N 截断）。Rust 侧不涉及（策略层留 Python/Polars）。[F] （strategies/breakout_pullback.py:30-36, 46-51）
+- **S65** [C1 补录 2026-12-26] 落盘表 run-to-run 位级可复现 = **期望不变式而非语义边界**：同代码 × 同引擎选择 × 固定进程环境（PYTHONHASHSEED / POLARS_MAX_THREADS 取任定值）下，全部回测落盘表（signals/fills/positions/signal_details/portfolio·risk 快照族/metrics）逐行逐值确定——**不存在「良性的 run-to-run 浮点漂移」豁免面**；观测到漂移即按 bug 立案。实证边界（C1 双跑矩阵 11 格全稳定，含 era 代码 b3633bf）：跨进程 ×2 / hash 种子随机 / polars 池 12↔4 / 同进程双跑 × {MF, DSL} × {500×250, 5000×500, 20×60} × {python, rust} 全部位级一致；R3-P0（2026-12-12）上报的「同代码两次运行快照漂移」在该矩阵下不可复现，最佳解释 = era 引擎翻转（.env `CQUANT_RUST_ENGINE=1` 经 load_dotenv import 链随调用序注入，A2 @24560f2 收敛）× S64 era 内核分歧的叠加——两因子均已闭合。已知非确定列仅限 run 级随机键（run_id/fill_id/decision_id/created_at/snapshot 物理写序），任何 ORDER BY 全键读数不受影响。[D] （闸门：tests/unit/test_c1_persisted_table_parity.py——同进程双跑位级 + S64 暴露面跨引擎落盘表位级，era 内核下先红后绿自证）
 
 ### J. 错误语义
 
@@ -197,5 +198,6 @@
 | ③ | D1-D4 | **全走选项 B**：Rust 直接实现 vector 语义；EventDrivenEngine 标 legacy/non-normative；parity xfail 转 legacy 分歧存证 |
 | ④ | R1 切入线 | **切线 (a) Rust fill 内核先行**（纯函数 + GA/GB/GAP1 fixture 位级闸门）；日循环/状态机留 (b) 分段评估 |
 | ⑤ | S64 默认 sizing 负强度语义（R4 补录 2026-12-16） | **oracle 重归一为规范**：filter(strength>0) 后正强度集内 1/n（n 计正条目含重复；单正 pick=1.0；全负=空仓目标）。依据本清单基本原则（python oracle=黄金标准）+ 决议③（Rust 实现 vector 语义）——R2 实现「发出集 1/n 剔负不重归一」为违背自身头注释的实现 bug，R4 修 rust 对齐（不改 oracle）。闸门补缺：负强度三态进 py↔rust parity + MF fills 计数回归 |
+| ⑥ | S65 落盘表 run-to-run 可复现性（C1 补录 2026-12-26） | **位级可复现为规范，漂移即 bug**：同代码 × 同引擎选择 × 固定进程环境（hash 种子/polars 池任定值）下全部落盘表逐行确定；**否决**「快照浮点序不保证」类语义豁免——R3-P0 时代漂移观察经 C1 判别矩阵归因为 era 引擎翻转（.env 注入链，A2 已收敛）× S64（R4 已对齐），非浮点累加序内在属性。非确定面仅限 run 级随机键列（run_id/fill_id/created_at/物理写序）。闸门：test_c1_persisted_table_parity.py 双钉（跨引擎落盘表位级 @ S64 暴露面 + 同配置双跑位级），era 内核下先红后绿自证鉴别力 |
 
 生效：本清单 + 决议 = Rust 重构语义规范。后续实现以 [D]/[F] 标注为可复现性约束，[E] 项在 R0-G1 收敛后绝迹。

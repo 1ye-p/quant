@@ -167,12 +167,12 @@ disallow_untyped_defs = true
 
 [[tool.mypy.overrides]]
 # 无官方 stubs 的第三方 / 可选依赖（qlib、xtquant 为可选安装且按 QLIB_AVAILABLE 守卫；
-# trafilatura/pdfplumber/playwright 无官方 stubs；akshare/tushare/yfinance/vectorbt 同理）。
+# trafilatura/pdfplumber/playwright 无官方 stubs，akshare/tushare/yfinance 同理）。
+# F1：vectorbt.* 死条目已删——全仓无 import，仅 backtest_vector 注释/docstring 残留。
 module = [
     "akshare.*",
     "tushare.*",
     "yfinance.*",
-    "vectorbt.*",
     "qlib.*",
     "xtquant.*",
     "trafilatura.*",

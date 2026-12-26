@@ -252,6 +252,9 @@ class TestDSLStrategyExecutor:
         spec = StrategyDSL.from_dict(_DSL_DICT, context=_VCTX)
         return DSLStrategy(
             spec=spec,
+            # F1 显式化：None=纯截面态（CrossSectionScorer 两态契约）——
+            # DSL 测试真实路径不触库，此前靠形参默认值隐式成立
+            catalog=None,
             factor_registry={"my_low_vol": object()},
             top_n=3,
         )
@@ -277,6 +280,24 @@ class TestDSLStrategyExecutor:
         assert signals.height == 3
         assert (signals["signal_date"] == as_of).all()
         assert (signals["direction"] == "long").all()
+
+    def test_catalog_none_pure_cross_section(self) -> None:
+        """F1 两态契约钉制：catalog=None → 纯截面数学路径全程不触库。
+
+        若 generate_signals 误触库（None 无 query → AttributeError）测试即红，
+        通过即证 DSL 复用路径只走 _normalize_cross_section/_weighted_sum。
+        """
+        prices = _synthetic_prices()
+        features = _synthetic_features(prices)
+        strat = self._strategy()
+        assert strat._scorer.catalog is None
+        as_of = features["trade_date"].unique().sort()[5]
+        ctx = StrategyContext(
+            as_of_date=as_of, universe_id="all",
+            features=features.filter(pl.col("trade_date") <= as_of),
+        )
+        signals = strat.generate_signals(ctx)
+        assert signals.height == 3
 
     def test_sizer_and_policy_mapping(self) -> None:
         strat = self._strategy()

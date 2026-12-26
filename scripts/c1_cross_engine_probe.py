@@ -201,14 +201,17 @@ def _dump_run(cat: Catalog, run_id: str) -> dict:
         out["tables"][name] = rows
         canon = json.dumps(rows, separators=(",", ":"), ensure_ascii=True)
         out["digests"][name] = hashlib.sha256(canon.encode()).hexdigest()[:16]
-    metrics = cat.query(
-        "SELECT aggregated_metrics_json FROM gold_backtest_runs WHERE run_id = $1",
-        [run_id],
-    )
-    mj = metrics["aggregated_metrics_json"][0] if metrics.height else None
-    if isinstance(mj, str):
-        # 规范化 JSON 键序（DuckDB JSON 列往返可能变序）
-        mj = json.dumps(json.loads(mj), sort_keys=True)
+    try:
+        metrics = cat.query(
+            "SELECT aggregated_metrics_json FROM gold_backtest_runs WHERE run_id = $1",
+            [run_id],
+        )
+        mj = metrics["aggregated_metrics_json"][0] if metrics.height else None
+        if isinstance(mj, str):
+            # 规范化 JSON 键序（DuckDB JSON 列往返可能变序）
+            mj = json.dumps(json.loads(mj), sort_keys=True)
+    except Exception as exc:  # 同表级错误记录模式（安全审查加固）
+        mj = {"__error__": str(exc)}
     out["aggregated_metrics_json"] = mj
     return out
 
@@ -222,6 +225,9 @@ def do_run(args: argparse.Namespace) -> None:
     n_assets, n_days = (int(x) for x in args.dims.split("x"))
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # 安全审查加固：清理陈旧 run*.json——防崩溃残留旧 dump 被后续 compare 误用
+    for stale in out_dir.glob("run*.json"):
+        stale.unlink()
 
     for run_idx in range(args.runs):
         prices = _build_synthetic_prices(n_assets, n_days)
@@ -268,19 +274,21 @@ def do_run(args: argparse.Namespace) -> None:
                 random_seed=42,
             )
             run_id = runner.run(spec)
-            dump = _dump_run(cat, run_id)
-            dump["dispatch"] = last_dispatch_status()
-            dump["engine_arg"] = args.engine
-            dump["pid"] = os.getpid()
-            path = out_dir / f"run{run_idx}.json"
-            path.write_text(json.dumps(dump, indent=1, sort_keys=True))
-            print(
-                f"[run{run_idx}] engine={dump['dispatch']} pid={dump['pid']} "
-                f"run_id={run_id} "
-                f"rows(sd)={len(dump['tables'].get('signal_details', []))}"
-            )
-            print(f"  digests: {json.dumps(dump['digests'], sort_keys=True)}")
-            cat.close()
+            try:
+                dump = _dump_run(cat, run_id)
+                dump["dispatch"] = last_dispatch_status()
+                dump["engine_arg"] = args.engine
+                dump["pid"] = os.getpid()
+                path = out_dir / f"run{run_idx}.json"
+                path.write_text(json.dumps(dump, indent=1, sort_keys=True))
+                print(
+                    f"[run{run_idx}] engine={dump['dispatch']} pid={dump['pid']} "
+                    f"run_id={run_id} "
+                    f"rows(sd)={len(dump['tables'].get('signal_details', []))}"
+                )
+                print(f"  digests: {json.dumps(dump['digests'], sort_keys=True)}")
+            finally:
+                cat.close()
 
 
 # ── compare：digest + 逐键/逐列分类 ────────────────────────────────────────
@@ -290,11 +298,16 @@ def _load(path: str) -> dict:
     return json.loads(Path(path).read_text())
 
 
-def _rows(dump: dict, table: str) -> list:
+def _rows(dump: dict, table: str) -> tuple[list, str | None]:
+    """Fail-closed（CWE-636 加固）：错误 dump 显式上报，不映射为空表——
+    否则双侧皆错时 []==[] 会误判 IDENTICAL（假绿），恰是校验工具最不可
+    接受的失败模式。表键缺失同样视为错误（残缺 dump 不得静默通过）。"""
     t = dump["tables"].get(table)
+    if t is None:
+        return [], f"table {table!r} missing from dump"
     if isinstance(t, dict):
-        return []  # error dump
-    return t
+        return [], str(t.get("__error__", "unknown dump error"))
+    return t, None
 
 
 def _cell_diff(a: object, b: object) -> str | None:
@@ -432,7 +445,11 @@ def do_compare(args: argparse.Namespace) -> None:
     print(f"B: engine={b.get('dispatch')} pid={b.get('pid')} file={args.b}")
     reports = []
     for name, cs in _COLS.items():
-        ra, rb = _rows(a, name), _rows(b, name)
+        ra, ea = _rows(a, name)
+        rb, eb = _rows(b, name)
+        if ea or eb:  # fail-closed：任一侧 dump 错误即 ERROR，绝不判 IDENTICAL
+            reports.append({"table": name, "verdict": "ERROR", "error_a": ea, "error_b": eb})
+            continue
         if a["digests"].get(name) == b["digests"].get(name) and ra == rb:
             reports.append({"table": name, "verdict": "IDENTICAL", "rows": len(ra)})
             continue
@@ -440,8 +457,9 @@ def do_compare(args: argparse.Namespace) -> None:
     if a.get("aggregated_metrics_json") != b.get("aggregated_metrics_json"):
         reports.append({"table": "aggregated_metrics_json", "verdict": "DIFF"})
     print(json.dumps(reports, indent=1, ensure_ascii=False))
-    ident = all(r["verdict"] == "IDENTICAL" for r in reports)
-    print("OVERALL:", "IDENTICAL" if ident else "DIFF")
+    bad = [r for r in reports if r["verdict"] != "IDENTICAL"]
+    print("OVERALL:", "IDENTICAL" if not bad else "DIFF/ERROR")
+    sys.exit(0 if not bad else 1)
 
 
 def main() -> None:

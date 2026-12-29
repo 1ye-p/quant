@@ -48,22 +48,34 @@ export function BacktestFillsTab() {
   const fillsPersistFailed = runTags.fills_persisted === false
   const fillsError = typeof runTags.fills_error === 'string' ? runTags.fills_error : ''
 
-  // W1 three-state empty text — the empty fills table must explain WHY it is
+  // W1H four-state empty text — the empty fills table must explain WHY it is
   // empty instead of showing a bare generic message:
-  //   fills_persisted=false            → not persisted (write failed at backtest
-  //                                      end) + recovery hint; detail lives in
-  //                                      the banner above
-  //   fills_persisted=true + confirmed → zero fills is itself a result (check
-  //                                      signals/universe/constraints)
-  //   tag absent (pre-S1-T8 old runs)  → generic empty state (compat)
+  //   fills_persisted=false                        → not persisted (write failed
+  //                                                at backtest end) + recovery
+  //                                                hint; detail lives in the
+  //                                                banner above
+  //   fills_persisted=true && fills_count===0      → zero fills is itself a
+  //                                                result (check signals/
+  //                                                universe/constraints)
+  //   fills_persisted=true && fills_count>0 or
+  //   absent (pre-W1H old runs) while read-back
+  //   is empty                                    → anomaly: persisted but read
+  //                                                back zero — data-lake /
+  //                                                permission issue (宁警勿瞒:
+  //                                                old runs without the count
+  //                                                land here too)
+  //   tag absent entirely (pre-S1-T8 old runs)     → generic empty state (compat)
   // The "zero fills" state is only asserted once the fills query has settled,
   // so the loading phase never flashes a false "no fills" verdict.
   const fillsConfirmedEmpty =
     fillsSuccess && (fillsData?.total ?? fillsData?.items?.length ?? 0) === 0
+  const fillsCount = typeof runTags.fills_count === 'number' ? runTags.fills_count : undefined
   const emptyText = fillsPersistFailed
     ? t('component.fills.empty_not_persisted')
     : runTags.fills_persisted === true && fillsConfirmedEmpty
-      ? t('component.fills.empty_zero_fills')
+      ? fillsCount === 0
+        ? t('component.fills.empty_zero_fills')
+        : t('component.fills.empty_readback_anomaly')
       : t('component.fills.empty')
 
   // Transform fills data for TradeScatter chart

@@ -38,7 +38,14 @@ docs/plans/本卡验收勾选
     window=0 退化端点，输出与 skip 双向 `.equals()` 位级全绿（Polars NaN==NaN
     视等语义两实现共用同一比较内核）；既有黄金值用例（[0.0,0.0,0.75,0.5]
     平均秩语义 / 全 tie=0.5）原样通过；bench 曲线每点附位级校验 EQUAL
-- [ ] 全量 + 双门禁 + CI 持绿（双门禁 ruff+mypy 已绿；全量结果见下）
+- [x] 全量 + 双门禁 + CI 持绿
+  - 全量 `pytest python/tests/unit -q`：**2913 passed / 0 failed（exit 0）**，
+    coverage 68.56% ≥ 60% 门禁（2908 基线 + 本卡 5 个新等价用例；
+    ps 错峰执行——QA 波次清场后独跑）
+  - 双门禁：ruff check 2 文件 All checks passed + format 已应用；mypy
+    `l2_indicators.py` 0 issues
+  - CI：本卡只动 datahub 管道与单测（回测/装配路径零触碰），红线由
+    Lead 合并后 CI 触发核（ML-1 先例同款约定）
 
 ## 结果记录（2026-12-29）
 

@@ -460,12 +460,27 @@ def _compute_amt_hhi(px: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
 
 
 def _compute_vol_percentile(px: pl.DataFrame, window: int) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """S4 量能分位：当日累计成交额在近 N 日同时刻分布的平均秩分位。
+    """S4 量能分位：当日累计成交额在近 N 日同时刻分布的平均秩分位（V1 向量化）。
 
-    实现：市场分钟总额 → 日内累计 → 按 (日, 时刻) 长表对同时刻自 join 取
-    前 N 个交易日前史，平均秩 ``(#less + 0.5·#eq) / n``。无任何前史的
-    (日, 时刻) 不产出（skip 计数）。规模注记：前史对是 O(分钟数×N)，
-    生产全市场 2 年量级是 L2-T3 看板卡的性能优化项，v1 不做。
+    实现：市场分钟总额 → 日内累计 → 透视成 (交易日 × 时刻) 宽矩阵 →
+    每时刻列做 K=window 次 ``shift`` 逐位比较，平均秩
+    ``(#less + 0.5·#eq) / n``。取代 v1 的 (日, 时刻) 长表自 join——其中间
+    产物 O(分钟数 × 历史日数) 随天数**二次**膨胀（250 日 × 240 bar 已是
+    ~7.5M 行、2 年 ~30M 行，且全部物化后才过滤窗口），生产量级不可行；
+    宽矩阵路径全程元素级运算，O(天数 × 时刻数 × window)，无 join 放大。
+
+    位级等价锚（测试锁定：黄金值 [0.0, 0.0, 0.75, 0.5] + 随机对照
+    ``.equals()``，见 test_l2_indicators 的 join 参照实现）：
+
+    - 比较用与旧实现相同的 Polars ``<`` / ``==`` 内核（含 NaN==NaN →
+      true 的 Polars 语义、null 参与比较 → null → 计 0）；整数计数后
+      一次浮点除法——无跨块浮点规约，位级确定（R3-P2D 教训的免疫面）。
+    - 宽矩阵 null 单元格 ⟺ 该 (日, 时刻) 不在长表（``_amt`` 经 group_by
+      sum 恒非 null → ``_cum`` 恒非 null），既不进 n 也不产出行/_skip，
+      与旧 join-on-tod 的键存在性语义一致。
+    - 宽矩阵行序（unique trade_date 升序）= 旧 day_rank 的 row_index，
+      ``shift(k)`` 即日秩距离 k，恰为旧 ``_idx - _idx_h ∈ [1, window]``。
+    - 无任何前史的 (日, 时刻)（n=0）不产出（skip 计数）。
     """
     mkt = (
         px.group_by("ts")
@@ -477,36 +492,57 @@ def _compute_vol_percentile(px: pl.DataFrame, window: int) -> tuple[pl.DataFrame
             pl.col("ts").dt.time().alias("tod"),
         )
     )
-    long = mkt.select(["trade_date", "tod", "ts", "_cum"])
-    day_rank = long.select("trade_date").unique().sort("trade_date").with_row_index("_idx")
-    hist = (
-        long.join(long.rename({"trade_date": "trade_date_h", "_cum": "_cum_h"}), on="tod")
-        .filter(pl.col("trade_date_h") < pl.col("trade_date"))
-        .join(day_rank, on="trade_date")
-        .join(
-            day_rank.rename({"trade_date": "trade_date_h", "_idx": "_idx_h"}),
-            on="trade_date_h",
-        )
-        .filter((pl.col("_idx") - pl.col("_idx_h")) <= window)
+    long = mkt.select(["trade_date", "tod", "ts", "_cum"]).with_columns(
+        # Time → Int64(ns)：注入且可逆的 pivot 列键（避免 Time→str 往返）
+        pl.col("tod").to_physical().alias("_tod")
     )
-    ranked = (
-        hist.group_by(["trade_date", "tod"])
-        .agg(
-            (
-                # #{前史 < 今日} + 0.5·#{前史 == 今日}（平均秩分位）
-                (pl.col("_cum_h") < pl.col("_cum")).sum().cast(pl.Float64)
-                + 0.5 * (pl.col("_cum_h") == pl.col("_cum")).sum().cast(pl.Float64)
-            ).alias("_num"),
-            pl.len().alias("_n"),
+    empty_out = pl.DataFrame(schema={"ts": pl.Datetime("us"), "value": pl.Float64})
+    if long.height == 0:
+        return _market_out("vol_percentile", empty_out), pl.DataFrame(
+            schema={"ts": pl.Datetime("us")}
         )
-        .with_columns((pl.col("_num") / pl.col("_n")).alias("value"))
+    wide = long.pivot(on="_tod", index="trade_date", values="_cum").sort("trade_date")
+    keys = long.select(["trade_date", "_tod", "ts"])
+    # 空宽矩阵防御：pivot 在无 on 值时只剩 index 列（空 long 已在上方拦截，
+    # 这里覆盖「有行但 _tod 全 null」的退化输入——保持与旧实现同形的空产出）
+    tod_cols = [c for c in wide.columns if c != "trade_date"]
+    if not tod_cols:
+        return _market_out("vol_percentile", empty_out), pl.DataFrame(
+            schema={"ts": pl.Datetime("us")}
+        )
+
+    def _value_expr(c: str) -> pl.Expr:
+        col = pl.col(c)
+        hist = [col.shift(k) for k in range(1, window + 1)]
+        zero = pl.lit(0, pl.UInt32)
+        less = zero
+        eq = zero
+        n = zero
+        for h in hist:
+            less = less + (h < col).fill_null(False).cast(pl.UInt32)
+            eq = eq + (h == col).fill_null(False).cast(pl.UInt32)
+            n = n + h.is_not_null().cast(pl.UInt32)
+        num = less.cast(pl.Float64) + 0.5 * eq.cast(pl.Float64)
+        # 今日缺格（null）或无前史（n=0）→ null：前者连 long 行都没有，
+        # 后者进 skipped 桶（与旧 anti-join 语义一致）
+        return pl.when(col.is_not_null() & (n > 0)).then(num / n.cast(pl.Float64)).otherwise(None)
+
+    value_wide = wide.select([pl.col("trade_date")] + [_value_expr(c).alias(c) for c in tod_cols])
+    vl = value_wide.unpivot(
+        index="trade_date", variable_name="_tod", value_name="value"
+    ).with_columns(pl.col("_tod").cast(pl.Int64))
+    out = (
+        vl.filter(pl.col("value").is_not_null())
+        .join(keys, on=["trade_date", "_tod"], how="inner")
+        .select(["ts", "value"])
+        .sort("ts")
     )
-    out = ranked.join(
-        long.select(["trade_date", "tod", "ts"]), on=["trade_date", "tod"], how="inner"
-    ).select(["ts", "value"])
-    skipped = long.join(
-        ranked.select(["trade_date", "tod"]), on=["trade_date", "tod"], how="anti"
-    ).select("ts")
+    skipped = (
+        vl.filter(pl.col("value").is_null())
+        .join(keys, on=["trade_date", "_tod"], how="inner")
+        .select("ts")
+        .sort("ts")
+    )
     return _market_out("vol_percentile", out), skipped
 
 

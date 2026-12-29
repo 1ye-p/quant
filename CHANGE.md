@@ -17,6 +17,17 @@
 
 ---
 
+## [2026-12-29] W1H：fills_persisted 语义补全——空早退盖章 + fills_count + 前端四态（类型: fix / 冻结区输出通道 + 前端映射）
+
+- **执行**：backtest-engineer（worktree agent-af98358c768e79def，基线 main `5163ecf`）· 依据任务卡 `docs/plans/2026-12-23-w1h-fills-tag-semantics.md`（W1 合并安全审查 MEDIUM 处置）
+- **后端（`backtest_vector/run.py::_persist_fills`，仅输出通道零引擎语义）**：①空早退（`fills.is_empty(): return`）不再静默——早退前盖 `fills_persisted=True` + `fills_count=0`，真零成交 run 的 tag 缺席不再被误读为「旧 run/写失败未知」；盖章包 try/except 路由 `_mark_fills_persist_failure`（G5，与非空路径同构）②非空路径成功戳顺带 `fills_count=frame.height`（落盘行数），让读侧区分「真零成交」与「写成功读回零」异常态。Rust 引擎（`CQUANT_RUST_ENGINE=1`）在 `VectorBacktestEngine._run_impl` 内分发，所有引擎变体共用本输出通道，零 parity 扩散
+- **前端（`BacktestFillsTab.tsx` 三态→四态）**：`false` → 原因指引（不变）；`true && fills_count===0` → 「该 run 无成交」（零成交亦结果）；`true && 读回空 && fills_count>0 或缺` → 新增异常态 `empty_readback_anomaly`（「成交明细已落盘但读取为空——检查数据湖/权限」；旧 W1 run 无 count 也落此态，宁警勿瞒）；tag 全缺席（pre-S1-T8 旧 run）→ 通用空态。i18n zh/en 双语新增一键
+- **测试**：后端 `test_fills_persistence.py` 新增 `test_zero_fills_run_stamps_success_with_count_zero`——经真实装配（`BacktestRunner.run`，StaticTopN + initial_cash=1 → 整手取整 qty=0 → 零成交成功 run；DSL 路不可行因空 risk_policies 回填 fixed_stop_loss，其现金整手公式在极小现金下清空权重触发零信号错误）断言 `fills_persisted=True`+`fills_count=0`；正常路径用例加 `fills_count==fills.height` 断言。前端 6 用例四态全覆盖（含旧 run 兼容异常态与 fills_count=12 读回零异常态）
+- **门禁**：`pytest python/tests/unit/test_fills_persistence.py -q` 8 passed；fills 邻域+冒烟（schema_migration/upsert_batch_equivalence/artifacts_smoke）22 passed；parity 套件 28 项 exit 0；全量 unit（CI 同口径含 cov≥50）2912 collected / lastfailed 空 / exit 0（cov 68.55%）；ruff（CI 口径 `python/cquant`）All checks passed；mypy run.py 0 issues；web `tsc --noEmit` 零错 + vitest 全量 45 文件/272 用例全绿
+- **关联**：任务卡 `docs/plans/2026-12-23-w1h-fills-tag-semantics.md` · W1（三态透出先例，B2 成功戳）· S1-T8（fills schema 迁移先例）· 后继 C2（fill 拒单可见性，同域顺排）
+
+---
+
 ## [2026-12-26] ML-1：ml_lab 体检 + 基线模型全链闭环接线（类型: feat / 基础设施 / ml-engineer 域激活首卡）
 
 - **执行**：ml-engineer（worktree agent-af1cd908f752fba48，基线 main `a4a84e9`→merge `5a947ad`）· 依据任务卡 `docs/plans/2026-12-23-ml1-loop-wiring.md`

@@ -2130,6 +2130,16 @@ class BacktestRunner:
         """
         fills = result.fills
         if fills.is_empty():
+            # W1H: 空早退也盖章——真零成交 run 的 tag 缺席会被前端读成
+            # 「旧 run / 未知」，与写失败不可区分。盖 fills_persisted=True +
+            # fills_count=0（输出通道先例：S1-T8 成功戳 / B2 三态透出）；
+            # 与非空路径同构，盖章自身失败走 _mark_fills_persist_failure（G5）。
+            try:
+                self._stamp_run_tags(
+                    run_id, {"fills_persisted": True, "fills_count": 0}
+                )
+            except Exception as exc:
+                self._mark_fills_persist_failure(run_id, exc)
             return
 
         import uuid as _uuid
@@ -2186,7 +2196,11 @@ class BacktestRunner:
             logger.info("Persisted %d fills to gold_fills", frame.height)
             # B2: explicit success stamp — absent no longer has to be read as
             # "probably fine"; tags now carry the full true/false tri-state.
-            self._stamp_run_tags(run_id, {"fills_persisted": True})
+            # W1H: fills_count 让前端区分「真零成交」（count=0）与「写成功
+            # 读回零」（count>0 但查询为空 → 数据湖/权限异常态）。
+            self._stamp_run_tags(
+                run_id, {"fills_persisted": True, "fills_count": frame.height}
+            )
         except Exception as exc:
             logger.error(
                 "Failed to persist %d fills to gold_fills for run %s: %s",

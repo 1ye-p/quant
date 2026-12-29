@@ -160,13 +160,48 @@ class TestFillsPersistence:
         assert metrics is not None
         assert fills.height == metrics["total_trades"]
 
-        # 成功路径不盖失败戳
+        # 成功路径不盖失败戳；W1H：非空路径带 fills_count=落盘行数
         tags = cat.query(
             "SELECT tags FROM gold_backtest_runs WHERE run_id = ?", [run_id]
         )["tags"][0]
         if tags:
             parsed = json.loads(tags) if isinstance(tags, str) else tags
             assert parsed.get("fills_persisted") is not False
+            assert parsed.get("fills_count") == fills.height
+
+    def test_zero_fills_run_stamps_success_with_count_zero(self, catalog) -> None:
+        """W1H：真零成交 run（信号非空、现金不足 → 无成交）也必须盖章。
+
+        经真实装配路径（StaticTopN，无 risk_policies——DSL 空列表会回填
+        fixed_stop_loss，其现金整手公式在极小现金下清空权重触发零信号错误，
+        而非零成交路径）：initial_cash=1 → 每标的目标金额 < 股价 →
+        FillSimulator 整手取整 qty=0 → fills 为空但 run 成功完成。此时
+        tags 必须有 fills_persisted=True + fills_count=0——tag 缺席会被
+        前端读成「旧 run / 未知」，与写失败不可区分（安全审查 MEDIUM）。
+        """
+        cat, prices = catalog
+        run_id = BacktestRunner(cat).run(BacktestRunSpec(
+            dataset_version="v1",
+            strategy_id="w1h_zero_fills_static_topn",
+            strategy_type="StaticTopN",
+            top_n=3,
+            sort_factor="momentum_60d",
+            feature_set_version="fsv_dsl",
+            start_date=prices["trade_date"].min(),
+            end_date=prices["trade_date"].max(),
+            initial_cash=Decimal("1"),
+        ))
+
+        fills = cat.query("SELECT * FROM gold_fills WHERE run_id = ?", [run_id])
+        assert fills.is_empty(), "前置：极小现金下整手取整应产生零成交"
+
+        tags_raw = cat.query(
+            "SELECT tags FROM gold_backtest_runs WHERE run_id = ?", [run_id]
+        )["tags"][0]
+        assert tags_raw, "零成交 run 的 tags 必须盖章（空早退不再静默返回）"
+        tags = json.loads(tags_raw) if isinstance(tags_raw, str) else dict(tags_raw)
+        assert tags.get("fills_persisted") is True
+        assert tags.get("fills_count") == 0
 
     def test_failure_path_surfaces_in_run_metadata(
         self, catalog, monkeypatch, caplog

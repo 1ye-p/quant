@@ -43,10 +43,11 @@ def test_persist_predictions_with_fold_id():
     persist_predictions(artifact, features, predictions, catalog, horizon="5d", fold_id="fold0")
 
     # persist_predictions calls catalog.upsert(table, columns, rows, conflict_keys).
-    # Verify rows contain composite model_version (first field of each row).
+    # rows 是 polars DataFrame（ML-1 起走 R3-P0 批量路径）——按列取
+    # model_version 验证 fold_id 拼接契约。
     upsert_call = catalog.upsert.call_args
-    rows = upsert_call.args[2]  # 3rd positional arg is the rows list
-    model_versions = [row[0] for row in rows]  # model_version is first column
+    rows = upsert_call.args[2]  # 3rd positional arg is the rows frame
+    model_versions = rows["model_version"].to_list()
     assert all(v == "lgbm-abc_fold0" for v in model_versions), (
         f"Expected 'lgbm-abc_fold0', got {model_versions}"
     )
@@ -67,7 +68,7 @@ def test_persist_predictions_without_fold_id():
     # Verify upsert was called with rows using original model_id
     upsert_call = catalog.upsert.call_args
     rows = upsert_call.args[2]
-    model_versions = [row[0] for row in rows]
+    model_versions = rows["model_version"].to_list()
     assert all(v == "lgbm-abc" for v in model_versions)
 
 

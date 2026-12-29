@@ -44,9 +44,18 @@ class ExperimentTracker:
             tracker.log_artifact(artifact.model_path)
     """
 
-    def __init__(self) -> None:
+    def __init__(self, tracking_uri: str | None = None) -> None:
+        """Create a tracker.
+
+        Parameters
+        ----------
+        tracking_uri:
+            Optional explicit MLflow tracking URI (e.g. a ``file://`` store for
+            tests / offline smoke runs).  Defaults to ``settings.mlflow``
+            values — passing ``None`` is bit-identical to the legacy behavior.
+        """
         self._enabled = _MLFLOW_AVAILABLE
-        self._tracking_uri = settings.mlflow.tracking_uri
+        self._tracking_uri = tracking_uri or settings.mlflow.tracking_uri
         self._experiment_name = settings.mlflow.experiment_name
 
         if self._enabled:

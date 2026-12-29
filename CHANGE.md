@@ -5,6 +5,20 @@
 
 ---
 
+## [2026-12-26] ML-1：ml_lab 体检 + 基线模型全链闭环接线（类型: feat / 基础设施 / ml-engineer 域激活首卡）
+
+- **执行**：ml-engineer（worktree agent-af1cd908f752fba48，基线 main `a4a84e9`→merge `5a947ad`）· 依据任务卡 `docs/plans/2026-12-23-ml1-loop-wiring.md`
+- **体检结论**：ml_lab/bt_analyzer 双域 ruff+mypy 零违规（Q2-3 棘轮执法区无新增欠账）；G3 断层=ML 全链此前无生产装配冒烟（既有 test_ml_model_strategy 为注入式单测）——本卡补齐。发现清单：①`_run_ml_job` walk_forward 分支 `artifact=None`，MLflow 不落 metrics/工件（跨域 routes/ml.py，ML-2 立卡）；②`run_online_prediction` 持久化失败仅 warning 吞掉（G5 灰区，留 Lead 裁决）；③`run_ml_prediction_pipeline` 逐折共用 model_id → 模型文件互相覆盖（ML-1 新管道改折级唯一 id，生产 WF 管道待 ML-2 收）；④PurgedKFold 防泄漏语义完好（双侧 purge+embargo）但不在任何生产路径（ML-2 裁决双层结构）；⑤`accuracy.py` gold_prediction_accuracy 持久化件疑似无消费方（ML-2 查）
+- **集中式标签（`ml_lab/labels.py`）**：`cross_sectional_excess_rank_labels` = 未来 N 日收益 − 当日截面均值 → 截面升序百分位排名中心化 [-0.5,+0.5]（最优=+0.5 侧，均值=1/(2n)）；`DEFAULT_LABEL_HORIZON_DAYS=5` + `DEFAULT_LABEL_NAME` 单点定义，换标签只改一处
+- **PurgedKFold 基线管道（`ml_lab/pipeline.py::run_purged_cv_pipeline`）**：逐折 LGBM 训练 → ExperimentTracker 逐折 params/metrics/模型工件落 MLflow（`experiments.py` 加 `tracking_uri` 显式参数，None=原行为）→ OOS 预测以折级唯一 model_version 写 gold_predictions → `BaselineRunResult` 返回逐折摘要（`is_chronological` 标记唯末折无未来信息）。防泄漏：purge_window=10 日历日 ≈7 交易日 > 5 日标签成熟期 + embargo 5 日；PurgedKFold/WF 既有切分语义零改动
+- **预测持久化批量路径（`ml_lab/base.py::persist_predictions`）**：tuple 列表 → polars DataFrame 直传（R3-P0 批量 upsert，backend 侧 dedup keep=last 复刻逐行 last-wins，写行等价有既有闸门）——ML-1 真数据实测 legacy 逐行 executemany 在 4GB catalog 上写 2.7 万行预测 >10 分钟，批量路径秒级（真数据全链从不可行变可行）
+- **G3 全链冒烟（`python/tests/unit/test_ml_loop_wiring.py` 11 用例）**：合成动量市场（8 资产×320 日，DGP 给特征真实预测力）→ 12 特征+集中标签 → PurgedKFold 训练 → MLflow file store 工件断言 → BacktestRunner 生产装配（strategy_type=MLModelStrategy 分支，run.py:1828）非零信号非零成交 → FactorEvaluator RankIC/衰减/分层 → SharpeMetrics PSR/DSR + AnalysisRunner 完整报告落 gold_bt_analysis_runs；回测与 IC 只用末折（时序无泄漏）
+- **真数据初读（catalog 副本 /tmp，universe 对齐 top-500，2025 全年 16 因子，PurgedKFold 4 折）**：末折（时序无泄漏）OOS RankIC=0.0193（ICIR 0.21，正率 60.3%，58 日）；分层收益 Q1→Q5 = -0.0083→+0.0107（顶部单调）；IC 衰减 0.010→0.003（5 lag）；回测 completed 62 日 1101 笔成交；PSR=1.0/DSR=0.0（62 日短窗 + n_trials=8 下 cdf 饱和于边界，仅证明管道可算，正式读数属 ML-2）；MLflow file store 4 折工件全落盘。**过程中的根因发现（本卡最有价值产出）**：特征面与回测可交易域不对齐——silver/gold 含 880xxx 板块指数（有因子值有成交额），不对齐时模型 top20 里 155/157 不可交易，fill 层全拒且拒因不可见（引擎构造 AShareFillSimulator 不传 catalog，meta_alert_history 无记录，G5 违例，归 backtest-engineer）；特征装载 universe 同源过滤归 ML-2 硬约束
+- **门禁**：`pytest python/tests/unit/test_ml_loop_wiring.py -q` 11 passed；ruff（ml_lab+新测试）All checks passed；mypy ml_lab 0 issues；全量 unit `pytest python/tests/unit -q --no-cov`（对提交态 a857ff8）**2907 用例 0 失败 exit 0**（2896 既有 + 本卡 11）；**Lead 复测**：11 用例+适配套件+双门禁复跑绿（冲突解序 ML-1 置顶）
+- **关联**：任务卡 `docs/plans/2026-12-23-ml1-loop-wiring.md` · 后继骨架 `docs/plans/2026-12-26-ml2-cross-sectional-ranking.md`（方向 2）+ `docs/plans/2026-12-26-ml3-regime-ml.md`（方向 3）· S0-T1（G3 冒烟模式先例）
+
+---
+
 ## [2026-12-26] C1：正确性悬案收案——signal_details 跨引擎置换 = S64 误读（已修）；snapshot run-to-run 漂移 = 不可复现，位级可复现入 R0 为不变式（类型: 调查 / R3-P0 诚实声明①②收口）
 
 - **执行**：backtest-engineer（worktree agent-a818887546f3b884b，基线 main `ea1810b`；429[1308] 中断数日后续跑收口）· 依据任务卡 `docs/plans/2026-12-23-c1-correctness-investigations.md`

@@ -46,7 +46,10 @@ dependencies:
   - pre-commit>=3.7
 
   # ML / experiment tracking
-  - mlflow>=2.14
+  # 2026-12-29 钉版：CI fresh 解析拿到 3.x，artifact 目录布局变更致
+  # test_ml_loop_wiring MLflow 工件断言 0>=4（run e70f6b3 红）；本地 2.21.3
+  # 为 ML-1 验证版本。升级 3.x 须独立卡（工件布局适配+全量回归）
+  - mlflow==2.21.3
 
   - pip:
       # CN/US market data

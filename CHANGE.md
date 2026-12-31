@@ -27,6 +27,29 @@
 
 ---
 
+## [2026-12-29] V1：vol_percentile 生产向量化——L2 真数据就绪度（类型: perf / data-engineer 域）
+
+- **执行**：data-engineer（worktree agent-a724f72314fd48a10，基线 main `e4b2669`→merge `307a8e6`）· 依据任务卡 `docs/plans/2026-12-29-v1-volpercentile-vectorize.md`（L2-T2 风险① 上抛的收口卡）
+- **变更**（1 改 + 1 测试扩充）：`python/cquant/datahub/pipelines/l2_indicators.py::_compute_vol_percentile` 由 (日,时刻) 长表自 join 改 (交易日×时刻) 宽矩阵 pivot + K=window 次 shift 元素级比较——旧路径 join 中间物 O(分钟数×历史日数) 二次膨胀且物化后才过滤窗口（500 日≈30M 行/峰值 RSS ~5GB，外推 1000 日≈20GB>16GB 本机，多年级回补 OOM）；新路径 O(天数×时刻×window) 全程元素级、无跨块浮点规约（R3-P2D chunk 教训免疫面）。**指标语义零改动**（平均秩 (#less+0.5·#eq)/n、NaN/缺格/skip 桶全保形）
+- **位级等价闸门**（任务卡核心验收）：旧实现逐字保留为测试参照 `_vol_percentile_join_reference`；新实现 vs 参照在 20 随机帧×window{1,3,5,8}（tie/NaN 传播/缺格）+ 120 日×240 bar 大帧 + 全 tie/NaN 尾部 + window=0 端点，输出与 skip 双向 `.equals()` 全绿；既有黄金值（[0.0,0.0,0.75,0.5] 平均秩 / 三日同构全 0.5）原样通过。等价三锚：同一 Polars `<`/`==` 内核（NaN==NaN→true）、null 单元格 ⟺ 湖内缺格（`_amt` group_by sum 恒非 null 不变量）、宽矩阵行序 = 旧 day_rank
+- **实测**：曲线（window=5）旧 0.021s@10日→1.90s@250日→8.76s@500日（二次），新 0.35~0.47s 平坦（峰值 RSS 215MB vs 旧 4.97GB）；**生产形状 3000 资产×250 日×240 bar = 180M px 行全程 11.09s**（S4 计算本体 <0.5s，余为 180M 行 group_by 线性扫描），行数对账 59,760+240=60,000 分钟恒等式成立——「从不可行→分钟级内」达标
+- **门禁**：`pytest python/tests/unit/test_l2_indicators.py` 44 passed（含 5 个新等价用例）+ `test_l2_routes.py` 16 passed；ruff（2 文件 All checks passed + format 已应用）；mypy `l2_indicators.py` 0 issues；全量 unit `pytest python/tests/unit -q` **2913 passed / 0 failed（exit 0），coverage 68.56%**（ps 错峰后独跑；CI 由 Lead 合并后触发核）
+- **留痕**：conda editable 安装指向主仓库——`python /tmp/*.py` 直接 `import cquant` 会静默解析到旧实现（bench 首轮数据作废，已用 worktree 路径注入+断言纠正；pytest 不受影响，有行号证据）
+- **关联**：任务卡 `docs/plans/2026-12-29-v1-volpercentile-vectorize.md` · L2-T2 `docs/plans/2026-12-12-l2-t2-indicator-engine.md`（风险①）· R3-P2D（chunk/浮点规约教训参照）
+
+---
+
+## [2026-12-29] W1H：fills_persisted 语义补全——空早退盖章 + fills_count + 前端四态（类型: fix / 冻结区输出通道 + 前端映射）
+
+- **执行**：backtest-engineer（worktree agent-af98358c768e79def，基线 main `5163ecf`）· 依据任务卡 `docs/plans/2026-12-23-w1h-fills-tag-semantics.md`（W1 合并安全审查 MEDIUM 处置）
+- **后端（`backtest_vector/run.py::_persist_fills`，仅输出通道零引擎语义）**：①空早退（`fills.is_empty(): return`）不再静默——早退前盖 `fills_persisted=True` + `fills_count=0`，真零成交 run 的 tag 缺席不再被误读为「旧 run/写失败未知」；盖章包 try/except 路由 `_mark_fills_persist_failure`（G5，与非空路径同构）②非空路径成功戳顺带 `fills_count=frame.height`（落盘行数），让读侧区分「真零成交」与「写成功读回零」异常态。Rust 引擎（`CQUANT_RUST_ENGINE=1`）在 `VectorBacktestEngine._run_impl` 内分发，所有引擎变体共用本输出通道，零 parity 扩散
+- **前端（`BacktestFillsTab.tsx` 三态→四态）**：`false` → 原因指引（不变）；`true && fills_count===0` → 「该 run 无成交」（零成交亦结果）；`true && 读回空 && fills_count>0 或缺` → 新增异常态 `empty_readback_anomaly`（「成交明细已落盘但读取为空——检查数据湖/权限」；旧 W1 run 无 count 也落此态，宁警勿瞒）；tag 全缺席（pre-S1-T8 旧 run）→ 通用空态。i18n zh/en 双语新增一键
+- **测试**：后端 `test_fills_persistence.py` 新增 `test_zero_fills_run_stamps_success_with_count_zero`——经真实装配（`BacktestRunner.run`，StaticTopN + initial_cash=1 → 整手取整 qty=0 → 零成交成功 run；DSL 路不可行因空 risk_policies 回填 fixed_stop_loss，其现金整手公式在极小现金下清空权重触发零信号错误）断言 `fills_persisted=True`+`fills_count=0`；正常路径用例加 `fills_count==fills.height` 断言。前端 6 用例四态全覆盖（含旧 run 兼容异常态与 fills_count=12 读回零异常态）
+- **门禁**：`pytest python/tests/unit/test_fills_persistence.py -q` 8 passed；fills 邻域+冒烟（schema_migration/upsert_batch_equivalence/artifacts_smoke）22 passed；parity 套件 28 项 exit 0；全量 unit（CI 同口径含 cov≥50）2912 collected / lastfailed 空 / exit 0（cov 68.55%）；ruff（CI 口径 `python/cquant`）All checks passed；mypy run.py 0 issues；web `tsc --noEmit` 零错 + vitest 全量 45 文件/272 用例全绿
+- **关联**：任务卡 `docs/plans/2026-12-23-w1h-fills-tag-semantics.md` · W1（三态透出先例，B2 成功戳）· S1-T8（fills schema 迁移先例）· 后继 C2（fill 拒单可见性，同域顺排）
+
+---
+
 ## [2026-12-26] ML-1：ml_lab 体检 + 基线模型全链闭环接线（类型: feat / 基础设施 / ml-engineer 域激活首卡）
 
 - **执行**：ml-engineer（worktree agent-af1cd908f752fba48，基线 main `a4a84e9`→merge `5a947ad`）· 依据任务卡 `docs/plans/2026-12-23-ml1-loop-wiring.md`

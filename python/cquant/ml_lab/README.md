@@ -41,16 +41,43 @@ writes predictions to `gold_predictions` via the Catalog, then returns the
 
 | Module | Purpose |
 |---|---|
-| `pipeline.py` | One-shot helper: feature loading → rolling train → persist predictions |
+| `pipeline.py` | One-shot helpers: `run_ml_prediction_pipeline`（WF 部署层）/ `run_purged_cv_pipeline`（PurgedKFold 基线） |
 | `base.py` | `ModelArtifact` dataclass + `Trainer` ABC |
 | `preprocessing.py` | Cross-sectional z-score, winsorize, null-fill (Polars) |
-| `labels.py` | Forward-return label generation; clips raw returns to **[-0.5, 0.5]** |
-| `datasets.py` | `MLDataset` wrapper used by validators |
+| `labels.py` | 集中式标签权威处：截面超额 rank（默认）/ 截面超额 / forward return / triple-barrier（loop 参考 + fast parity） |
+| `datasets.py` | `MLDataset` — `from_catalog` 带 **universe 同源过滤硬约束**（与回测 `resolve_universe` 同一 `INDEX_EXCLUSION_SQL`） |
 | `experiments.py` | `ExperimentTracker` — log runs, metrics, artifacts |
+| `selection.py` | ML-2 **选型层**：`run_model_selection`（PurgedKFold 候选评估，不写 gold_predictions）+ `verify_split_isolation`（交易日语义 gap ≥ 标签成熟期逐折验证） |
+| `evaluation.py` | ML-2 **评估面板**：IC/ICIR/衰减/分层/换手/净IC + `gold_prediction_accuracy` 落库接线 |
+| `accuracy.py` | `AccuracyTracker` — gold_prediction_accuracy 读写 |
+| `predict_service.py` | 在线推理（预测面同源过滤；持久化失败显式抛出，G5） |
+| `ml2_baseline.py` | ML-2 真数据实验 runner（选型→部署→评估→回测→PSR/DSR→重要性） |
 | `trainers/lgbm.py` | `LGBMTrainer` — LightGBM regression trainer |
 | `trainers/xgb.py` | `XGBTrainer` — XGBoost regression trainer |
 | `walk_forward.py` | `WalkForwardValidator` — rolling train/valid splits |
 | `purged_kfold.py` | `PurgedKFold` — purge + embargo K-fold for time-series |
+
+---
+
+## Two-Layer Training Structure (ML-2)
+
+```
+选型层  run_model_selection (PurgedKFold; purge=15d/embargo=8d 覆盖
+        tb10 标签成熟期; verify_split_isolation 逐折验证)
+          |  候选 = 模型 × 超参 × 标签; 折均 OOS Rank IC 选胜者
+          |  不写 gold_predictions (选型试验不属于部署面)
+          v
+部署层  run_ml_prediction_pipeline (WalkForwardValidator; gap=15d
+        + label_horizon_trading_days 守卫; feature_names 显式圈定)
+          |  胜出配置 WF 再训练 → 唯一部署 OOS 预测面
+          v
+评估    evaluate_model_predictions → gold_prediction_accuracy
+```
+
+诚实性边界：PurgedKFold 非末折训练集含验证窗后数据（K-fold 固有），
+组合 OOS 读数偏乐观——**选型读数只用于候选排序，论文级读数一律来自
+WF 部署层 OOS**。DSR 的 `n_trials` 取选型层评估过的候选总数（模型
+超参与标签定义都算一次试验）。
 
 ---
 
@@ -60,7 +87,7 @@ writes predictions to `gold_predictions` via the Catalog, then returns the
 |---|---|---|
 | Split style | K non-overlapping validation folds distributed across the full dataset | Rolling expanding train window, sequential validation folds |
 | Leakage prevention | Purge window (removes train samples whose target overlaps validation) + embargo after validation end | Gap days between train end and validation start |
-| Use case | Research / hyperparameter search across the full history | Production-style backtesting and pipeline training |
+| Use case | 选型层（ML-2 起：候选评估） | 部署层（生产 walk-forward 再训练） |
 
 ---
 

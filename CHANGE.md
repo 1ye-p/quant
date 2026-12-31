@@ -5,6 +5,28 @@
 
 ---
 
+## [2026-12-29] ML-2：截面排序模型——universe 对齐硬约束 + 双层训练结构 + 20 因子基线正式读数（类型: feat / ml-engineer 第二卡）
+
+- **执行**：ml-engineer（worktree agent-a6f0ca726f915352c，基线=main `5163ecf`）· 依据任务卡 `docs/plans/2026-12-26-ml2-cross-sectional-ranking.md`
+- **universe 对齐硬约束（最高优先，Lead 裁决②落地）**：`MLDataset.from_catalog` 装载 SQL 内联 `datahub.universe.INDEX_EXCLUSION_SQL`（与回测 `resolve_universe` 同一常量零漂移），板块指数 880xxx/881xxx 不再进训练面（实测 6673 资产中 1116 只为 SSE:880xxx 指数）；新增 `asset_ids` 显式股票池交集 + `labels` 集中式标签装配参数；过滤后为空显式报错带被剔除计数（G5）。`run_online_prediction` 预测面同源过滤（预测不再落在不可交易指数上）。生产入口 routes/ml.py / orchestrator.py 以 kwargs 调用自动获得过滤（跨域效果=设计意图，随卡上报）
+- **G5 修复（Lead 裁决①）**：`run_online_prediction` 持久化失败从吞 warning 改为 error 留痕 + RuntimeError 上抛（gold_predictions 未写入即显式失败，不再返回「成功 top 列表」）
+- **双层训练结构**：选型层 `ml_lab/selection.py::run_model_selection`（PurgedKFold，候选=模型×超参×标签，折均 OOS Rank IC 选胜者，**不写 gold_predictions**，n_trials 诚实计数供 DSR）+ 部署层 `run_ml_prediction_pipeline`（WF 再训练，胜出配置产出唯一部署 OOS 面）。purged-CV 读数仅作选型参考（非末折训练集含验证窗后数据，K-fold 固有乐观），论文级读数一律 WF OOS
+- **防泄漏红线显式化**：`selection.verify_split_isolation` 在**已实现交易日轴**上逐折验证「训练-验证边界间隔 ≥ 标签成熟期」（精确计数，节假日天然计入；优于日历换算近似）；选型 purge=15 日历日/embargo=8（覆盖 tb10 标签 10 交易日成熟期）、部署 WF gap=15；WF 型切分 require_pre=True（无时序前置训练段即拒绝）。**修一个自审发现的泄漏面**：frame 挂多套标签列时省缺特征推断会把非目标标签（前向-looking）吸进特征——选型/部署入口均加 `feature_names` 显式圈定
+- **标签对比实验（集中定义处切换）**：`labels.py` 新增 `cross_sectional_excess_return_labels`（原始超额，ML-1 rank 的去 rank 变换版）+ `triple_barrier_labels_fast`（polars 向量化，与循环参考实现逐行 parity 有测试钉；顺带修循环版 group_by tuple 键 → asset_id 变 list 列的存量 bug）。三标签进选型层同台对比（读数见下）
+- **评估落库（gold_prediction_accuracy 接线裁决=接线）**：`ml_lab/evaluation.py::evaluate_model_predictions`——IC/ICIR/IC>0%/Newey-West t 检验/衰减/半衰期/分层/换手/净IC 全套面板 + 逐日 ic/rank_ic/hit_rate 与 panel_* 汇总行落 gold_prediction_accuracy（`AccuracyTracker.persist_metrics` 批量 upsert，非有限值显式拒绝）；prefix 匹配支持 WF 组合 id 拼接评估
+- **20 因子基线真数据读数（catalog 副本 2024-01~2025-12，484 交易日，5552 可交易资产，选型 6 候选×4 折 → WF 4 折部署，隔离度逐折验证 pre_gap=10-11 交易日 ≥ tb10 标签 10 交易日）**：
+  - 选型层（purged-CV，仅选型参考）：rank5 三配置 mean OOS RankIC 0.099-0.111，excess5=0.034，tb10=0.085——**标签对比结论：截面超额 rank 显著优于原始超额与 triple-barrier**（rank 变换驯服尾部，回归目标稳健）；胜者 lgbm_shallow（0.1108）
+  - 部署层 WF OOS（论文级读数，2024-06-05..2025-12-24，375 评估日，195 万预测行）：**mean RankIC=0.0588**（ICIR 0.334，IC>0 73.1%，Newey-West t=4.01 p=7.2e-05），Pearson IC=0.069；purged-CV 组合读数 0.111 ≈ WF 的 1.9×——K-fold 乐观被双层结构实证隔离
+  - 衰减 lag1→10 = 0.0635→0.0381（半衰期 12.2 日）；分层 Q1→Q4 单调（-0.0413→+0.0145）但 **Q5 回落到 +0.0049**（顶部过度外推，top 分位拥挤——top_n 调参归 ML-3）；换手 0.32/日，净 IC 0.0578（30bps 成本几乎无损）
+  - WF 部署回测（MLModelStrategy 生产装配，top-20 long-only，全成本）：378 日 8538 笔 completed；总收益 21.3%，年化 13.8%，vol 33.1%，**Sharpe 0.56**，MDD -45.1%；**PSR=1.0**（SR>0 高置信）/**DSR≈0**（E[maxSR|6 trials]≈1.30 > 0.56——6 次试验的 multiple-testing 门槛未过，诚实读数：正向但不显著胜出选型搜索）
+  - 重要性双口径：gain top = ret_5d/turnover_rate_20d/downside_vol_20d；split top = downside_vol_20d/ret_1d/turnover_rate_20d（反转+低波+流动性主导）；meta_feature_importance 落 40 行（gain=ml2_importance_final，split=::split 后缀）
+  - 可复现性实证：尾部重跑（同预测面+同 seed）回测位级一致（378 日/8538 笔/PSR-DSR 全同）；读数 JSON 落 worktree data/ml2_artifacts/ml2_readings.json
+- **过程发现（上报 Lead）**：①`FactorEvaluator._ic_per_date` group_by tuple 键 → ic_series 的 trade_date 列实为 List(date)（跨域 factorlab，本卡在评估侧规范化，根治归 factor 卡）；②catalog 副本上进程异常退出 → 未 checkpoint 的 WAL 被自愈机制隔离 → 尾部写入丢失（本卡重跑恢复；长跑脚本应 finally-checkpoint，ml2_baseline 已内置）
+- **门禁**：ruff（ml_lab+新测试）All checks passed；mypy ml_lab Success 0 issues；新增 26 用例（test_ml2_universe_alignment/selection_and_gap/evaluation）+ 既有 ML 面 54 用例回归绿；全量 unit 见变更报告
+- **关联**：任务卡 `docs/plans/2026-12-26-ml2-cross-sectional-ranking.md` · ML-1 `e70f6b3`（两处 Lead 裁决随本卡执行）· C2 fill 拒单可见性卡（backtest-engineer，拒因不可见侧）· ML-3 建议见变更报告
+
+---
+
 ## [2026-12-26] ML-1：ml_lab 体检 + 基线模型全链闭环接线（类型: feat / 基础设施 / ml-engineer 域激活首卡）
 
 - **执行**：ml-engineer（worktree agent-af1cd908f752fba48，基线 main `a4a84e9`→merge `5a947ad`）· 依据任务卡 `docs/plans/2026-12-23-ml1-loop-wiring.md`

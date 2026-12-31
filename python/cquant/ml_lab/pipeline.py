@@ -65,6 +65,7 @@ def run_purged_cv_pipeline(
     model_params: dict | None = None,
     tracking_uri: str | None = None,
     model_dir: str | None = None,
+    label_horizon_trading_days: int | None = None,
 ) -> BaselineRunResult:
     """ML-1 基线：PurgedKFold 切分训练 + MLflow 工件落盘 + OOS 预测持久化。
 
@@ -128,6 +129,12 @@ def run_purged_cv_pipeline(
         embargo_days=embargo_days,
     )
     splits = pkf.split(features)
+    if label_horizon_trading_days is not None:
+        from cquant.ml_lab.selection import verify_split_isolation
+
+        verify_split_isolation(
+            splits, horizon_trading_days=label_horizon_trading_days
+        )
 
     trainer = _create_trainer(model_type, model_params)
     composite_id = f"{model_id_prefix}_pcv_{n_splits}folds"
@@ -270,10 +277,14 @@ def run_ml_prediction_pipeline(
     horizon: str = "5d",
     model_type: str = "lgbm",
     model_params: dict | None = None,
+    purge_window: int = 0,
+    label_horizon_trading_days: int | None = None,
+    feature_names: list[str] | None = None,
 ) -> str:
     """训练模型并将每个 fold 的 OOS 预测写入 gold_predictions。
 
-    Walk-forward 训练流程：
+    Walk-forward 训练流程（ML-2 双层结构的**部署层**——选型层见
+    ``ml_lab.selection.run_model_selection``，胜出配置进入本函数）：
     1. 将数据按时间分割为 n_splits 个 fold
     2. 对每个 fold：训练模型 → 只在 OOS 期间生成预测 → 持久化
     3. 返回组合 model_id（MLModelStrategy 按前缀匹配所有 fold）
@@ -285,6 +296,14 @@ def run_ml_prediction_pipeline(
     - qlib 集成模型：``"catboost_ensemble"``, ``"bagging"``, ``"stacking"``,
       ``"voting"``, ``"blending"``
     - qlib 线性模型：``"linear"``, ``"ridge"``, ``"lasso"``, ``"elastic_net"``, ...
+
+    防泄漏守卫（ML-2，红线「标签成熟边界与切分 gap 的关系必须显式」）：
+    提供 ``label_horizon_trading_days`` 时，切分经
+    ``selection.verify_split_isolation`` 逐折验证——训练集最晚样本的标签
+    成熟日（样本日 + horizon 个交易日）必须早于验证窗首日，在**已实现
+    交易日轴**上精确计数（节假日天然计入，无日历换算近似）；不足即抛
+    ValueError 拒绝训练。有效隔离 = ``max(gap_days, purge_window)``
+    （WalkForwardValidator 取两者中更紧的截止日）。
 
     参数
     ----
@@ -307,12 +326,23 @@ def run_ml_prediction_pipeline(
         模型类型，自动路由到对应的 Trainer。
     model_params:
         传递给模型的超参数（qlib 模型使用 ModelInfo.default_params 作为基础）。
+    purge_window:
+        附加 purge 截止日（日历日）；与 gap_days 取更紧者。默认 0 = 仅 gap。
+    label_horizon_trading_days:
+        标签成熟期（交易日）。提供即启用逐折隔离度验证（强烈推荐：
+        生产入口 routes/ml.py 应随 body.target_name 一并传入——ML-3/
+        platform 卡范围）。
+    feature_names:
+        显式特征列。frame 含多套标签列（标签对比实验）时**必须**提供，
+        否则省缺推断会把非目标标签列（前向-looking）吸入特征面构成
+        标签泄漏。
 
     返回
     ----
     组合 model_id（格式：``"{prefix}_wf_{n_splits}folds"``）。
     MLModelStrategy 使用此前缀查询所有 fold 的预测。
     """
+    from cquant.ml_lab.selection import verify_split_isolation
     from cquant.ml_lab.walk_forward import WalkForwardValidator
 
     required = {"asset_id", "trade_date", target_col}
@@ -320,8 +350,18 @@ def run_ml_prediction_pipeline(
     if missing:
         raise ValueError(f"features 缺少必要列：{missing}")
 
-    wfv = WalkForwardValidator(n_splits=n_splits, gap_days=gap_days)
+    wfv = WalkForwardValidator(n_splits=n_splits, gap_days=gap_days, purge_window=purge_window)
     splits = wfv.split(features)
+    if label_horizon_trading_days is not None:
+        isolation = verify_split_isolation(
+            splits, horizon_trading_days=label_horizon_trading_days, require_pre=True
+        )
+        logger.info(
+            "WF 部署切分隔离度验证通过（horizon=%d 交易日）",
+            label_horizon_trading_days,
+        )
+        for row in isolation:
+            logger.info("  split %s: pre_gap=%s 交易日", row["split"], row["pre_gap_trading_days"])
 
     trainer = _create_trainer(model_type, model_params)
     composite_id = f"{model_id_prefix}_wf_{n_splits}folds"
@@ -338,6 +378,7 @@ def run_ml_prediction_pipeline(
             valid_df.drop_nulls([target_col]),
             {
                 "target_name": target_col,
+                **({"feature_names": feature_names} if feature_names else {}),
                 "model_id": composite_id,
                 "metadata": {"prefix": model_id_prefix, "fold": i},
             },

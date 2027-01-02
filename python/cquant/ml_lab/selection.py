@@ -20,11 +20,12 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import polars as pl
 
 from cquant.factorlab.evaluation import FactorEvaluator
+from cquant.ml_lab.labels import ensure_no_label_leakage
 from cquant.ml_lab.purged_kfold import PurgedKFold
 
 if TYPE_CHECKING:
@@ -37,11 +38,38 @@ logger = logging.getLogger(__name__)
 # 切分隔离度验证（防泄漏红线：gap ≥ label horizon 的逐切分精确证明）
 # ---------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class EmbargoPolicy:
+    """post-gap 显式政策声明（ML-2H #5「或显式 embargo 政策参数」分支）。
+
+    选型层 PurgedKFold 已按 ``embargo_days``（日历日）剔除验证窗后的
+    训练段；当 embargo 换算成交易日语义 < 标签成熟期时，硬执法会拒绝
+    切分。本声明 = 调用方**显式承认** post 侧隔离依赖既有 embargo 政策
+    而非 horizon 执法：验证器不抛错，但把 ``post_gap_ok=False`` 与政策
+    内容写进 isolation 报告（读数留痕，不静默豁免）。
+
+    论文级读数不得依赖带声明的切分——部署层 WF 型切分无 post 段，
+    不受影响。声明只对「选型读数仅作候选排序」的用途成立（候选共享
+    同一 embargo 政策 ⇒ 排序公平性保持）。
+    """
+
+    embargo_days_calendar: int
+    note: str = ""
+
+    def describe(self) -> str:
+        base = f"declared_embargo={self.embargo_days_calendar}cal"
+        return f"{base} ({self.note})" if self.note else base
+
+
 def verify_split_isolation(
     splits: list[tuple[pl.DataFrame, pl.DataFrame]],
     horizon_trading_days: int,
     date_column: str = "trade_date",
+    asset_column: str = "asset_id",
     require_pre: bool = False,
+    post_gap_policy: EmbargoPolicy | Literal["enforce"] = "enforce",
+    label_maturity: pl.DataFrame | None = None,
+    maturity_mode: Literal["raise", "mark"] = "raise",
 ) -> list[dict[str, Any]]:
     """逐切分验证「训练-验证边界间隔 ≥ 标签成熟期」（交易日语义）。
 
@@ -53,21 +81,56 @@ def verify_split_isolation(
       任何信息（含验证窗首日）都不出现在任何训练标签的成熟窗内。
     - ``post_gap``：验证窗终点与它之后最近一个训练日之间的交易日间隔
       （仅 K-fold 型切分存在后段训练数据；WF 型切分为 None）。
+      **ML-2H #5 post-gap 执法**：post 段存在时 ``post_gap ≥ H`` 同样
+      必须成立——验证样本 ``d`` 的标签窗 ``(d, d+H]`` 越过验证窗终点，
+      post 段首个训练样本若落在 ``valid_end + H`` 之内，其特征（含当日
+      价格）就落在被评估标签的实现窗内（双侧防泄漏的 post 侧）。
+      不足即抛 ValueError；或以 :class:`EmbargoPolicy` 显式声明既有
+      embargo 政策（不抛错，``post_gap_ok=False`` 留痕进报告）。
+
+    **ML-2H #6 per-asset 成熟度校验**（提供 ``label_maturity`` 时启用）：
+    全局交易日轴的 gap 检查对 per-asset 数据缺口（停牌/缺行）不敏感——
+    停牌资产的标签按**自身行轴** ``shift(-H)`` 成熟，成熟日可能远超全局
+    ``d + H`` 而越入验证窗。校验用 ``labels.label_maturity_dates`` 从
+    **标签源轴**（构造标签的价格帧）预计算的 ``(asset_id, trade_date) →
+    成熟日`` 映射，逐切分检查：
+
+    - pre 侧：前置训练样本的实际成熟日必须 ``< valid_start``；
+    - post 侧：各资产 post 段最早训练日必须 ``>`` 该资产验证样本的
+      最晚成熟日（训练特征落入验证标签实现窗即污染）。
+
+    违例默认抛 ValueError（fail-closed）；``maturity_mode="mark"``
+    只计数留痕进报告（``maturity_pre_violations`` /
+    ``maturity_post_violations`` / ``maturity_worst``）——用于读数冻结
+    场景的显式标记（帧含 per-asset 缺口时「拒绝或标记」二选一的标记
+    分支，见任务卡 #6 论证）。
 
     K-fold 折 0（验证窗=首块）：训练集全部位于验证窗之后，不存在前置
     边界——``pre_gap=None``、``post_only_train=True``（无前置边界即无
-    越界泄漏可验；该折训练集含未来数据的读数偏乐观问题由「选型读数
-    仅作参考」策略覆盖，见模块 docstring）。``require_pre=True``（WF
+    pre 侧越界泄漏可验；post 侧照常执法）。``require_pre=True``（WF
     部署型切分）时无前置训练段即抛错——walk-forward 不允许无历史训练。
 
     相比「日历日换算」（×7/5 + 节假日假设），直接在已实现交易日轴上
     计数是**精确**的——节假日、停牌日天然计入间隔，无需保守近似。
 
-    返回逐切分结果列表（供报告留痕）；任一存在的 pre_gap < horizon
-    即抛 ValueError（G5：泄漏风险显式失败，不静默继续）。
+    返回逐切分结果列表（供 SelectionReport isolation 摘要留痕）；任一
+    存在的 pre_gap < horizon、post_gap 不足（enforce 模式）或 per-asset
+    成熟度违例（raise 模式）即抛 ValueError（G5：泄漏风险显式失败，
+    不静默继续）。
     """
     if horizon_trading_days <= 0:
         raise ValueError("horizon_trading_days must be >= 1")
+    if maturity_mode not in ("raise", "mark"):
+        raise ValueError(f"maturity_mode must be 'raise' or 'mark', got {maturity_mode!r}")
+    if label_maturity is not None:
+        missing = [c for c in (asset_column, date_column, "label_matures_at")
+                   if c not in label_maturity.columns]
+        if missing:
+            raise ValueError(
+                f"label_maturity 缺少必要列 {missing}——期望 "
+                f"[{asset_column}, {date_column}, label_matures_at]"
+                "（由 labels.label_maturity_dates 产出）"
+            )
 
     all_dates = sorted(
         {
@@ -94,14 +157,22 @@ def verify_split_isolation(
                     "必须有时序前置训练段（无法做时序训练）"
                 )
             post_gap = date_index[min(after)] - date_index[valid_end] - 1 if after else None
-            reports.append({
+            row: dict[str, Any] = {
                 "split": i,
                 "pre_gap_trading_days": None,
                 "post_gap_trading_days": post_gap,
                 "post_only_train": True,
                 "horizon_trading_days": horizon_trading_days,
                 "ok": True,
-            })
+            }
+            row.update(_post_gap_check(
+                i, post_gap, after, horizon_trading_days, post_gap_policy,
+            ))
+            row.update(_maturity_check(
+                i, train_df, valid_df, valid_start, asset_column, date_column,
+                label_maturity, maturity_mode,
+            ))
+            reports.append(row)
             continue
 
         pre_gap = date_index[valid_start] - date_index[max(before)] - 1
@@ -115,15 +186,109 @@ def verify_split_isolation(
                 f"{horizon_trading_days} 个交易日——训练标签窗将越入验证窗"
                 "（purge/gap 不足，防泄漏红线，拒绝执行）"
             )
-        reports.append({
+        row = {
             "split": i,
             "pre_gap_trading_days": pre_gap,
             "post_gap_trading_days": post_gap,
             "post_only_train": False,
             "horizon_trading_days": horizon_trading_days,
             "ok": True,
-        })
+        }
+        row.update(_post_gap_check(
+            i, post_gap, after, horizon_trading_days, post_gap_policy,
+        ))
+        row.update(_maturity_check(
+            i, train_df, valid_df, valid_start, asset_column, date_column,
+            label_maturity, maturity_mode,
+        ))
+        reports.append(row)
     return reports
+
+
+def _post_gap_check(
+    split_i: int,
+    post_gap: int | None,
+    has_after_segment: bool,
+    horizon_trading_days: int,
+    policy: EmbargoPolicy | Literal["enforce"],
+) -> dict[str, Any]:
+    """ML-2H #5：post 段隔离执法（或 EmbargoPolicy 显式声明）。"""
+    if post_gap is None:
+        return {"post_gap_ok": None, "post_gap_policy": str(policy)}
+    ok = post_gap >= horizon_trading_days
+    if not ok and policy == "enforce":
+        raise ValueError(
+            f"Split {split_i}: 验证窗后训练段间隔 {post_gap} 个交易日 < 标签成熟期 "
+            f"{horizon_trading_days} 个交易日——post 侧训练样本特征将落入验证样本"
+            "标签实现窗（embargo 不足，双侧防泄漏红线 post 侧；选型层如接受既有 "
+            "embargo 政策请显式传 EmbargoPolicy，ML-2H #5）"
+        )
+    return {
+        "post_gap_ok": ok,
+        "post_gap_policy": policy.describe() if isinstance(policy, EmbargoPolicy) else str(policy),
+    }
+
+
+def _maturity_check(
+    split_i: int,
+    train_df: pl.DataFrame,
+    valid_df: pl.DataFrame,
+    valid_start: object,
+    asset_column: str,
+    date_column: str,
+    label_maturity: pl.DataFrame | None,
+    maturity_mode: Literal["raise", "mark"],
+) -> dict[str, Any]:
+    """ML-2H #6：per-asset 实际标签成熟日校验（行轴语义，抓停牌缺口泄漏）。"""
+    if label_maturity is None:
+        return {"maturity_checked": False}
+
+    keys = [asset_column, date_column]
+    maturity = label_maturity.select([*keys, "label_matures_at"])
+
+    # pre 侧：前置训练样本的成熟日不得越入验证窗（>= valid_start 即违例）。
+    before_rows = train_df.filter(pl.col(date_column) < valid_start)  # type: ignore[operator]
+    pre_joined = before_rows.join(maturity, on=keys, how="inner")
+    pre_viol = pre_joined.filter(
+        pl.col("label_matures_at").is_not_null()
+        & (pl.col("label_matures_at") >= valid_start)
+    )
+    n_pre = pre_viol.height
+    worst = (
+        pre_viol.get_column("label_matures_at").max() if n_pre else None
+    )
+
+    # post 侧：各资产 post 段最早训练日 > 该资产验证样本最晚成熟日。
+    valid_end = valid_df.get_column(date_column).max()
+    after_rows = train_df.filter(pl.col(date_column) > valid_end)  # type: ignore[operator]
+    valid_mat = (
+        valid_df.join(maturity, on=keys, how="inner")
+        .filter(pl.col("label_matures_at").is_not_null())
+        .group_by(asset_column)
+        .agg(pl.col("label_matures_at").max().alias("__max_valid_maturity"))
+    )
+    after_min = (
+        after_rows.group_by(asset_column)
+        .agg(pl.col(date_column).min().alias("__min_after_date"))
+    )
+    pair = after_min.join(valid_mat, on=asset_column, how="inner")
+    post_viol = pair.filter(pl.col("__min_after_date") <= pl.col("__max_valid_maturity"))
+    n_post = post_viol.height
+
+    if (n_pre or n_post) and maturity_mode == "raise":
+        raise ValueError(
+            f"Split {split_i}: per-asset 标签成熟度校验失败——pre 侧 {n_pre} 行"
+            f"训练标签成熟日越入验证窗（最晚 {worst}），post 侧 {n_post} 个资产"
+            "的训练日落入验证标签实现窗。帧含 per-asset 缺口（停牌/缺数据），"
+            "全局交易日轴 gap 检查无法覆盖该泄漏面（ML-2H #6）；如需读数冻结"
+            "请显式传 maturity_mode='mark' 留痕"
+        )
+    return {
+        "maturity_checked": True,
+        "maturity_pre_violations": n_pre,
+        "maturity_post_violations": n_post,
+        "maturity_worst": worst,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +349,9 @@ def run_model_selection(
     embargo_days: int = 8,
     label_horizon_trading_days: int | None = None,
     feature_names: list[str] | None = None,
+    post_gap_policy: EmbargoPolicy | Literal["enforce"] = "enforce",
+    label_maturity: pl.DataFrame | None = None,
+    maturity_mode: Literal["raise", "mark"] = "raise",
     seed: int = 42,
     tracking_uri: str | None = None,
     model_dir: str | None = None,
@@ -209,12 +377,23 @@ def run_model_selection(
     feature_names:
         显式特征列。**强烈建议提供**——frame 同时挂多套标签做对比实验时，
         省缺推断（``infer_feature_names``）会把非目标标签列（前向-looking）
-        当作特征吸入，构成标签泄漏；显式传入即排除。
+        当作特征吸入，构成标签泄漏；显式传入即排除。ML-2H #1：含目标列
+        或任何已注册标签列即 raise（``labels.ensure_no_label_leakage``）。
     n_splits / purge_window / embargo_days:
         PurgedKFold 参数（日历日语义）。purge_window 应 ≥ 标签成熟期的
         日历跨度（如 10 交易日标签 ≈ 14+ 日历日，取 15）。
     label_horizon_trading_days:
         标签成熟期（交易日）。提供即启用逐折隔离度验证（推荐）。
+    post_gap_policy:
+        ML-2H #5——post 段 gap 不足时默认抛错；选型层接受既有 embargo
+        政策时显式传 :class:`EmbargoPolicy`（留痕不豁免事实判断）。
+    label_maturity:
+        ML-2H #6——``labels.label_maturity_dates`` 从标签源轴预计算的
+        成熟日映射；提供即启用 per-asset 成熟度校验（多标签对比时按
+        **最长** horizon 构造映射 = 保守上界）。
+    maturity_mode:
+        成熟度违例处置：``raise``（默认，fail-closed）或 ``mark``
+        （计数留痕进 isolation 报告——读数冻结场景的显式标记分支）。
     tracking_uri / model_dir:
         MLflow file store 与模型工件目录覆盖（测试/冒烟隔离用）。
     """
@@ -227,10 +406,28 @@ def run_model_selection(
     if len(set(names)) != len(names):
         raise ValueError(f"candidate names must be unique: {names}")
 
+    # ML-2H #1：标签列不得入特征面（目标列自身 + 任何已注册标签列）。
+    if feature_names is not None:
+        for spec in candidates:
+            ensure_no_label_leakage(
+                feature_names, spec.target_col,
+                context=f"run_model_selection(候选 {spec.name})",
+            )
+
     pkf = PurgedKFold(n_splits=n_splits, purge_window=purge_window, embargo_days=embargo_days)
     splits = pkf.split(features)
+    if label_maturity is not None and label_horizon_trading_days is None:
+        raise ValueError(
+            "提供了 label_maturity 但缺 label_horizon_trading_days——per-asset "
+            "成熟度校验必须与交易日语义 gap 验证同时启用（防泄漏红线：不许"
+            "选择性校验，ML-2H #6）"
+        )
     isolation = verify_split_isolation(
-        splits, horizon_trading_days=label_horizon_trading_days or 1
+        splits,
+        horizon_trading_days=label_horizon_trading_days or 1,
+        post_gap_policy=post_gap_policy,
+        label_maturity=label_maturity,
+        maturity_mode=maturity_mode,
     ) if label_horizon_trading_days else []
 
     tracker: ExperimentTracker | None = (

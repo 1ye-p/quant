@@ -105,6 +105,55 @@ class PredictionEvalPanel:
         }
 
 
+def fetch_predictions(
+    catalog: Catalog,
+    model_version: str,
+    *,
+    match: Literal["exact", "prefix"] = "exact",
+) -> pl.DataFrame:
+    """按 model_version 取预测行（ML-2H #3：无 LIKE 通配符解析面）。
+
+    - ``exact``：``model_version = ?``（参数化精确匹配）；
+    - ``prefix``：``SELECT DISTINCT model_version`` 后在客户端做字面
+      ``startswith`` 过滤，再以 ``model_version IN (...)`` 精确取行——
+      ``%`` / ``_`` 在 SQL LIKE 里是通配符（``_`` 匹配任意单字符，
+      复合 id 必然含 ``_``），版本号含这些字符时 LIKE 语义漂移且构成
+      注入面；枚举+IN 一律字面匹配，无解析面。
+
+    无匹配行抛 ValueError（G5）。
+    """
+    if match == "prefix":
+        distinct = catalog.query(
+            "SELECT DISTINCT model_version FROM gold_predictions"
+        )
+        versions = [
+            v for v in distinct["model_version"].to_list()
+            if v.startswith(model_version)
+        ]
+        if not versions:
+            raise ValueError(
+                f"gold_predictions 无 model_version 前缀 '{model_version}' 的行——"
+                "先运行训练/部署管道（G5：拒绝评估不存在的模型）"
+            )
+        placeholders = ", ".join("?" * len(versions))
+        return catalog.query(
+            f"SELECT trade_date, asset_id, prediction, model_version "
+            f"FROM gold_predictions WHERE model_version IN ({placeholders})",
+            versions,
+        )
+    preds = catalog.query(
+        "SELECT trade_date, asset_id, prediction, model_version "
+        "FROM gold_predictions WHERE model_version = ?",
+        [model_version],
+    )
+    if preds.is_empty():
+        raise ValueError(
+            f"gold_predictions 无 model_version = '{model_version}' 的行——"
+            "先运行训练/部署管道（G5：拒绝评估不存在的模型）"
+        )
+    return preds
+
+
 def evaluate_model_predictions(
     catalog: Catalog,
     model_version: str,
@@ -128,8 +177,9 @@ def evaluate_model_predictions(
         已初始化 Catalog（读 gold_predictions / silver_prices_1d，
         写 gold_prediction_accuracy）。
     model_version:
-        精确版本号；``match="prefix"`` 时按 ``{model_version}%`` 匹配
-        （WF 组合 id 的全部折拼接评估——折窗互斥，逐日 IC 可直接拼接）。
+        精确版本号；``match="prefix"`` 时按字面前缀枚举匹配
+        （:func:`fetch_predictions`——无 LIKE 通配符解析面；WF 组合 id
+        的全部折拼接评估——折窗互斥，逐日 IC 可直接拼接）。
     horizon_days:
         realized 标签成熟期（交易日），须与训练标签一致（rank 标签的
         逐日 Spearman 对标签的单调变换不敏感，但 IC 量纲仍按同一 horizon
@@ -143,17 +193,7 @@ def evaluate_model_predictions(
         True（默认）= gold_prediction_accuracy 接线落库（逐日 3 指标 +
         面板级 panel_* 汇总）。
     """
-    op = "LIKE" if match == "prefix" else "="
-    preds = catalog.query(
-        f"SELECT trade_date, asset_id, prediction FROM gold_predictions "
-        f"WHERE model_version {op} ?",
-        [model_version if match == "exact" else f"{model_version}%"],
-    )
-    if preds.is_empty():
-        raise ValueError(
-            f"gold_predictions 无 model_version {op} '{model_version}' 的行——"
-            "先运行训练/部署管道（G5：拒绝评估不存在的模型）"
-        )
+    preds = fetch_predictions(catalog, model_version, match=match)
     # 窗口过滤：lit 显式 cast 到 trade_date 的 dtype——调用方传 ISO 字符串
     # 或原生 date 均可（polars 不做 str/date 隐式比较）。
     date_dtype = preds.schema["trade_date"]
@@ -260,7 +300,14 @@ def _persist_panel(
     realized: pl.DataFrame,
     horizon_days: int,
 ) -> None:
-    """gold_prediction_accuracy 接线：逐日 3 指标 + 面板级汇总行。"""
+    """gold_prediction_accuracy 接线：逐日 3 指标 + 面板级汇总行。
+
+    ML-2H #2/#4：daily 与 panel 行合并为**一个**批次，经
+    ``AccuracyTracker.replace_metrics_window`` 窗口替换落库——先整批校验
+    有限性（任一非有限 → ValueError 零写入），再删该 model_version 评估
+    窗内旧行，最后单批 upsert。旧实现的两次 persist_metrics 调用存在
+    「daily 批已写、panel 批校验失败」的部分持久化中间态。
+    """
     tracker = AccuracyTracker(catalog)
 
     counts = dict(zip(
@@ -302,7 +349,7 @@ def _persist_panel(
         return v if np.isfinite(v) else None
 
     # 可选指标（half-life 不可估 / ICIR 零方差等）允许缺失——跳过而非
-    # 写入 NaN（persist_metrics 对非有限值显式拒绝，G5）。
+    # 写入 NaN（replace_metrics_window 对非有限值显式拒绝，G5）。
     optional: dict[str, object] = {
         "panel_ic_ir": summary["ic_ir"],
         "panel_ic_t_stat": summary["ic_t_stat"],
@@ -331,5 +378,8 @@ def _persist_panel(
             float(q["mean_return"]), panel.n_eval_dates,
         ))
 
-    tracker.persist_metrics(panel.model_version, rows)
-    tracker.persist_metrics(panel.model_version, panel_rows)
+    all_rows = rows + panel_rows
+    if not all_rows:
+        return
+    window = min(r[0] for r in all_rows), max(r[0] for r in all_rows)
+    tracker.replace_metrics_window(panel.model_version, window[0], window[1], all_rows)

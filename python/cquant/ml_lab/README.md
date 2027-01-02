@@ -44,12 +44,12 @@ writes predictions to `gold_predictions` via the Catalog, then returns the
 | `pipeline.py` | One-shot helpers: `run_ml_prediction_pipeline`（WF 部署层）/ `run_purged_cv_pipeline`（PurgedKFold 基线） |
 | `base.py` | `ModelArtifact` dataclass + `Trainer` ABC |
 | `preprocessing.py` | Cross-sectional z-score, winsorize, null-fill (Polars) |
-| `labels.py` | 集中式标签权威处：截面超额 rank（默认）/ 截面超额 / forward return / triple-barrier（loop 参考 + fast parity） |
-| `datasets.py` | `MLDataset` — `from_catalog` 带 **universe 同源过滤硬约束**（与回测 `resolve_universe` 同一 `INDEX_EXCLUSION_SQL`） |
+| `labels.py` | 集中式标签权威处：截面超额 rank（默认）/ 截面超额 / forward return / triple-barrier（loop 参考 + fast parity）+ **标签注册表**（ML-2H：`strip_label_columns` 特征面排除 / `require_label_horizon` fail-closed horizon / `label_maturity_dates` per-asset 成熟日映射） |
+| `datasets.py` | `MLDataset` — `from_catalog` 带 **universe 同源过滤硬约束**（与回测 `resolve_universe` 同一 `INDEX_EXCLUSION_SQL`）+ labels 装配时特征面含目标列即 raise（ML-2H #1） |
 | `experiments.py` | `ExperimentTracker` — log runs, metrics, artifacts |
-| `selection.py` | ML-2 **选型层**：`run_model_selection`（PurgedKFold 候选评估，不写 gold_predictions）+ `verify_split_isolation`（交易日语义 gap ≥ 标签成熟期逐折验证） |
-| `evaluation.py` | ML-2 **评估面板**：IC/ICIR/衰减/分层/换手/净IC + `gold_prediction_accuracy` 落库接线 |
-| `accuracy.py` | `AccuracyTracker` — gold_prediction_accuracy 读写 |
+| `selection.py` | ML-2 **选型层**：`run_model_selection`（PurgedKFold 候选评估，不写 gold_predictions）+ `verify_split_isolation`（交易日语义 gap ≥ 标签成熟期逐折验证；ML-2H：post-gap 执法/EmbargoPolicy 声明 + per-asset 成熟度校验） |
+| `evaluation.py` | ML-2 **评估面板**：IC/ICIR/衰减/分层/换手/净IC + `gold_prediction_accuracy` 落库接线（`fetch_predictions` 字面前缀枚举，无 LIKE 解析面；单批原子窗口替换） |
+| `accuracy.py` | `AccuracyTracker` — gold_prediction_accuracy 读写（整批有限性校验先于写；`replace_metrics_window` 窗口替换） |
 | `predict_service.py` | 在线推理（预测面同源过滤；持久化失败显式抛出，G5） |
 | `ml2_baseline.py` | ML-2 真数据实验 runner（选型→部署→评估→回测→PSR/DSR→重要性） |
 | `trainers/lgbm.py` | `LGBMTrainer` — LightGBM regression trainer |
@@ -70,9 +70,20 @@ writes predictions to `gold_predictions` via the Catalog, then returns the
 部署层  run_ml_prediction_pipeline (WalkForwardValidator; gap=15d
         + label_horizon_trading_days 守卫; feature_names 显式圈定)
           |  胜出配置 WF 再训练 → 唯一部署 OOS 预测面
+          |  复合 id 每次 run 唯一 (ML-2H #2: {prefix}_wf_{n}folds_{run_tag})
           v
 评估    evaluate_model_predictions → gold_prediction_accuracy
 ```
+
+ML-2H 防泄漏收紧（默认拒绝，显式声明豁免且留痕）：
+
+- **post-gap 执法**：验证窗后训练段间隔 ≥ 标签成熟期（双侧防泄漏
+  post 侧）；选型层 embargo 换算交易日语义不足时以 `EmbargoPolicy`
+  显式声明（`post_gap_ok=False` 留痕进 isolation 报告）；
+- **per-asset 成熟度校验**：`label_maturity_dates` 从标签源轴预计算
+  停牌资产的实际成熟日，逐折验证不越入验证窗（全局交易日轴 gap 检查
+  对 per-asset 缺口不敏感）；违例默认 raise，`maturity_mode="mark"`
+  为读数冻结场景的显式标记分支。
 
 诚实性边界：PurgedKFold 非末折训练集含验证窗后数据（K-fold 固有），
 组合 OOS 读数偏乐观——**选型读数只用于候选排序，论文级读数一律来自

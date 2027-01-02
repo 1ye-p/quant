@@ -9,6 +9,7 @@ test_ml2_evaluation）。本套件覆盖：
 - 选型层可复现（同 seed 同读数）、胜者选拔、不污染 gold_predictions；
 - 多标签 frame 的特征面圈定（feature_names 显式传入——防标签列吸入）。
 """
+
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -42,17 +43,27 @@ def _frame(n_days: int = 90, n_assets: int = 6, seed: int = 7) -> pl.DataFrame:
     rows = []
     for i, d in enumerate(ds):
         for j in range(n_assets):
-            rows.append({
-                "asset_id": f"SSE:60000{j}", "trade_date": d,
-                "f1": float(f[i, j]), "tgt": float(target[i, j]),
-            })
+            rows.append(
+                {
+                    "asset_id": f"SSE:60000{j}",
+                    "trade_date": d,
+                    "f1": float(f[i, j]),
+                    "tgt": float(target[i, j]),
+                }
+            )
     return pl.DataFrame(rows)
 
 
 class TestVerifySplitIsolation:
     def test_purged_kfold_passes_with_adequate_purge(self) -> None:
+        """ML-2H #5 后语义：双侧隔离都必须达标（pre=purge、post=embargo）。
+
+        purge=15 ≥ 10（pre 侧通过）；embargo=16 ≥ 10（post 侧通过）。
+        embargo=8 < 10 的旧参数现在默认被拒——该分支（显式 EmbargoPolicy
+        声明）见 test_ml2h_hardening.py。
+        """
         frame = _frame(120)
-        splits = PurgedKFold(n_splits=4, purge_window=15, embargo_days=8).split(frame)
+        splits = PurgedKFold(n_splits=4, purge_window=15, embargo_days=16).split(frame)
         report = verify_split_isolation(splits, horizon_trading_days=10)
         assert len(report) == 4
         assert all(r["ok"] for r in report)
@@ -61,10 +72,12 @@ class TestVerifySplitIsolation:
         assert report[0]["pre_gap_trading_days"] is None
         # 折 1+：日历日 purge=15 在连续日历日 fixture（周末=交易日）里
         # ≥ 10 交易日语义
+        assert all(r["pre_gap_trading_days"] >= 10 for r in report if not r["post_only_train"])
+        # post 侧（ML-2H #5）：embargo=16 ≥ 10 交易日语义
         assert all(
-            r["pre_gap_trading_days"] >= 10
+            r["post_gap_trading_days"] >= 10
             for r in report
-            if not r["post_only_train"]
+            if r["post_gap_trading_days"] is not None
         )
 
     def test_rejects_insufficient_gap(self) -> None:
@@ -78,12 +91,16 @@ class TestVerifySplitIsolation:
         frame = _frame(120)
         splits = PurgedKFold(n_splits=4, purge_window=15, embargo_days=8).split(frame)
         with pytest.raises(ValueError, match="时序前置训练段"):
-            verify_split_isolation(
-                splits, horizon_trading_days=10, require_pre=True
-            )
+            verify_split_isolation(splits, horizon_trading_days=10, require_pre=True)
 
     def test_trading_day_semantics_counts_holidays(self) -> None:
-        """跳过周末的交易日轴：日历 purge 换算成交易日语义是精确计数的。"""
+        """跳过周末的交易日轴：日历 purge 换算成交易日语义是精确计数的。
+
+        ML-2H #5：embargo=3 < 5 交易日语义 → 以 EmbargoPolicy 显式声明
+        （pre 侧语义断言不受影响——本用例的主题是 purge 的日历→交易日语换算）。
+        """
+        from cquant.ml_lab.selection import EmbargoPolicy
+
         d = BASE
         trading: list[date] = []
         while len(trading) < 60:
@@ -96,7 +113,11 @@ class TestVerifySplitIsolation:
         ]
         frame = pl.DataFrame(rows)
         splits = PurgedKFold(n_splits=3, purge_window=14, embargo_days=3).split(frame)
-        report = verify_split_isolation(splits, horizon_trading_days=5)
+        report = verify_split_isolation(
+            splits,
+            horizon_trading_days=5,
+            post_gap_policy=EmbargoPolicy(3, note="pre 侧语义测试；post 声明"),
+        )
         assert all(r["pre_gap_trading_days"] >= 5 for r in report if not r["post_only_train"])
         # 日历 purge 14 天在对齐的周一轴上 = 恰 10 个交易日间隔（14 天含
         # 2 个周末 ×2 天 = 4 个非交易日；且截止日当天因严格 < 被排除）。
@@ -112,18 +133,21 @@ class TestRunModelSelection:
         frame = _frame(110)
         candidates = [
             CandidateSpec("a", "lgbm", {"n_estimators": 25, "verbosity": -1}, "tgt"),
-            CandidateSpec("b", "lgbm", {"n_estimators": 10, "verbosity": -1,
-                                        "num_leaves": 7}, "tgt"),
+            CandidateSpec(
+                "b", "lgbm", {"n_estimators": 10, "verbosity": -1, "num_leaves": 7}, "tgt"
+            ),
         ]
         report = run_model_selection(
-            frame, candidates,
-            n_splits=3, purge_window=12, embargo_days=5,
+            frame,
+            candidates,
+            n_splits=3,
+            purge_window=12,
+            embargo_days=5,
             label_horizon_trading_days=1,
             tracking_uri=(tmp_path / "mlruns").as_uri(),
             model_dir=str(tmp_path / "models"),
         )
-        return {"frame": frame, "candidates": candidates, "report": report,
-                "tmp": tmp_path}
+        return {"frame": frame, "candidates": candidates, "report": report, "tmp": tmp_path}
 
     def test_report_shape_and_winner(self, env) -> None:
         report = env["report"]
@@ -137,8 +161,11 @@ class TestRunModelSelection:
 
     def test_reproducible_with_same_seed(self, env) -> None:
         again = run_model_selection(
-            env["frame"], env["candidates"],
-            n_splits=3, purge_window=12, embargo_days=5,
+            env["frame"],
+            env["candidates"],
+            n_splits=3,
+            purge_window=12,
+            embargo_days=5,
             label_horizon_trading_days=1,
             tracking_uri=(env["tmp"] / "mlruns2").as_uri(),
             model_dir=str(env["tmp"] / "models"),
@@ -166,7 +193,9 @@ class TestRunModelSelection:
         report = run_model_selection(
             frame,
             [CandidateSpec("c", "lgbm", {"n_estimators": 15, "verbosity": -1}, "tgt")],
-            n_splits=3, purge_window=12, embargo_days=5,
+            n_splits=3,
+            purge_window=12,
+            embargo_days=5,
             feature_names=["f1"],
             tracking_uri=(env["tmp"] / "mlruns3").as_uri(),
             model_dir=str(env["tmp"] / "models"),
@@ -178,7 +207,8 @@ class TestRunModelSelection:
             run_model_selection(
                 _frame(60),
                 [CandidateSpec("x"), CandidateSpec("x")],
-                n_splits=3, purge_window=10,
+                n_splits=3,
+                purge_window=10,
             )
 
     def test_leakage_guard_raises_inside_selection(self) -> None:
@@ -186,6 +216,8 @@ class TestRunModelSelection:
             run_model_selection(
                 _frame(90),
                 [CandidateSpec("x", "lgbm", {"n_estimators": 5, "verbosity": -1})],
-                n_splits=3, purge_window=3, embargo_days=0,
+                n_splits=3,
+                purge_window=3,
+                embargo_days=0,
                 label_horizon_trading_days=10,
             )

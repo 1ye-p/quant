@@ -5,17 +5,31 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import polars as pl
 
 from cquant.ml_lab.base import Trainer
+from cquant.ml_lab.labels import ensure_no_label_leakage
 
 if TYPE_CHECKING:
     from cquant.datahub.catalog import Catalog
+    from cquant.ml_lab.selection import EmbargoPolicy
 
 logger = logging.getLogger(__name__)
+
+
+def _run_tag(explicit: str | None) -> str:
+    """ML-2H #2：复合 id 的 run 唯一段（显式 tag 或 uuid 短码）。
+
+    复合 id 若跨 run 重名（旧 ``{prefix}_wf_{n}folds``），重跑会与新预测
+    行在同一些 fold model_version 下混合/残留——MLModelStrategy 前缀消费
+    读到陈旧行。run 唯一段使每次部署的预测面互斥；旧行成为无人消费的
+    残留（无害），追踪用显式 run_tag。
+    """
+    return explicit if explicit else uuid.uuid4().hex[:8]
 
 
 def _lt(a: Any, b: Any) -> bool:  # noqa: ANN401 — polars 标量联合类型（date/int/…），运行时同列同 dtype
@@ -66,6 +80,9 @@ def run_purged_cv_pipeline(
     tracking_uri: str | None = None,
     model_dir: str | None = None,
     label_horizon_trading_days: int | None = None,
+    feature_names: list[str] | None = None,
+    post_gap_policy: EmbargoPolicy | Literal['enforce'] = "enforce",
+    run_tag: str | None = None,
 ) -> BaselineRunResult:
     """ML-1 基线：PurgedKFold 切分训练 + MLflow 工件落盘 + OOS 预测持久化。
 
@@ -96,7 +113,8 @@ def run_purged_cv_pipeline(
     target_col:
         标签列名（ML-1 默认 ``labels.DEFAULT_LABEL_NAME``）。
     model_id_prefix:
-        组合 model_id 前缀（``"{prefix}_pcv_{n_splits}folds"``）。
+        组合 model_id 前缀（``"{prefix}_pcv_{n_splits}folds_{run_tag}"``，
+        run_tag 唯一段见 ML-2H #2）。
     n_splits / purge_window / embargo_days:
         PurgedKFold 参数（日历日语义，见 ``purged_kfold.py``）。
     horizon:
@@ -123,6 +141,11 @@ def run_purged_cv_pipeline(
     if missing:
         raise ValueError(f"features 缺少必要列：{missing}")
 
+    # ML-2H #1：标签列不得入特征面。
+    ensure_no_label_leakage(
+        feature_names, target_col, context="run_purged_cv_pipeline",
+    )
+
     pkf = PurgedKFold(
         n_splits=n_splits,
         purge_window=purge_window,
@@ -133,11 +156,13 @@ def run_purged_cv_pipeline(
         from cquant.ml_lab.selection import verify_split_isolation
 
         verify_split_isolation(
-            splits, horizon_trading_days=label_horizon_trading_days
+            splits,
+            horizon_trading_days=label_horizon_trading_days,
+            post_gap_policy=post_gap_policy,  # type: ignore[arg-type]
         )
 
     trainer = _create_trainer(model_type, model_params)
-    composite_id = f"{model_id_prefix}_pcv_{n_splits}folds"
+    composite_id = f"{model_id_prefix}_pcv_{n_splits}folds_{_run_tag(run_tag)}"
     tracker = ExperimentTracker(tracking_uri=tracking_uri)
 
     fold_summaries: list[FoldSummary] = []
@@ -181,6 +206,7 @@ def run_purged_cv_pipeline(
                 valid_df.drop_nulls([target_col]),
                 {
                     "target_name": target_col,
+                    **({"feature_names": feature_names} if feature_names else {}),
                     "model_id": fold_model_version,
                     "params": model_params or {},
                     **({"model_dir": model_dir} if model_dir else {}),
@@ -280,6 +306,9 @@ def run_ml_prediction_pipeline(
     purge_window: int = 0,
     label_horizon_trading_days: int | None = None,
     feature_names: list[str] | None = None,
+    label_maturity: pl.DataFrame | None = None,
+    maturity_mode: Literal["raise", "mark"] = "raise",
+    run_tag: str | None = None,
 ) -> str:
     """训练模型并将每个 fold 的 OOS 预测写入 gold_predictions。
 
@@ -335,11 +364,22 @@ def run_ml_prediction_pipeline(
     feature_names:
         显式特征列。frame 含多套标签列（标签对比实验）时**必须**提供，
         否则省缺推断会把非目标标签列（前向-looking）吸入特征面构成
-        标签泄漏。
+        标签泄漏。ML-2H #1：含目标列或任何已注册标签列即 raise。
+    label_maturity:
+        ML-2H #6——``labels.label_maturity_dates`` 从标签源轴预计算的
+        成熟日映射；提供即启用 per-asset 成熟度校验（停牌资产的行轴
+        成熟日可能越入验证窗，全局轴 gap 检查不覆盖）。
+    maturity_mode:
+        成熟度违例处置：``raise``（默认，fail-closed）或 ``mark``
+        （计数留痕进日志——读数冻结场景的显式标记分支）。
+    run_tag:
+        ML-2H #2——复合 id 的 run 唯一段（缺省 uuid 短码）。同参重跑
+        产出互异复合 id：预测面互斥，杜绝跨 run 旧行混合（旧格式跨
+        run 重名时 MLModelStrategy 前缀消费会读到陈旧预测）。
 
     返回
     ----
-    组合 model_id（格式：``"{prefix}_wf_{n_splits}folds"``）。
+    组合 model_id（格式：``"{prefix}_wf_{n_splits}folds_{run_tag}"``）。
     MLModelStrategy 使用此前缀查询所有 fold 的预测。
     """
     from cquant.ml_lab.selection import verify_split_isolation
@@ -350,21 +390,40 @@ def run_ml_prediction_pipeline(
     if missing:
         raise ValueError(f"features 缺少必要列：{missing}")
 
+    # ML-2H #1：标签列不得入特征面（目标列自身 + 任何已注册标签列）。
+    ensure_no_label_leakage(
+        feature_names, target_col, context="run_ml_prediction_pipeline",
+    )
+    if label_maturity is not None and label_horizon_trading_days is None:
+        raise ValueError(
+            "提供了 label_maturity 但缺 label_horizon_trading_days——per-asset "
+            "成熟度校验必须与交易日语义 gap 验证同时启用（防泄漏红线：不许"
+            "选择性校验，ML-2H #6）"
+        )
+
     wfv = WalkForwardValidator(n_splits=n_splits, gap_days=gap_days, purge_window=purge_window)
     splits = wfv.split(features)
     if label_horizon_trading_days is not None:
         isolation = verify_split_isolation(
-            splits, horizon_trading_days=label_horizon_trading_days, require_pre=True
+            splits,
+            horizon_trading_days=label_horizon_trading_days,
+            require_pre=True,
+            label_maturity=label_maturity,
+            maturity_mode=maturity_mode,
         )
         logger.info(
             "WF 部署切分隔离度验证通过（horizon=%d 交易日）",
             label_horizon_trading_days,
         )
         for row in isolation:
-            logger.info("  split %s: pre_gap=%s 交易日", row["split"], row["pre_gap_trading_days"])
+            logger.info(
+                "  split %s: pre_gap=%s 交易日, maturity_pre_violations=%s",
+                row["split"], row["pre_gap_trading_days"],
+                row.get("maturity_pre_violations"),
+            )
 
     trainer = _create_trainer(model_type, model_params)
-    composite_id = f"{model_id_prefix}_wf_{n_splits}folds"
+    composite_id = f"{model_id_prefix}_wf_{n_splits}folds_{_run_tag(run_tag)}"
 
     for i, (train_df, valid_df) in enumerate(splits):
         fold_id = f"fold{i}"

@@ -105,9 +105,22 @@ class MLDataset:
 
         G5：过滤后特征面为空必须显式报错（带被剔除资产计数），禁止静默
         返回空数据集训练。
+
+        ML-2H #1（标签列特征面排除硬化）：``labels`` 装配时
+        ``feature_names`` 含 ``target_name`` 即 raise——目标列由 labels
+        join 进 frame，再出现在特征请求里等于把标签当特征训练（直接
+        标签泄漏）。特征列应先经 ``labels.strip_label_columns`` 排除
+        已注册标签列（无标签物化进因子表时为 no-op）。
         """
         if not feature_names:
             raise ValueError("feature_names must not be empty when loading from catalog")
+
+        if labels is not None and target_name in feature_names:
+            raise ValueError(
+                f"from_catalog: feature_names 含目标列 '{target_name}'——labels 装配时"
+                "目标列由 labels join 提供，不得同时出现在特征面（ML-2H #1，"
+                "标签泄漏；特征列请先经 labels.strip_label_columns 排除标签列）"
+            )
 
         # labels 提供目标列时，因子表只取特征列；否则目标必须来自因子表。
         requested = list(dict.fromkeys(

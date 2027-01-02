@@ -6,11 +6,25 @@ Provides utilities to build supervised-learning target labels:
 - Cross-sectional excess-return labels (ML-2 label-comparison experiment)
 - Triple barrier labels (barrier-based classification; loop reference +
   vectorized fast path with parity guarantee)
+
+ML-2H 新增**标签注册表**（安全审查 #1/#6 的落点）：
+
+- 标签列名 → 成熟期（交易日）的集中登记，供特征面排除
+  （:func:`strip_label_columns`）与 horizon fail-closed 接线
+  （:func:`require_label_horizon`；API 边界消费 seam =
+  ``KNOWN_LABEL_HORIZONS`` 活字典，P1 卡 `59d9b7c` getattr 探测）；
+- :func:`label_maturity_dates`——per-asset 实际标签成熟日映射，
+  供 ``selection.verify_split_isolation`` 的成熟度校验（#6）。
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable
+
 import polars as pl
+
+logger = logging.getLogger(__name__)
 
 # ── ML-1 基线标签（集中定义，唯一权威处，用户可整体推翻）──────────────────
 # 语义：未来 ``DEFAULT_LABEL_HORIZON_DAYS`` 个交易日的收益率减去当日截面均值
@@ -25,6 +39,199 @@ DEFAULT_LABEL_NAME = "xsec_excess_rank_5d"
 # rank 标签共享同一构造器语义（未来 periods 个交易日收益 − 当日截面均值），
 # 区别仅在不做 rank 变换——回归目标为连续超额收益本身。
 DEFAULT_EXCESS_RETURN_LABEL_NAME = "xsec_excess_ret_5d"
+
+# ── 标签注册表（ML-2H #1/#6）────────────────────────────────────────────
+#
+# 集中登记「ml_lab 标签构造器产出、可能混入特征面」的标签列名 → 标签成熟期
+# （交易日）。消费方：
+#
+# - 特征装载（ml2_baseline / 生产入口）：``factor_names`` 过
+#   :func:`strip_label_columns` 排除集——标签列是前向-looking，入特征面即
+#   标签泄漏（安全审查 #1）；
+# - selection / pipeline 入口：``ensure_no_label_leakage`` 断言
+#   ``target_col not in feature_names`` 且特征面无任何已注册标签列；
+# - P1 horizon fail-closed 接线（跨域卡）：``require_label_horizon`` 对
+#   未知标签名显式拒绝——禁止未知 horizon 静默放行切分。
+#
+# 命名碰撞豁免：``ret_{n}d``（``forward_return_labels`` 输出）与动量因子
+# 命名（gold_factor_values 的 ret_1d/ret_5d/ret_20d/...）同形——注册表
+# **不**按该模式吸收，避免把真实因子当标签剔除（ML-2 20 因子面含 ret_5d）。
+# 该构造器的标签列由调用方显式传 ``target_name`` 排除
+# （``infer_feature_names`` 已排除目标列本身）。
+
+_TRIPLE_BARRIER_LABEL = "tb_label"
+_TRIPLE_BARRIER_HORIZON_DAYS = 10  # triple_barrier_labels 默认 max_periods
+
+_XSEC_PARAMETRIC_PREFIXES = ("xsec_excess_rank_", "xsec_excess_ret_")
+
+_LABEL_REGISTRY: dict[str, int] = {
+    DEFAULT_LABEL_NAME: DEFAULT_LABEL_HORIZON_DAYS,
+    DEFAULT_EXCESS_RETURN_LABEL_NAME: DEFAULT_LABEL_HORIZON_DAYS,
+    _TRIPLE_BARRIER_LABEL: _TRIPLE_BARRIER_HORIZON_DAYS,
+}
+
+
+def _parse_xsec_horizon(name: str, prefix: str) -> int | None:
+    """``{prefix}{n}d`` 参数族标签名 → n（非正/畸形返回 None）。"""
+    if not name.startswith(prefix):
+        return None
+    suffix = name[len(prefix):]
+    if not suffix.endswith("d"):
+        return None
+    digits = suffix[:-1]
+    if not digits.isdigit():
+        return None
+    n = int(digits)
+    return n if n >= 1 else None
+
+
+def register_label(column_name: str, horizon_trading_days: int) -> None:
+    """显式注册一个标签列（自定义标签构造器的接入点）。
+
+    注册后该列名参与特征面排除（:func:`strip_label_columns`）与
+    horizon 解析（:func:`label_horizon_of`）。研究侧换自定义标签时，
+    请在此注册（或调用处注册）而非绕过排除集。
+    """
+    if horizon_trading_days < 1:
+        raise ValueError("horizon_trading_days must be >= 1")
+    _LABEL_REGISTRY[column_name] = horizon_trading_days
+
+
+def label_horizon_of(column_name: str) -> int | None:
+    """标签列名 → 成熟期（交易日）；未知返回 None。
+
+    精确注册命中优先；``xsec_excess_rank_{n}d`` / ``xsec_excess_ret_{n}d``
+    参数族解析 ``n``（与集中构造器的 ``periods`` 参数同名同义）。
+    """
+    if column_name in _LABEL_REGISTRY:
+        return _LABEL_REGISTRY[column_name]
+    for prefix in _XSEC_PARAMETRIC_PREFIXES:
+        horizon = _parse_xsec_horizon(column_name, prefix)
+        if horizon is not None:
+            return horizon
+    return None
+
+
+def is_label_column(column_name: str) -> bool:
+    """该列名是否为已注册（含参数族）标签列。"""
+    return label_horizon_of(column_name) is not None
+
+
+# 精确名快照（展示/断言用；参数族检测请用 is_label_column——
+# register_label 之后的动态注册不反映在本快照里）。
+LABEL_COLS: frozenset[str] = frozenset(_LABEL_REGISTRY)
+
+# P1（horizon fail-closed 接线，main `59d9b7c`）的消费 seam：
+# ``getattr(cquant.ml_lab.labels, "KNOWN_LABEL_HORIZONS")`` —— dict[str, int]，
+# 精确注册名 → 成熟期。**活字典**（与 _LABEL_REGISTRY 同对象，
+# register_label 动态生效）。参数族（xsec_excess_rank_{n}d 等）不在本 dict
+# 枚举面内——P1 侧回退 ``*_{N}d`` 命名约定解析；``tb_label``（无 d 后缀）
+# 只能经本 dict 解析，这正是注册表作为权威源的存在价值。
+KNOWN_LABEL_HORIZONS: dict[str, int] = _LABEL_REGISTRY
+
+
+def strip_label_columns(names: Iterable[str]) -> list[str]:
+    """从特征列名序列中剔除标签列（保序；剔除项告警留痕）。
+
+    ML-2H #1：``factor_names`` 从 DB 拉取后过本排除集——标签未入
+    gold_factor_values 时为 no-op（Lead triage：ML-2 读数不受影响），
+    未来标签物化进因子表时此过滤即生效。
+    """
+    kept = [n for n in names if not is_label_column(n)]
+    dropped = sorted({n for n in names if is_label_column(n)})
+    if dropped:
+        logger.warning(
+            "特征面剔除已注册标签列 %s（前向-looking 标签不得入特征，ML-2H #1）",
+            dropped,
+        )
+    return kept
+
+
+def require_label_horizon(column_name: str) -> int:
+    """fail-closed horizon 解析：未知标签名显式拒绝（P1 接线消费）。
+
+    切分 gap 与标签成熟期的关系必须显式（TEAM_DESIGN 防泄漏红线）——
+    未知 horizon 的标签无法论证 gap ≥ horizon，一律拒绝。
+    """
+    horizon = label_horizon_of(column_name)
+    if horizon is None:
+        raise ValueError(
+            f"未知标签列 '{column_name}'：未注册成熟期——请经 labels.register_label "
+            "注册或改用集中构造器（fail-closed：禁止未知 horizon 静默进入切分）"
+        )
+    return horizon
+
+
+def ensure_no_label_leakage(
+    feature_names: list[str] | None,
+    target_col: str,
+    *,
+    context: str,
+) -> None:
+    """selection/pipeline 入口断言：标签列不得入特征面（ML-2H #1）。
+
+    - ``target_col in feature_names`` → 拒绝（目标列自身入特征=直接泄漏）；
+    - 特征面含任何**已注册**标签列（含其他实验的标签）→ 拒绝；
+    - ``feature_names=None``（省缺推断）不适用——推断本身排除目标列，
+      但多标签 frame 必须显式传 feature_names（见 run_model_selection）。
+    """
+    if feature_names is None:
+        return
+    if target_col in feature_names:
+        raise ValueError(
+            f"{context}: 标签列 '{target_col}' 在 feature_names 内——"
+            "目标列不得入特征面（ML-2H #1，标签泄漏）"
+        )
+    leaked = sorted(c for c in feature_names if is_label_column(c))
+    if leaked:
+        raise ValueError(
+            f"{context}: feature_names 含已注册标签列 {leaked}——标签列"
+            "（前向-looking）不得入特征面，先经 labels.strip_label_columns "
+            "排除（ML-2H #1）"
+        )
+
+
+def label_maturity_dates(
+    frame: pl.DataFrame,
+    horizon_rows: int,
+    asset_column: str = "asset_id",
+    date_column: str = "trade_date",
+    output_col: str = "label_matures_at",
+) -> pl.DataFrame:
+    """(asset_id, trade_date) → per-asset 实际标签成熟日（ML-2H #6）。
+
+    与集中标签构造器的 ``shift(-periods).over(asset_id)`` 同轴同语义：
+    标签所用的未来价格就是该资产**自身行轴**上第 ``horizon_rows`` 行后的
+    那行——停牌/缺数据资产的成熟日因此可能远超全局日历 horizon。这正是
+    per-asset 成熟度校验要抓的泄漏面：训练标签的成熟日越入验证窗
+    （全局交易日轴的 gap 检查对此不敏感）。
+
+    参数
+    ----
+    frame:
+        **标签源轴**（构造标签所用的价格帧），而非训练特征 frame——
+        特征面可能比价格面缺行，行轴 shift 会错位。
+    horizon_rows:
+        标签前向窗行数。triple-barrier 标签实际成熟 ≤ max_periods 行
+        （触障即止），用 ``max_periods`` 是成熟日的保守上界。
+
+    返回 ``[asset_id, trade_date, label_matures_at]``；每资产末
+    ``horizon_rows`` 行无未来行 → null（标签未成熟，训练前 drop_nulls
+    剔除，校验时跳过）。
+    """
+    if horizon_rows < 1:
+        raise ValueError("horizon_rows must be >= 1")
+    return (
+        frame.sort(asset_column, date_column)
+        .select(
+            asset_column,
+            date_column,
+            pl.col(date_column)
+            .shift(-horizon_rows)
+            .over(asset_column)
+            .alias(output_col),
+        )
+    )
 
 
 def cross_sectional_excess_rank_labels(

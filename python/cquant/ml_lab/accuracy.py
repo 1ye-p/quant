@@ -32,6 +32,27 @@ CREATE TABLE IF NOT EXISTS gold_prediction_accuracy (
 """
 
 
+def _validated_metric_rows(
+    model_version: str,
+    metric_rows: list[tuple[str, str, float, int]],
+) -> list[tuple[Any, ...]]:
+    """整批校验有限性并组装行（ML-2H #4：校验先于任何写）。
+
+    任一非有限值 → ValueError（G5：坏指标不得静默落库，且**整批**拒绝——
+    不留部分写入中间态）。
+    """
+    now = datetime.now(tz=UTC).isoformat()
+    rows: list[tuple[Any, ...]] = []
+    for eval_date, name, value, n in metric_rows:
+        if not math.isfinite(value):
+            raise ValueError(
+                f"non-finite metric {name}={value} for model "
+                f"{model_version} @ {eval_date} — refusing to persist"
+            )
+        rows.append((model_version, str(eval_date), name, float(value), int(n), now))
+    return rows
+
+
 def _pearson_correlation(x: np.ndarray, y: np.ndarray) -> float:
     """Compute Pearson correlation coefficient (IC)."""
     if x.size < 2:
@@ -158,17 +179,10 @@ class AccuracyTracker:
         panels produce hundreds of per-date rows and must stay batched).
 
         Values are validated finite; NaN/inf rows raise ValueError (G5:
-        bad metrics must not silently land in the accuracy table).
+        bad metrics must not silently land in the accuracy table) — the
+        whole batch is validated **before** any write (ML-2H #4：零部分写).
         """
-        now = datetime.now(tz=UTC).isoformat()
-        rows: list[tuple[Any, ...]] = []
-        for eval_date, name, value, n in metric_rows:
-            if not math.isfinite(value):
-                raise ValueError(
-                    f"non-finite metric {name}={value} for model "
-                    f"{model_version} @ {eval_date} — refusing to persist"
-                )
-            rows.append((model_version, str(eval_date), name, float(value), int(n), now))
+        rows = _validated_metric_rows(model_version, metric_rows)
         if not rows:
             return
         self._catalog.upsert(
@@ -179,6 +193,46 @@ class AccuracyTracker:
         )
         logger.info(
             "Persisted %d accuracy metric rows for model %s", len(rows), model_version,
+        )
+
+    def replace_metrics_window(
+        self,
+        model_version: str,
+        eval_date_start: str,
+        eval_date_end: str,
+        metric_rows: list[tuple[str, str, float, int]],
+    ) -> None:
+        """窗口替换持久化（ML-2H #2/#4：评估重跑的幂等落库）。
+
+        语义：先**全量校验** ``metric_rows`` 有限性（任一非有限 →
+        ValueError，零写入、旧行原样保留），再删除该 model_version 评估窗
+        ``[eval_date_start, eval_date_end]``（ISO 字符串字典序 = 时间序）
+        内旧行，最后**单批** upsert 新行——评估面板（daily + panel_* 汇总）
+        作为一个原子批次落库，杜绝「daily 批已写、panel 批校验失败」的
+        部分持久化中间态。
+
+        删除与插入非同事务（catalog 无事务面）：两步之间进程崩溃会留下
+        「窗内无行」的中间态，重跑本评估即自愈（幂等）。窗外行不受影响
+        （历史窗口的读数仍有效——model_version 已 run 唯一，窗内数据不会
+        被另一次 run 改写）。
+        """
+        rows = _validated_metric_rows(model_version, metric_rows)
+        self._catalog.execute(
+            "DELETE FROM gold_prediction_accuracy "
+            "WHERE model_version = ? AND eval_date >= ? AND eval_date <= ?",
+            [model_version, str(eval_date_start), str(eval_date_end)],
+        )
+        if not rows:
+            return
+        self._catalog.upsert(
+            "gold_prediction_accuracy",
+            ["model_version", "eval_date", "metric_name", "metric_value", "sample_count", "computed_at"],
+            rows,
+            ["model_version", "eval_date", "metric_name"],
+        )
+        logger.info(
+            "Replaced accuracy window [%s, %s] for model %s: %d metric rows",
+            eval_date_start, eval_date_end, model_version, len(rows),
         )
 
     def get_accuracy_history(

@@ -138,7 +138,12 @@ def run_online_prediction(
     # G5（ML-1 Lead 裁决①）：持久化失败必须显式失败留痕——此前吞成
     # warning 后照常返回 top 列表，调用方拿到"成功读数"但 gold_predictions
     # 无写入（下游 MLModelStrategy 消费不到，零成交无痕）。现在失败即抛
-    # RuntimeError（error 日志留痕 + 异常上抛），禁止吞错返回部分结果。
+    # RuntimeError（exception 日志含完整回溯 + 异常上抛），禁止吞错返回
+    # 部分结果。
+    # ML-2H #7（客户端安全错误）：RuntimeError 文案不得携带内部异常细节
+    # （{exc} 可能把路径/SQL/连接串泄给 API 客户端）——细节只进服务端日志
+    # （logger.exception）与 __cause__（`raise ... from exc`，服务端可追溯）；
+    # HTTP 状态码映射归 api_server routes 侧（P1 协调）。
     try:
         from datetime import datetime
 
@@ -160,15 +165,15 @@ def run_online_prediction(
         persist_predictions(artifact, persist_features, predictions, catalog)
         logger.info("Persisted %d predictions for model %s on %s", len(predictions), model_version, pred_date)
     except Exception as exc:
-        logger.error(
+        logger.exception(
             "在线预测持久化失败（model=%s, date=%s, 预测 %d 行）——显式失败，"
-            "gold_predictions 未写入本轮任何预测",
+            "gold_predictions 未写入本轮任何预测（内部异常细节见本条日志回溯）",
             model_version, pred_date, len(predictions),
         )
         raise RuntimeError(
             f"Prediction persistence failed for model '{model_version}' on "
             f"{pred_date} ({len(predictions)} rows) — gold_predictions was NOT "
-            f"written for this call: {exc}"
+            "written for this call"
         ) from exc
 
     predictions_list = [

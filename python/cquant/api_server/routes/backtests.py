@@ -247,8 +247,15 @@ class MLTrainConfig(BaseModel):
     model_type: str = "lgbm"  # "lgbm" | "xgb" | qlib model types
     model_id_prefix: str = "ml"  # prefix for the generated model_id
     n_splits: int = 3  # walk-forward folds
-    gap_days: int = 5  # purge gap between train/validation
+    gap_days: int = 5  # purge gap between train/validation (calendar days)
     model_params: dict | None = None  # hyperparameter overrides
+    # P1 fail-closed：标签成熟期（交易日）。None = 从 label_name 注册表 /
+    # 命名约定解析（解析不到 → 422）；显式值必须 ≥ 已知成熟期。接线链
+    # （G4）：本字段 → 下方 one-click 训练块边界校验
+    # （routes/ml._validate_label_horizon_policy）→
+    # run_ml_prediction_pipeline(label_horizon_trading_days=...) →
+    # selection.verify_split_isolation 逐折执法。
+    label_horizon_trading_days: int | None = None
 
 
 def _benchmark_source_tag(body: BacktestCreateBody) -> str:
@@ -683,6 +690,20 @@ async def create_backtest(
     # train the model first and inject model_id into backtest.
     ml_config = body.ml_config
     if strategy_type == "MLModelStrategy" and ml_config and ml_config.train_mode == "new":
+        # P1 (fail-closed): one-click ML 训练与 /ml/jobs 同一 horizon 守卫——
+        # 未知标签成熟期 / gap_days 不足以隔离成熟期（最坏节假日布局）→
+        # 422，不进入训练（安全审查 #3：opt-in 守卫从不生效的跨端点收口）。
+        from cquant.api_server.routes.ml import _validate_label_horizon_policy
+
+        try:
+            ml_label_horizon = _validate_label_horizon_policy(
+                label_name,
+                ml_config.label_horizon_trading_days,
+                gap_days=ml_config.gap_days,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
         # Auto-detect feature_set_version for ML training if not set
         ml_feature_set = body.feature_set_version
         if not ml_feature_set:
@@ -737,6 +758,7 @@ async def create_backtest(
                 gap_days=ml_config.gap_days,
                 model_type=ml_config.model_type,
                 model_params=ml_config.model_params,
+                label_horizon_trading_days=ml_label_horizon,
             )
             logger.info("One-click ML training completed: model_id=%s", model_version)
         except Exception:

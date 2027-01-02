@@ -166,7 +166,7 @@ def verify_split_isolation(
                 "ok": True,
             }
             row.update(_post_gap_check(
-                i, post_gap, after, horizon_trading_days, post_gap_policy,
+                i, post_gap, horizon_trading_days, post_gap_policy,
             ))
             row.update(_maturity_check(
                 i, train_df, valid_df, valid_start, asset_column, date_column,
@@ -195,7 +195,7 @@ def verify_split_isolation(
             "ok": True,
         }
         row.update(_post_gap_check(
-            i, post_gap, after, horizon_trading_days, post_gap_policy,
+            i, post_gap, horizon_trading_days, post_gap_policy,
         ))
         row.update(_maturity_check(
             i, train_df, valid_df, valid_start, asset_column, date_column,
@@ -208,11 +208,13 @@ def verify_split_isolation(
 def _post_gap_check(
     split_i: int,
     post_gap: int | None,
-    has_after_segment: bool,
     horizon_trading_days: int,
     policy: EmbargoPolicy | Literal["enforce"],
 ) -> dict[str, Any]:
-    """ML-2H #5：post 段隔离执法（或 EmbargoPolicy 显式声明）。"""
+    """ML-2H #5：post 段隔离执法（或 EmbargoPolicy 显式声明）。
+
+    ``post_gap is None`` 即无 post 段（WF 型切分）——执法空真。
+    """
     if post_gap is None:
         return {"post_gap_ok": None, "post_gap_policy": str(policy)}
     ok = post_gap >= horizon_trading_days
@@ -233,7 +235,7 @@ def _maturity_check(
     split_i: int,
     train_df: pl.DataFrame,
     valid_df: pl.DataFrame,
-    valid_start: object,
+    valid_start: Any,  # noqa: ANN401 — trade_date dtype 标量（date/int64 随上游 frame），比较经 pl.lit 字面量化
     asset_column: str,
     date_column: str,
     label_maturity: pl.DataFrame | None,
@@ -247,11 +249,14 @@ def _maturity_check(
     maturity = label_maturity.select([*keys, "label_matures_at"])
 
     # pre 侧：前置训练样本的成熟日不得越入验证窗（>= valid_start 即违例）。
-    before_rows = train_df.filter(pl.col(date_column) < valid_start)  # type: ignore[operator]
+    # 标量经 pl.lit 显式字面量化（运行时 date/int64 随上游 dtype——与
+    # ``_lt`` 同理的 polars 联合类型，mypy 无法静态收窄）。
+    valid_start_lit = pl.lit(valid_start)
+    before_rows = train_df.filter(pl.col(date_column) < valid_start_lit)
     pre_joined = before_rows.join(maturity, on=keys, how="inner")
     pre_viol = pre_joined.filter(
         pl.col("label_matures_at").is_not_null()
-        & (pl.col("label_matures_at") >= valid_start)
+        & (pl.col("label_matures_at") >= valid_start_lit)
     )
     n_pre = pre_viol.height
     worst = (
@@ -259,8 +264,8 @@ def _maturity_check(
     )
 
     # post 侧：各资产 post 段最早训练日 > 该资产验证样本最晚成熟日。
-    valid_end = valid_df.get_column(date_column).max()
-    after_rows = train_df.filter(pl.col(date_column) > valid_end)  # type: ignore[operator]
+    valid_end_lit = pl.lit(valid_df.get_column(date_column).max())
+    after_rows = train_df.filter(pl.col(date_column) > valid_end_lit)
     valid_mat = (
         valid_df.join(maturity, on=keys, how="inner")
         .filter(pl.col("label_matures_at").is_not_null())
@@ -278,7 +283,7 @@ def _maturity_check(
     if (n_pre or n_post) and maturity_mode == "raise":
         raise ValueError(
             f"Split {split_i}: per-asset 标签成熟度校验失败——pre 侧 {n_pre} 行"
-            f"训练标签成熟日越入验证窗（最晚 {worst}），post 侧 {n_post} 个资产"
+            f"训练标签成熟日越入验证窗（最晚 {worst!r}），post 侧 {n_post} 个资产"
             "的训练日落入验证标签实现窗。帧含 per-asset 缺口（停牌/缺数据），"
             "全局交易日轴 gap 检查无法覆盖该泄漏面（ML-2H #6）；如需读数冻结"
             "请显式传 maturity_mode='mark' 留痕"

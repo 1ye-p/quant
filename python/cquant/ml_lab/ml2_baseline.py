@@ -34,7 +34,7 @@ import uuid
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import polars as pl
 
@@ -88,7 +88,7 @@ POST_GAP_POLICY = EmbargoPolicy(
     note="ML-2 读数冻结：embargo=8 日历日 < tb10 horizon 10 交易日；"
     "候选共享同一政策，排序公平性保持；论文级读数=WF 部署层（无 post 段）",
 )
-MATURITY_MODE = "mark"
+MATURITY_MODE: Literal["raise", "mark"] = "mark"
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 

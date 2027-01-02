@@ -158,7 +158,7 @@ def run_purged_cv_pipeline(
         verify_split_isolation(
             splits,
             horizon_trading_days=label_horizon_trading_days,
-            post_gap_policy=post_gap_policy,  # type: ignore[arg-type]
+            post_gap_policy=post_gap_policy,
         )
 
     trainer = _create_trainer(model_type, model_params)

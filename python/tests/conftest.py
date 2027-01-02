@@ -42,6 +42,17 @@ def _api_dev_auth_mode():
     """
     os.environ.setdefault("CQUANT_AUTH_MODE", "dev")
     os.environ["CQUANT_API_KEY"] = ""
+    # C2 (2027-01-02): pin the rust engine/fill flags OFF for the same
+    # reason as the API key above. Any test importing cquant.api_server.app
+    # triggers ensure_env_loaded(), whose dotenv stack-walk can discover the
+    # MAIN checkout's (untracked) .env — on dev machines that file carries
+    # CQUANT_RUST_ENGINE=1 / CQUANT_RUST_FILL=1, flipping the whole pytest
+    # process onto rust paths (no Python rejection callbacks) for every
+    # later test. "" reads as "off" and blocks dotenv override=False from
+    # re-injecting. Rust-path tests set these flags per-test (monkeypatch
+    # or explicit os.environ assignment), which still takes effect.
+    os.environ["CQUANT_RUST_ENGINE"] = ""
+    os.environ["CQUANT_RUST_FILL"] = ""
     yield
 
 

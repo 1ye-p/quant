@@ -15,8 +15,23 @@
 - **通道分离（`fill_simulator.py`）**：拒单行 `rule_type='fill_rejection'`（不再冒用 risk_breach）、`rule_id='fill_{policy}'`、severity 对齐——REJECTED→warning（不再冒用 critical）、非 REJECTED（如 CLIPPED）→info；`risk_breach` 通道归还真风控。`alert_checker.RULE_TYPES` 注册 `fill_rejection`（无 checker、只读通道，UI 分桶/alert_status 过滤锚点）
 - **测试（`test_fill_trace_gating.py` 新增，先红后绿）**：修前 6 FAILED（catalog 单独出现即写库 / 内部 run 写库 / 幽灵 run 行+父无聚合 / risk_breach+critical 冒用 / RULE_TYPES 未注册）；修后 7 passed（含 `test_persist_flag_opens_channel` 持久化通道不回退断言）。全部经真实装配（Catalog+Engine/BacktestRunner/WalkForwardRefit/GridSearchSensitivity+真实 FillSimulator；一字涨停合成行情触发真实拒单）。C2 既有两文件适配新通道语义（rule_id=fill_*、severity warning/info、RULE_TYPES 集合）后绿
 - **api 协调接口约定（platform 侧，本卡未跨域改）**：①`meta_alert_history.rule_type='fill_rejection'` 行为回测遥测，建议告警 UI 单独分桶（不进运维 critical 面板）；②`alert_status` LLM 工具可按 `rule_type='fill_rejection'` 过滤/单列；③`POST /alerts/rules` 现会接受创建 fill_rejection 规则（在 RULE_TYPES 内）但无 checker 永不触发——建议 routes 加只读通道 403/400 守卫 + UI 创建下拉排除；④生产库存量 C2 期 `risk_breach`+critical 拒单行如需重分类，一次性迁移归 platform（本卡未碰生产 catalog）
-- **门禁**：三文件 34 passed；WF/敏感性邻域（professional/wf_production_path/walk_forward_backtest/validation_suite/dead_config_honesty/engine_warmup/analysis_pipeline/job_cooperative_cancel/external_indicator_audit）绿；撮合语义零改动（`_emit_risk_alert` 调用点与时机逐字未动，parity 不受影响）；全量 unit + 双门禁见变更报告
+- **门禁**：三文件 34 passed；WF/敏感性邻域（professional/wf_production_path/walk_forward_backtest/validation_suite/dead_config_honesty/engine_warmup/analysis_pipeline/job_cooperative_cancel/external_indicator_audit）9 文件绿；parity+fill 等价 69 passed 1 skipped 6 xfailed（撮合语义零改动——`_emit_risk_alert` 调用点与时机逐字未动）；ruff 改动文件 All checks passed；mypy 6 源文件 0 issues；**全量 unit（e9e343f 基线 + 本卡，ps 错峰与 ML-2H 共机）exit 0 / 0 FAILED，coverage 68.81%**；merge main `c8ddb00`（P1 routes，零文件交集）后三文件 + test_l2_routes 复跑绿
 - **关联**：C2（本卡为其安全审查处置）· 任务卡 `docs/plans/2027-01-02-c2h-trace-gating.md`
+
+---
+
+## [2026-12-31] P1：label horizon 全链 fail-closed 接线（类型: fix / platform-engineer · ML-2 安全审查 #3 跨域部分）
+
+- **执行**：platform-engineer（worktree agent-ae2fd7949a9df418d，基线=main `0576c6b`）· 依据任务卡 `docs/plans/2026-12-31-p1-horizon-wiring.md`
+- **根因收口**：`label_horizon_trading_days` 防泄漏守卫（消费链 `run_ml_prediction_pipeline` → `selection.verify_split_isolation` 逐折执法）此前 opt-in（None=跳过验证，CWE-636 fail-open）且三个生产入口从不传——守卫空转。本卡把「标签成熟期已知」变成 API 边界强制项
+- **三态 fail-closed 边界（routes/ml.py `submit_ml_job` + routes/backtests.py one-click ML 训练块，均在 INSERT/重活之前 422）**：①未知 horizon（标签不可解且未显式声明）拒；②显式 `label_horizon_trading_days` 过（0/负数拒；低于已知值=低报拒）；③注册表/命名约定命中过。新 schema 字段：`MLJobBody.label_horizon_trading_days` / `MLTrainConfig.label_horizon_trading_days`
+- **horizon 解析 seam（与 ML-2H 衔接）**：优先消费 `cquant.ml_lab.labels.KNOWN_LABEL_HORIZONS`（ML-2H 标签注册表，本卡开工时未落 main）——落地后零改动自动生效；未落地期以 labels.py 构造器的 `*_{N}d` 命名约定（ret_5d→5、xsec_excess_rank_5d→5）做确定性回退。orchestrator 侧同契约镜像（pipeline 包不反向依赖 api_server；注册表落地后两处收敛到 ml_lab 单一实现，归 Lead 协调）
+- **gap 日历换算（market_calendar 既有件）**：WF `gap_days` 是日历日，守卫在交易日轴要求 pre_gap ≥ H——边界校验 `gap_days ≥ H 交易日步长的最坏日历跨度`（内置 CN 日历 2005-2035 全区间最大值：H=5→17 天，2020 春节+疫情极值 2020-01-17→02-03；H=10→25）。保守端 fail-closed：过边界即保证逐折精确校验必过（纵深防御外层，精确执法仍在管道内）。**行为变化**：默认 `gap_days=5` + `ret_5d`（H=5）的 WF 训练提交从此 422（旧态实为泄漏许可——5 日历日 ≈3 交易日隔离 < 5），报错文案给出所需值；UI/默认配置跟进归 web 侧
+- **深层接线（G3 真实装配路径）**：`_run_ml_job` WF 分支与 `pipeline/orchestrator._stage_ml` 显式透传 `label_horizon_trading_days`（orchestrator 同时钉住 `target_col="ret_5d"` 显式化）；orchestrator stage error 带当前配置值（G5）；默认 `PipelineConfig(gap_days=5)` 五阶段管道在 ML 阶段显式报错带原因（fail-closed，配置默认值是否上调归 Lead 裁决——pipeline/config.py 不在本卡 owned_files）
+- **错误映射（ML-2H #8 routes 侧）**：`/ml/predict` 500 detail 去内部 `{exc}` 透传（完整堆栈进 logger.exception，detail 通用文案）；`/ml/predict/batch` per-date 失败响应体同理 genericize（详情进日志）；`FileNotFoundError`→404 / `ValueError`→422（自有用户向文案）保持
+- **str(exc) 路由面审计（本卡修复 2 处，其余清单随报告上呈 Lead）**：5xx/502/SSE 直传内部异常文本（advisor×2、knowledge、live×4、demo、datasets bootstrap/index-import 等）列为后续批次；4xx 中自有校验文案的 str(e)（dates/factors/optimize/backtests 校验分支）判可留
+- **验证**：新增 `test_p1_label_horizon_wiring.py` 58 用例全绿（三态边界路由级 + 守卫接线 gap=17 过/gap=5 拒配对 + one-click kwarg 捕获 + orchestrator 防御分支 + 内置日历钉值 H=1→11/5→17/10→25/20→39 + 注入日历精确构造 10/11 + 双实现契约参数化对齐）；相邻存量（trainer 白名单/pipeline/dead_config/strategy_optimizer/toml_config）56 用例回归绿；ruff 4 文件 All checks passed；mypy 3 源文件 0 issues；全量 unit 见变更报告
+- **关联**：任务卡 `docs/plans/2026-12-31-p1-horizon-wiring.md` · ML-2H `docs/plans/2026-12-31-ml2h-hardening.md`（#8 错误映射 ml 侧 + 注册表交付）· ML-2 `3174a12`（安全审查来源）
 
 ---
 

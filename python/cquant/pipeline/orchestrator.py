@@ -11,6 +11,7 @@ Stages:
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -24,6 +25,36 @@ import polars as pl
 from cquant.pipeline.config import PipelineConfig
 
 logger = logging.getLogger(__name__)
+
+# ── P1: label horizon fail-closed（ML-2 安全审查 #3，与 routes/ml.py 同一
+# 衔接契约的镜像实现）─────────────────────────────────────────────────────
+# pipeline 包不反向依赖 api_server 层，故在此镜像最小解析逻辑；注册表
+# （cquant.ml_lab.labels.KNOWN_LABEL_HORIZONS，ML-2H 交付）落地后两处应
+# 收敛到 ml_lab 单一实现（Lead 协调）。
+_PIPELINE_LABEL_HORIZON_RE = re.compile(r"^(.*_)?(\d+)d$")
+
+
+def _resolve_label_horizon(target_name: str) -> int | None:
+    """标签列名 → 成熟期（交易日）；未知返回 None。
+
+    优先查 ML-2H 标签注册表（KNOWN_LABEL_HORIZONS），未落地/未命中时按
+    ml_lab.labels 构造器的 ``*_{N}d`` 命名约定解析（ret_5d → 5）。
+    行为契约与 ``api_server.routes.ml._resolve_label_horizon`` 一致
+    （单测两侧参数化对齐）。
+    """
+    from cquant.ml_lab import labels as _labels
+
+    registry = getattr(_labels, "KNOWN_LABEL_HORIZONS", None)
+    if isinstance(registry, dict):
+        known = registry.get(target_name)
+        if known is not None:
+            return int(known)
+    match = _PIPELINE_LABEL_HORIZON_RE.match(target_name or "")
+    if match:
+        horizon = int(match.group(2))
+        if horizon >= 1:
+            return horizon
+    return None
 
 
 class PipelineOrchestrator:
@@ -194,18 +225,47 @@ class PipelineOrchestrator:
             if dataset.data.is_empty():
                 return {"status": "error", "error": "No features available"}
 
+            # P1 fail-closed（安全审查 #3）：walk-forward 训练必须已知标签
+            # 成熟期并透传给守卫——此前从不传 label_horizon_trading_days，
+            # verify_split_isolation 空转。目标标签沿用 pipeline 既有缺省
+            # 语义（run_ml_prediction_pipeline 的 target_col 默认 ret_5d），
+            # 此处显式钉住。
+            target_col = "ret_5d"
+            horizon = _resolve_label_horizon(target_col)
+            if horizon is None:
+                return {
+                    "status": "error",
+                    "error": (
+                        f"标签 '{target_col}' 成熟期未知——P1 fail-closed 拒绝训练"
+                        "（请扩展 ml_lab.labels 标签注册表或改用带 horizon 后缀的标签）"
+                    ),
+                }
+
             model_ids: list[str] = []
             for model_type in self._config.model_types:
                 mid = run_ml_prediction_pipeline(
                     catalog=self._catalog,
                     features=dataset.data,
+                    target_col=target_col,
                     model_id_prefix=f"pipeline_{model_type}",
                     n_splits=self._config.n_splits,
                     gap_days=self._config.gap_days,
+                    label_horizon_trading_days=horizon,
                 )
                 model_ids.append(mid)
 
             return {"status": "success", "model_ids": model_ids}
+        except ValueError as exc:
+            # 守卫 ValueError（gap/purge 不足等）附上当前配置值，便于定位；
+            # 不改写守卫自身文案（verify_split_isolation 的报错自带原因）
+            logger.error("[%s] ML stage failed: %s", run_id, exc)
+            return {
+                "status": "error",
+                "error": (
+                    f"{exc}（当前 PipelineConfig: n_splits={self._config.n_splits}, "
+                    f"gap_days={self._config.gap_days} 日历日）"
+                ),
+            }
         except Exception as exc:
             logger.error("[%s] ML stage failed: %s", run_id, exc)
             return {"status": "error", "error": str(exc)}

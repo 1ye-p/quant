@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field
 
 from cquant.api_server.deps import CatalogDep, run_job_async
 from cquant.core.config import settings
+from cquant.core.enums import Exchange
+from cquant.market_calendar.service import MarketCalendarService
 from cquant.ml_lab import ModelArtifact, Trainer
 
 logger = logging.getLogger(__name__)
@@ -34,6 +37,125 @@ _TRAINER_REGISTRY: dict[str, tuple[str, str]] = {
     "xgb_clf": ("cquant.ml_lab.trainers.xgb_classifier", "XGBClassifierTrainer"),
 }
 _SUPPORTED_TRAINERS = frozenset(_TRAINER_REGISTRY)
+
+
+# --- P1: label horizon fail-closed guard (ML-2 security review #3) ---------
+# 防泄漏守卫 ``label_horizon_trading_days``（消费点 ml_lab.pipeline.
+# run_ml_prediction_pipeline → selection.verify_split_isolation）此前是
+# opt-in：None = 跳过验证（CWE-636 fail-open），而生产入口从不传。本节把
+# 「标签成熟期已知」变成 API 边界强制项——未知 horizon 且未显式声明 →
+# 422，不进入训练。
+
+# 命名约定回退注册表：ml_lab.labels 的构造器把 horizon 编码进标签列名
+# （ret_{N}d / xsec_excess_rank_{N}d / xsec_excess_ret_{N}d），N 即交易日数。
+_LABEL_HORIZON_SUFFIX_RE = re.compile(r"^(.*_)?(\d+)d$")
+
+# 日历换算参考区间：CNCalendar 内置节假日表覆盖范围（离线、确定）。
+_CN_SPAN_START = date(2005, 1, 1)
+_CN_SPAN_END = date(2035, 12, 31)
+
+
+def _resolve_label_horizon(target_name: str) -> int | None:
+    """known-label → 标签成熟期（交易日）；未知返回 None（调用方必须拒绝）。
+
+    ML-2H 衔接点：``cquant.ml_lab.labels.KNOWN_LABEL_HORIZONS``
+    （标签注册表，dict[str, int]）落地后为权威源、优先命中；在其落地
+    前以 labels.py 构造器的 ``*_{N}d`` 命名约定做确定性解析（同一命名
+    法律的两面，非猜测）。两个来源都未命中 → None（fail-closed）。
+    """
+    from cquant.ml_lab import labels as _labels
+
+    registry = getattr(_labels, "KNOWN_LABEL_HORIZONS", None)
+    if isinstance(registry, dict):
+        known = registry.get(target_name)
+        if known is not None:
+            return int(known)
+    match = _LABEL_HORIZON_SUFFIX_RE.match(target_name or "")
+    if match:
+        horizon = int(match.group(2))
+        if horizon >= 1:
+            return horizon
+    return None
+
+
+def _required_gap_calendar_days(
+    horizon_trading_days: int,
+    service: MarketCalendarService | None = None,
+) -> int:
+    """隔离 ``horizon`` 交易日标签成熟期所需的最小日历日 gap（最坏布局）。
+
+    WalkForwardValidator 的 ``gap_days`` 是日历日语义（train_cutoff =
+    valid_start − gap_days，严格小于才入训练集）。无泄漏要求训练末日
+    样本的标签成熟日（+H 交易日）早于验证窗首日，等价于 gap 至少覆盖
+    「训练末日 → 验证窗首日」这 H 个交易日步长的日历跨度。此处取 CN
+    日历（SSE，内置节假日表 2005-2035，离线确定）全区间上该跨度的
+    最大值——含春节/国庆长假与 2020 疫情停市极值（H=5 → 17 天，
+    2020-01-17→02-03）。gap_days ≥ 返回值 ⇒ 任何折边界布局都满足隔离
+    （保守端，fail-closed）；折边界不跨长假时更小的值可能通过
+    verify_split_isolation 的逐折精确校验，但边界检查不做数据依赖的
+    放行。精确执法始终在管道内逐折完成（本守卫是纵深防御的外层）。
+    """
+    if horizon_trading_days < 1:
+        raise ValueError("horizon_trading_days must be >= 1")
+    svc = service if service is not None else MarketCalendarService()
+    days = svc.trading_days(_CN_SPAN_START, _CN_SPAN_END, Exchange.SSE)
+    if len(days) <= horizon_trading_days:
+        raise ValueError("trading calendar too short for horizon")
+    return max(
+        (days[i + horizon_trading_days] - days[i]).days
+        for i in range(len(days) - horizon_trading_days)
+    )
+
+
+def _validate_label_horizon_policy(
+    target_name: str,
+    explicit_horizon: int | None,
+    gap_days: int | None = None,
+) -> int:
+    """fail-closed 校验标签成熟期；返回生效 horizon（交易日）。
+
+    三态（任务卡 P1）：
+      1. 显式 ``label_horizon_trading_days`` → 生效；0/负数拒绝；
+         低于注册表已知值 = 低报成熟期（放宽守卫）拒绝；
+      2. 注册表 / 命名约定可解 → 生效；
+      3. 都不可解 → 拒绝（无 horizon 即无训练，CWE-636 收口）。
+
+    ``gap_days`` 给出时（WF 路径）同时校验日历日 gap 是否足以隔离
+    成熟期（最坏节假日布局，见 :func:`_required_gap_calendar_days`）。
+
+    Raises:
+        ValueError: 任一 fail-closed 条件命中（路由层统一映射 422）。
+    """
+    known = _resolve_label_horizon(target_name)
+    if explicit_horizon is not None:
+        if explicit_horizon < 1:
+            raise ValueError(
+                f"label_horizon_trading_days 必须为正整数（当前 {explicit_horizon}）"
+            )
+        if known is not None and explicit_horizon < known:
+            raise ValueError(
+                f"标签 '{target_name}' 的已知成熟期为 {known} 个交易日；显式声明 "
+                f"{explicit_horizon} 属于低报（会放宽防泄漏守卫）——如需覆盖请传 ≥ {known} 的值"
+            )
+        horizon = explicit_horizon
+    elif known is not None:
+        horizon = known
+    else:
+        raise ValueError(
+            f"目标标签 '{target_name}' 的成熟期（horizon）未知——防泄漏守卫 "
+            "fail-closed：请显式传 label_horizon_trading_days（交易日），或使用"
+            "带 horizon 后缀的已知标签（如 ret_5d / xsec_excess_rank_5d，后缀"
+            "数字即交易日数）"
+        )
+    if gap_days is not None:
+        required = _required_gap_calendar_days(horizon)
+        if gap_days < required:
+            raise ValueError(
+                f"gap_days={gap_days} 日历日不足以隔离标签成熟期（标签 "
+                f"'{target_name}' 需 {horizon} 个交易日，最坏节假日布局需 "
+                f"≥ {required} 日历日）——请提高 gap_days 或缩短标签 horizon"
+            )
+    return horizon
 
 
 class PredictRequest(BaseModel):
@@ -70,6 +192,13 @@ class MLJobBody(BaseModel):
     # Dataset split ratios
     train_ratio: float = 0.7
     valid_ratio: float = 0.15
+    # P1 fail-closed：标签成熟期（交易日）。None = 从标签注册表 / 命名
+    # 约定解析（解析不到 → 422）；显式值必须 ≥ 已知成熟期（低报会放宽
+    # 防泄漏守卫，拒绝）。接线链（G4）：本字段 → submit_ml_job 边界校验
+    # （_validate_label_horizon_policy）→ _run_ml_job WF 分支 →
+    # run_ml_prediction_pipeline(label_horizon_trading_days=...) →
+    # selection.verify_split_isolation 逐折执法。
+    label_horizon_trading_days: int | None = None
 
 
 @router.get("/experiments")
@@ -305,6 +434,18 @@ async def submit_ml_job(
             ),
         )
 
+    # P1 (fail-closed): 防泄漏守卫必须知道标签成熟期——未知标签且未显式
+    # 声明 horizon 在此 422（不再静默训练，CWE-636 收口）；WF 路径同时
+    # 快速拒绝最坏节假日布局下不足以隔离成熟期的 gap_days。
+    try:
+        _validate_label_horizon_policy(
+            body.target_name,
+            body.label_horizon_trading_days,
+            gap_days=body.walk_forward.gap_days if body.walk_forward else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     job_id = str(uuid.uuid4())
     now = datetime.now(tz=UTC).isoformat()
 
@@ -351,8 +492,13 @@ async def predict(body: PredictRequest, catalog: CatalogDep) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:
+        # ML-2H #8 错误映射：内部异常文本（可能含路径 / 内部状态）不透传
+        # 给客户端——完整堆栈进服务端日志，detail 用通用文案。
         logger.exception("Prediction failed for model %s", body.model_version)
-        raise HTTPException(status_code=500, detail=f"Prediction failed: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail="Prediction failed. Check server logs for details.",
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -615,8 +761,10 @@ async def batch_predict(
             )
             results.append(result)
         except Exception as exc:
+            # 同 /predict：per-date 失败详情进日志，响应体只给通用文案
+            # （str(exc) 可能携带内部路径 / 状态，不透传）。
             logger.warning("Batch prediction failed for date %s: %s", date_str, exc)
-            errors.append({"date": date_str, "error": str(exc)})
+            errors.append({"date": date_str, "error": "prediction failed (see server logs)"})
 
     return {
         "model_id": body.model_id,
@@ -694,6 +842,12 @@ def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
         if body.walk_forward:
             # Walk-forward training: use pipeline
             from cquant.ml_lab.pipeline import run_ml_prediction_pipeline
+            # P1：提交时已过边界校验；此处做同一纯解析（注册表/命名约定）
+            # 拿到生效 horizon 并透传——verify_split_isolation 逐折执法
+            # （安全审查 #3 的执行点，此前从不传 = 守卫空转）。
+            horizon = _validate_label_horizon_policy(
+                body.target_name, body.label_horizon_trading_days
+            )
             # (Q1/F841: 返回的 model_id 未被消费 —— pipeline 自行持久化；保留调用，
             # 裸调用形式显式声明返回值弃用，零行为。)
             run_ml_prediction_pipeline(
@@ -703,6 +857,7 @@ def _run_ml_job(job_id: str, body: MLJobBody, catalog: CatalogDep) -> None:
                 model_id_prefix=body.model_id or body.trainer,
                 n_splits=body.walk_forward.n_splits,
                 gap_days=body.walk_forward.gap_days,
+                label_horizon_trading_days=horizon,
             )
             artifact = None  # pipeline handles persistence
         else:

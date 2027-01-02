@@ -145,6 +145,42 @@ class AccuracyTracker:
         )
         return {"ic": ic, "rank_ic": rank_ic, "hit_rate": hr, "sample_count": n}
 
+    def persist_metrics(
+        self,
+        model_version: str,
+        metric_rows: list[tuple[str, str, float, int]],
+    ) -> None:
+        """Batch-persist precomputed metrics (ML-2 evaluation wiring).
+
+        ``metric_rows``: ``(eval_date, metric_name, metric_value, sample_count)``
+        tuples — one upsert for the whole batch (the per-date
+        :meth:`compute_accuracy` path does one upsert per date; evaluation
+        panels produce hundreds of per-date rows and must stay batched).
+
+        Values are validated finite; NaN/inf rows raise ValueError (G5:
+        bad metrics must not silently land in the accuracy table).
+        """
+        now = datetime.now(tz=UTC).isoformat()
+        rows: list[tuple[Any, ...]] = []
+        for eval_date, name, value, n in metric_rows:
+            if not math.isfinite(value):
+                raise ValueError(
+                    f"non-finite metric {name}={value} for model "
+                    f"{model_version} @ {eval_date} — refusing to persist"
+                )
+            rows.append((model_version, str(eval_date), name, float(value), int(n), now))
+        if not rows:
+            return
+        self._catalog.upsert(
+            "gold_prediction_accuracy",
+            ["model_version", "eval_date", "metric_name", "metric_value", "sample_count", "computed_at"],
+            rows,
+            ["model_version", "eval_date", "metric_name"],
+        )
+        logger.info(
+            "Persisted %d accuracy metric rows for model %s", len(rows), model_version,
+        )
+
     def get_accuracy_history(
         self,
         model_version: str,

@@ -2,8 +2,10 @@
 
 Provides utilities to build supervised-learning target labels:
 - Forward return labels (simple look-ahead returns)
-- Triple barrier labels (barrier-based classification)
-- Cross-sectional excess-return rank labels (ML-1 baseline default)
+- Cross-sectional excess-return rank labels (ML-1/ML-2 baseline default)
+- Cross-sectional excess-return labels (ML-2 label-comparison experiment)
+- Triple barrier labels (barrier-based classification; loop reference +
+  vectorized fast path with parity guarantee)
 """
 
 from __future__ import annotations
@@ -18,6 +20,11 @@ import polars as pl
 # 换标签只改这里。
 DEFAULT_LABEL_HORIZON_DAYS = 5
 DEFAULT_LABEL_NAME = "xsec_excess_rank_5d"
+
+# ML-2 标签对比实验用的第二标签（原始截面超额收益，未取排名）。与
+# rank 标签共享同一构造器语义（未来 periods 个交易日收益 − 当日截面均值），
+# 区别仅在不做 rank 变换——回归目标为连续超额收益本身。
+DEFAULT_EXCESS_RETURN_LABEL_NAME = "xsec_excess_ret_5d"
 
 
 def cross_sectional_excess_rank_labels(
@@ -83,6 +90,41 @@ def cross_sectional_excess_rank_labels(
                 / pl.col("__excess").count().over("trade_date")
                 - 0.5
             ).alias(output_col)
+        )
+        .select("asset_id", "trade_date", output_col)
+    )
+
+
+def cross_sectional_excess_return_labels(
+    prices: pl.DataFrame,
+    periods: int = DEFAULT_LABEL_HORIZON_DAYS,
+    price_col: str = "close",
+    output_col: str | None = None,
+) -> pl.DataFrame:
+    """Compute cross-sectional excess-return labels (ML-2 comparison label).
+
+    Same DGP as :func:`cross_sectional_excess_rank_labels` minus the rank
+    transform: ``label = fwd - mean(fwd over trade_date)``.  Continuous
+    regression target, heavy-tailed (raw returns) — kept unclipped so the
+    label-comparison experiment measures the *definition's* effect, not a
+    clipping artifact.
+
+    Returns a DataFrame with columns ``[asset_id, trade_date, <output_col>]``;
+    rows with insufficient future data (last ``periods`` rows per asset) are
+    null.
+    """
+    if output_col is None:
+        output_col = f"xsec_excess_ret_{periods}d"
+
+    return (
+        prices.sort("asset_id", "trade_date")
+        .with_columns(
+            (pl.col(price_col).shift(-periods).over("asset_id") / pl.col(price_col) - 1.0)
+            .alias(output_col)
+        )
+        .with_columns(
+            (pl.col(output_col) - pl.col(output_col).mean().over("trade_date"))
+            .alias(output_col)
         )
         .select("asset_id", "trade_date", output_col)
     )
@@ -175,7 +217,11 @@ def triple_barrier_labels(
     # Collect per-asset results
     results: list[pl.DataFrame] = []
 
-    for asset_id, group in sorted_prices.group_by("asset_id", maintain_order=True):
+    for group_key, group in sorted_prices.group_by("asset_id", maintain_order=True):
+        # polars group_by 迭代产出 tuple 键（单键也是 (v,)）——历史版本直接
+        # 产出标量，且旧实现 [asset_id]*n 会把 tuple 传播成 list[str] 列
+        # （ML-2 parity 测试发现）。此处显式解包，保证输出 asset_id: str。
+        asset_id = group_key[0] if isinstance(group_key, tuple) else group_key
         close_prices = group[price_col].to_list()
         dates = group["trade_date"].to_list()
         n = len(close_prices)
@@ -214,3 +260,59 @@ def triple_barrier_labels(
     return pl.concat(results) if results else pl.DataFrame(
         schema={"asset_id": pl.Utf8, "trade_date": pl.Int64, "tb_label": pl.Float64}
     )
+
+
+def triple_barrier_labels_fast(
+    prices: pl.DataFrame,
+    upper_pct: float = 0.05,
+    lower_pct: float = -0.05,
+    max_periods: int = 10,
+    price_col: str = "close",
+    output_col: str = "tb_label",
+) -> pl.DataFrame:
+    """Vectorized triple-barrier labels — parity with :func:`triple_barrier_labels`.
+
+    Same semantics as the loop reference implementation (unit-tested for
+    parity): earliest barrier touch wins, upper barrier wins ties within the
+    same bar, and rows whose **full** forward window (``max_periods`` future
+    rows) is unavailable get null labels — even if a barrier was touched
+    inside the partial window.  ``max_periods`` sequential passes over the
+    frame (polars-native, per-asset shifts) instead of a Python row loop —
+    ML-2 needs tb labels on ~2.7M rows where the loop version is infeasible.
+    """
+    frame = prices.sort("asset_id", "trade_date").with_columns(
+        (pl.col(price_col) * (1.0 + upper_pct)).alias("__up"),
+        (pl.col(price_col) * (1.0 + lower_pct)).alias("__dn"),
+        pl.lit(None).cast(pl.Float64).alias("__decided_label"),
+        pl.lit(False).alias("__decided"),
+    )
+
+    for k in range(1, max_periods + 1):
+        future = pl.col(price_col).shift(-k).over("asset_id")
+        hit_up = (future >= pl.col("__up")) & ~pl.col("__decided")
+        hit_dn = (
+            (future <= pl.col("__dn"))
+            & ~pl.col("__decided")
+            & ~((future >= pl.col("__up")) & ~pl.col("__decided"))
+        )
+        frame = frame.with_columns(
+            pl.when(hit_up)
+            .then(pl.lit(1.0))
+            .when(hit_dn)
+            .then(pl.lit(-1.0))
+            .otherwise(pl.col("__decided_label"))
+            .alias("__decided_label"),
+            (pl.col("__decided") | hit_up.fill_null(False) | hit_dn.fill_null(False))
+            .alias("__decided"),
+        )
+
+    # 完整窗口不可用（每资产末 max_periods 行）→ null（复刻循环版语义：
+    # end = i + 1 + max_periods > n ⇒ None，即使部分窗口内已触障）。
+    has_full_window = pl.col(price_col).shift(-max_periods).over("asset_id").is_not_null()
+    frame = frame.with_columns(
+        pl.when(has_full_window)
+        .then(pl.col("__decided_label"))
+        .otherwise(pl.lit(None, dtype=pl.Float64))
+        .alias(output_col)
+    )
+    return frame.select("asset_id", "trade_date", output_col)

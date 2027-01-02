@@ -15,8 +15,42 @@
 - **测试（`test_fill_rejection_visibility.py`，先红后绿）**：修前 4/4 FAILED（核心用例在 `meta_alert_history` 查询处即 CatalogException——表从未被建过，正是「无痕」现场取证）；修后 4/4 passed。核心用例经真实装配（Catalog+BacktestRunner+StaticTopN top_n=6，首资产构造每日一字涨停 +10% 整 → rules 层 YIZI_LIMIT 买侧全拒 20 日）断言：run completed + 涨停资产零成交 + alert 表留痕（含资产与 run 追溯）+ 同 run 同资产同因恰 1 行（去重）+ tags 双键汇总；干净 run 用例断言零噪音（无戳、无行）；模拟器单元用例覆盖多日聚合/跨类目/无 catalog no-op
 - **已知边界（本卡不扩）**：①Rust fill 内核路径（`CQUANT_RUST_FILL=1`）与 Rust 引擎（`CQUANT_RUST_ENGINE=1`）内核为纯函数无 Python 回调，拒单不经过 `_emit_risk_alert`——两 flag 默认 OFF，生产默认路径（Python oracle）已全覆盖；内核侧拒单可见性需桥接口变更，属撮合内核域另行立卡②WF 折内 run 的拒单 alert 会落表（catalog 经 `extra` 透传进折），但折级摘要不汇总到 WF 父 run tags（折结果仅提取 metrics，无 per-fold run 行）③前端拒单展示归后续 UX 批（任务卡明示）
 - **全量首跑红 → 根因二次发现（.env 注入链引擎翻转的 app-import 变体，上抛 Lead）**：全量 unit 首跑本卡核心用例红（单独/小组跑恒绿）。二分定位至 `test_backtest_artifacts_smoke.py`（唯一必要条件=其 fixture 链），逐步 import 探针铁证：**`import cquant.api_server.app` → `ensure_env_loaded()`（app.py:70）经 dotenv 调用点发现解析到主检出根的未跟踪 `.env`（本机含 `CQUANT_RUST_ENGINE=1`/`CQUANT_RUST_FILL=1`）→ 任何 import 过 app 的测试文件把整个 pytest 进程翻转成 Rust 引擎+Rust 撮合内核路径**（两 gate 均逐次读 env，进程内持续生效）——A2/R3-P2H「.env 注入链引擎翻转温床」的又一变体，此前无人察觉因无测试断言 Python fill 层专属行为。处置（本卡内）：C2 两个装配用例 `_pin_python_fill_path`（monkeypatch.delenv 双标志，钉死 Python oracle 路径，外层预置双标志下验证仍绿）；**系统性修复（如 tests/conftest.py 进程级钉死或 ensure_env_loaded 测试态隔离）不属本卡冻结区，建议 Lead 另行立卡**
-- **门禁**：`pytest python/tests/unit/test_fill_rejection_visibility.py -q` 4 passed（修前 4 FAILED 先红取证）；W1H fills 邻域（fills_persistence/schema_migration/upsert_batch_equivalence/artifacts_smoke）30 passed；fill 等价+Rust fill parity（test_fill_equivalence/test_rust_fill_parity）50 passed 1 skipped；parity 套件 23 passed 6 xfailed；ruff（CI 口径改动文件）All checks passed；mypy fill_simulator/engine/run 0 issues；**本地 perf-gate**（改动文件全在 perf-gate path 清单，静机错峰跑）：fill_simulator 5000×500 wall 23.29s（峰值 384.5MB，与基线同量级无回归）、backtest 1000×250 维度门禁 wall 4.163s vs 基线 4.561s（**-8.7% PASS**）、引擎循环门禁 wall 3.437s vs 基线 6.004s（**-42.8% PASS**）；既有 `test_alert_enhancement.py::TestFillSimulatorRiskAlert` 四用例同步迁移到「聚合→flush」新语义（原断言锚定逐事件立即写行为——C2 有意变更，属同域测试适配）；全量 unit 复跑结论见下
-- **关联**：任务卡 `docs/plans/2026-12-29-c2-fill-rejection-visibility.md` · ML-1（根因发现，`docs/plans/2026-12-23-ml1-loop-wiring.md`）· W1H（tags 盖章模式先例，`_stamp_run_tags` 邻域）· S1-T5（零信号显式化——本卡为其 fill 层对偶）
+- **门禁**：`pytest python/tests/unit/test_fill_rejection_visibility.py -q` 4 passed（修前 4 FAILED 先红取证）；W1H fills 邻域（fills_persistence/schema_migration/upsert_batch_equivalence/artifacts_smoke）30 passed；fill 等价+Rust fill parity（test_fill_equivalence/test_rust_fill_parity）50 passed 1 skipped；parity 套件 23 passed 6 xfailed；ruff（CI 口径改动文件）All checks passed；mypy fill_simulator/engine/run 0 issues；**本地 perf-gate**（改动文件全在 perf-gate path 清单，静机错峰跑）：fill_simulator 5000×500 wall 23.29s（峰值 384.5MB，与基线同量级无回归）、backtest 1000×250 维度门禁 wall 4.163s vs 基线 4.561s（**-8.7% PASS**）、引擎循环门禁 wall 3.437s vs 基线 6.004s（**-42.8% PASS**）；既有 `test_alert_enhancement.py::TestFillSimulatorRiskAlert` 四用例同步迁移到「聚合→flush」新语义（原断言锚定逐事件立即写行为——C2 有意变更，属同域测试适配；顺手 ruff --fix 清该文件存量 13 项机械违规）；**全量 unit 终跑（钉路径修复后，ps 错峰独跑）exit 0 / 0 FAILED（~3755 用例）**；污染定位中间证据：失败前缀复现（a–c1 42 文件 + 本文件）红 → `_pin_python_fill_path` 后同前缀复跑绿 + 外层预置双标志下本文件 4 passed
+- **关联**：任务卡 `docs/plans/2026-12-29-c2-fill-rejection-visibility.md` · ML-1（根因发现，`docs/plans/2026-12-23-ml1-loop-wiring.md`）· ML-2（universe 对齐硬约束——拒单可见性的上游对偶修复）· W1H（tags 盖章模式先例，`_stamp_run_tags` 邻域）· S1-T5（零信号显式化——本卡为其 fill 层对偶）
+
+---
+
+## [2026-12-29] ML-2：截面排序模型——universe 对齐硬约束 + 双层训练结构 + 20 因子基线正式读数（类型: feat / ml-engineer 第二卡）
+
+- **执行**：ml-engineer（worktree agent-a6f0ca726f915352c，基线=main `5163ecf`）· 依据任务卡 `docs/plans/2026-12-26-ml2-cross-sectional-ranking.md`
+- **universe 对齐硬约束（最高优先，Lead 裁决②落地）**：`MLDataset.from_catalog` 装载 SQL 内联 `datahub.universe.INDEX_EXCLUSION_SQL`（与回测 `resolve_universe` 同一常量零漂移），板块指数 880xxx/881xxx 不再进训练面（实测 6673 资产中 1116 只为 SSE:880xxx 指数）；新增 `asset_ids` 显式股票池交集 + `labels` 集中式标签装配参数；过滤后为空显式报错带被剔除计数（G5）。`run_online_prediction` 预测面同源过滤（预测不再落在不可交易指数上）。生产入口 routes/ml.py / orchestrator.py 以 kwargs 调用自动获得过滤（跨域效果=设计意图，随卡上报）
+- **G5 修复（Lead 裁决①）**：`run_online_prediction` 持久化失败从吞 warning 改为 error 留痕 + RuntimeError 上抛（gold_predictions 未写入即显式失败，不再返回「成功 top 列表」）
+- **双层训练结构**：选型层 `ml_lab/selection.py::run_model_selection`（PurgedKFold，候选=模型×超参×标签，折均 OOS Rank IC 选胜者，**不写 gold_predictions**，n_trials 诚实计数供 DSR）+ 部署层 `run_ml_prediction_pipeline`（WF 再训练，胜出配置产出唯一部署 OOS 面）。purged-CV 读数仅作选型参考（非末折训练集含验证窗后数据，K-fold 固有乐观），论文级读数一律 WF OOS
+- **防泄漏红线显式化**：`selection.verify_split_isolation` 在**已实现交易日轴**上逐折验证「训练-验证边界间隔 ≥ 标签成熟期」（精确计数，节假日天然计入；优于日历换算近似）；选型 purge=15 日历日/embargo=8（覆盖 tb10 标签 10 交易日成熟期）、部署 WF gap=15；WF 型切分 require_pre=True（无时序前置训练段即拒绝）。**修一个自审发现的泄漏面**：frame 挂多套标签列时省缺特征推断会把非目标标签（前向-looking）吸进特征——选型/部署入口均加 `feature_names` 显式圈定
+- **标签对比实验（集中定义处切换）**：`labels.py` 新增 `cross_sectional_excess_return_labels`（原始超额，ML-1 rank 的去 rank 变换版）+ `triple_barrier_labels_fast`（polars 向量化，与循环参考实现逐行 parity 有测试钉；顺带修循环版 group_by tuple 键 → asset_id 变 list 列的存量 bug）。三标签进选型层同台对比（读数见下）
+- **评估落库（gold_prediction_accuracy 接线裁决=接线）**：`ml_lab/evaluation.py::evaluate_model_predictions`——IC/ICIR/IC>0%/Newey-West t 检验/衰减/半衰期/分层/换手/净IC 全套面板 + 逐日 ic/rank_ic/hit_rate 与 panel_* 汇总行落 gold_prediction_accuracy（`AccuracyTracker.persist_metrics` 批量 upsert，非有限值显式拒绝）；prefix 匹配支持 WF 组合 id 拼接评估
+- **20 因子基线真数据读数（catalog 副本 2024-01~2025-12，484 交易日，5552 可交易资产，选型 6 候选×4 折 → WF 4 折部署，隔离度逐折验证 pre_gap=10-11 交易日 ≥ tb10 标签 10 交易日）**：
+  - 选型层（purged-CV，仅选型参考）：rank5 三配置 mean OOS RankIC 0.099-0.111，excess5=0.034，tb10=0.085——**标签对比结论：截面超额 rank 显著优于原始超额与 triple-barrier**（rank 变换驯服尾部，回归目标稳健）；胜者 lgbm_shallow（0.1108）
+  - 部署层 WF OOS（论文级读数，2024-06-05..2025-12-24，375 评估日，195 万预测行）：**mean RankIC=0.0588**（ICIR 0.334，IC>0 73.1%，Newey-West t=4.01 p=7.2e-05），Pearson IC=0.069；purged-CV 组合读数 0.111 ≈ WF 的 1.9×——K-fold 乐观被双层结构实证隔离
+  - 衰减 lag1→10 = 0.0635→0.0381（半衰期 12.2 日）；分层 Q1→Q4 单调（-0.0413→+0.0145）但 **Q5 回落到 +0.0049**（顶部过度外推，top 分位拥挤——top_n 调参归 ML-3）；换手 0.32/日，净 IC 0.0578（30bps 成本几乎无损）
+  - WF 部署回测（MLModelStrategy 生产装配，top-20 long-only，全成本）：378 日 8538 笔 completed；总收益 21.3%，年化 13.8%，vol 33.1%，**Sharpe 0.56**，MDD -45.1%；**PSR=1.0**（SR>0 高置信）/**DSR≈0**（E[maxSR|6 trials]≈1.30 > 0.56——6 次试验的 multiple-testing 门槛未过，诚实读数：正向但不显著胜出选型搜索）
+  - 重要性双口径：gain top = ret_5d/turnover_rate_20d/downside_vol_20d；split top = downside_vol_20d/ret_1d/turnover_rate_20d（反转+低波+流动性主导）；meta_feature_importance 落 40 行（gain=ml2_importance_final，split=::split 后缀）
+  - 可复现性实证：尾部重跑（同预测面+同 seed）回测位级一致（378 日/8538 笔/PSR-DSR 全同）；读数 JSON 落 worktree data/ml2_artifacts/ml2_readings.json
+- **过程发现（上报 Lead）**：①`FactorEvaluator._ic_per_date` group_by tuple 键 → ic_series 的 trade_date 列实为 List(date)（跨域 factorlab，本卡在评估侧规范化，根治归 factor 卡）；②catalog 副本上进程异常退出 → 未 checkpoint 的 WAL 被自愈机制隔离 → 尾部写入丢失（本卡重跑恢复；长跑脚本应 finally-checkpoint，ml2_baseline 已内置）
+- **门禁**：ruff（ml_lab+新测试）All checks passed；mypy ml_lab Success 0 issues；新增 26 用例（test_ml2_universe_alignment/selection_and_gap/evaluation）+ 既有 ML 面 54 用例回归绿；全量 unit 见变更报告
+- **关联**：任务卡 `docs/plans/2026-12-26-ml2-cross-sectional-ranking.md` · ML-1 `e70f6b3`（两处 Lead 裁决随本卡执行）· C2 fill 拒单可见性卡（backtest-engineer，拒因不可见侧）· ML-3 建议见变更报告
+
+---
+
+## [2026-12-29] V1：vol_percentile 生产向量化——L2 真数据就绪度（类型: perf / data-engineer 域）
+
+- **执行**：data-engineer（worktree agent-a724f72314fd48a10，基线 main `e4b2669`→merge `307a8e6`）· 依据任务卡 `docs/plans/2026-12-29-v1-volpercentile-vectorize.md`（L2-T2 风险① 上抛的收口卡）
+- **变更**（1 改 + 1 测试扩充）：`python/cquant/datahub/pipelines/l2_indicators.py::_compute_vol_percentile` 由 (日,时刻) 长表自 join 改 (交易日×时刻) 宽矩阵 pivot + K=window 次 shift 元素级比较——旧路径 join 中间物 O(分钟数×历史日数) 二次膨胀且物化后才过滤窗口（500 日≈30M 行/峰值 RSS ~5GB，外推 1000 日≈20GB>16GB 本机，多年级回补 OOM）；新路径 O(天数×时刻×window) 全程元素级、无跨块浮点规约（R3-P2D chunk 教训免疫面）。**指标语义零改动**（平均秩 (#less+0.5·#eq)/n、NaN/缺格/skip 桶全保形）
+- **位级等价闸门**（任务卡核心验收）：旧实现逐字保留为测试参照 `_vol_percentile_join_reference`；新实现 vs 参照在 20 随机帧×window{1,3,5,8}（tie/NaN 传播/缺格）+ 120 日×240 bar 大帧 + 全 tie/NaN 尾部 + window=0 端点，输出与 skip 双向 `.equals()` 全绿；既有黄金值（[0.0,0.0,0.75,0.5] 平均秩 / 三日同构全 0.5）原样通过。等价三锚：同一 Polars `<`/`==` 内核（NaN==NaN→true）、null 单元格 ⟺ 湖内缺格（`_amt` group_by sum 恒非 null 不变量）、宽矩阵行序 = 旧 day_rank
+- **实测**：曲线（window=5）旧 0.021s@10日→1.90s@250日→8.76s@500日（二次），新 0.35~0.47s 平坦（峰值 RSS 215MB vs 旧 4.97GB）；**生产形状 3000 资产×250 日×240 bar = 180M px 行全程 11.09s**（S4 计算本体 <0.5s，余为 180M 行 group_by 线性扫描），行数对账 59,760+240=60,000 分钟恒等式成立——「从不可行→分钟级内」达标
+- **门禁**：`pytest python/tests/unit/test_l2_indicators.py` 44 passed（含 5 个新等价用例）+ `test_l2_routes.py` 16 passed；ruff（2 文件 All checks passed + format 已应用）；mypy `l2_indicators.py` 0 issues；全量 unit `pytest python/tests/unit -q` **2913 passed / 0 failed（exit 0），coverage 68.56%**（ps 错峰后独跑；CI 由 Lead 合并后触发核）
+- **留痕**：conda editable 安装指向主仓库——`python /tmp/*.py` 直接 `import cquant` 会静默解析到旧实现（bench 首轮数据作废，已用 worktree 路径注入+断言纠正；pytest 不受影响，有行号证据）
+- **关联**：任务卡 `docs/plans/2026-12-29-v1-volpercentile-vectorize.md` · L2-T2 `docs/plans/2026-12-12-l2-t2-indicator-engine.md`（风险①）· R3-P2D（chunk/浮点规约教训参照）
 
 ---
 

@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 import polars as pl
 
+from cquant.datahub.universe import INDEX_EXCLUSION_SQL
+
 logger = logging.getLogger(__name__)
 
 
@@ -103,11 +105,14 @@ def run_online_prediction(
         pred_date = str(date_df["d"][0])
 
     placeholders = ",".join(["?" for _ in feature_names])
+    # ML-2 universe 对齐（Lead 裁决②）：预测面与回测可交易域同源过滤——
+    # 板块指数（880xxx/881xxx）不参与在线预测，预测集中在可交易资产。
     features_df = catalog.query(
         f"SELECT asset_id, trade_date, factor_name, value "
         f"FROM gold_factor_values "
         f"WHERE feature_set_version = ? AND trade_date = ? "
-        f"  AND factor_name IN ({placeholders})",
+        f"  AND factor_name IN ({placeholders}) "
+        f"  AND {INDEX_EXCLUSION_SQL}",
         [feature_set_version, pred_date] + feature_names,
     )
 
@@ -129,7 +134,11 @@ def run_online_prediction(
     )
     top_df = result_df.head(top_n)
 
-    # Persist all predictions to gold_predictions
+    # Persist all predictions to gold_predictions.
+    # G5（ML-1 Lead 裁决①）：持久化失败必须显式失败留痕——此前吞成
+    # warning 后照常返回 top 列表，调用方拿到"成功读数"但 gold_predictions
+    # 无写入（下游 MLModelStrategy 消费不到，零成交无痕）。现在失败即抛
+    # RuntimeError（error 日志留痕 + 异常上抛），禁止吞错返回部分结果。
     try:
         from datetime import datetime
 
@@ -151,7 +160,16 @@ def run_online_prediction(
         persist_predictions(artifact, persist_features, predictions, catalog)
         logger.info("Persisted %d predictions for model %s on %s", len(predictions), model_version, pred_date)
     except Exception as exc:
-        logger.warning("Failed to persist predictions: %s", exc)
+        logger.error(
+            "在线预测持久化失败（model=%s, date=%s, 预测 %d 行）——显式失败，"
+            "gold_predictions 未写入本轮任何预测",
+            model_version, pred_date, len(predictions),
+        )
+        raise RuntimeError(
+            f"Prediction persistence failed for model '{model_version}' on "
+            f"{pred_date} ({len(predictions)} rows) — gold_predictions was NOT "
+            f"written for this call: {exc}"
+        ) from exc
 
     predictions_list = [
         {"asset_id": row["asset_id"], "prediction": round(float(row["prediction"]), 6), "rank": int(row["rank"])}

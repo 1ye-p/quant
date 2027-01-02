@@ -206,6 +206,148 @@ class TestSentimentGolden:
         assert skipped.height == 2
 
 
+# ── 1b. V1 向量化位级等价（vs 旧 join 参照实现）──────────────────────────────
+
+
+def _vol_percentile_join_reference(
+    px: pl.DataFrame, window: int
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """旧 (v1) (日, 时刻) 自 join 实现——逐字保留作位级等价参照锚。
+
+    V1 向量化（宽矩阵 shift 比较）的等价性论证依赖与本实现共用：
+    相同的 ``<`` / ``==`` Polars 内核（NaN==NaN → true）、相同的长表构造、
+    相同的 day_rank（unique sorted trade_date）。生产不得调用本函数
+    （O(分钟数×历史日数) 二次膨胀，仅测试用）。
+    """
+    from cquant.datahub.pipelines.l2_indicators import _market_out
+
+    mkt = (
+        px.group_by("ts")
+        .agg(pl.col("amount").sum().alias("_amt"))
+        .sort("ts")
+        .with_columns(
+            pl.col("_amt").cum_sum().over(pl.col("ts").dt.date()).alias("_cum"),
+            pl.col("ts").dt.date().alias("trade_date"),
+            pl.col("ts").dt.time().alias("tod"),
+        )
+    )
+    long = mkt.select(["trade_date", "tod", "ts", "_cum"])
+    day_rank = long.select("trade_date").unique().sort("trade_date").with_row_index("_idx")
+    hist = (
+        long.join(long.rename({"trade_date": "trade_date_h", "_cum": "_cum_h"}), on="tod")
+        .filter(pl.col("trade_date_h") < pl.col("trade_date"))
+        .join(day_rank, on="trade_date")
+        .join(
+            day_rank.rename({"trade_date": "trade_date_h", "_idx": "_idx_h"}),
+            on="trade_date_h",
+        )
+        .filter((pl.col("_idx") - pl.col("_idx_h")) <= window)
+    )
+    ranked = (
+        hist.group_by(["trade_date", "tod"])
+        .agg(
+            (
+                (pl.col("_cum_h") < pl.col("_cum")).sum().cast(pl.Float64)
+                + 0.5 * (pl.col("_cum_h") == pl.col("_cum")).sum().cast(pl.Float64)
+            ).alias("_num"),
+            pl.len().alias("_n"),
+        )
+        .with_columns((pl.col("_num") / pl.col("_n")).alias("value"))
+    )
+    out = ranked.join(
+        long.select(["trade_date", "tod", "ts"]), on=["trade_date", "tod"], how="inner"
+    ).select(["ts", "value"])
+    skipped = long.join(
+        ranked.select(["trade_date", "tod"]), on=["trade_date", "tod"], how="anti"
+    ).select("ts")
+    return _market_out("vol_percentile", out), skipped
+
+
+def _random_px(seed: int, n_days: int, n_tods: int, drop_frac: float = 0.15) -> pl.DataFrame:
+    """随机合成 px：离散金额（高频精确 tie）+ 连续金额 + NaN + 缺 (日, 时刻) 格。
+
+    NaN 走 amount → 组内 sum → 日内 cum_sum 的传播链（NaN 之后全天累计
+    变 NaN），是位级等价最凶险的路径（Polars NaN==NaN → true 的 eq 计数）。
+    """
+    import random
+
+    rng = random.Random(seed)
+    base = date(2024, 1, 1)
+    rows: dict[str, list[Any]] = {"asset_id": [], "ts": [], "amount": []}
+    discrete = [100.0, 200.0, 300.0, 500.0]  # 离散档 → 跨日 tie 常态化
+    for di in range(n_days):
+        d = base + timedelta(days=di)
+        for ti in range(n_tods):
+            if rng.random() < drop_frac:
+                continue  # 缺格：该 (日, 时刻) 不在湖内 → 不进 n、不产出
+            r = rng.random()
+            if r < 0.05:
+                amt = float("nan")
+            elif r < 0.55:
+                amt = rng.choice(discrete)
+            else:
+                amt = rng.uniform(50.0, 1000.0)
+            rows["asset_id"].append("SSE:600000")
+            rows["ts"].append(datetime(d.year, d.month, d.day, 9, 31 + ti // 60, ti % 60))
+            rows["amount"].append(amt)
+    return pl.DataFrame(rows)
+
+
+class TestVolPercentileVectorizedEquivalence:
+    """V1 任务卡位级闸门：向量化前后 ``.equals()`` 逐位对齐（NaN 视等）。"""
+
+    @staticmethod
+    def _assert_equal(px: pl.DataFrame, window: int) -> None:
+        from cquant.datahub.pipelines.l2_indicators import _compute_vol_percentile
+
+        out_new, skip_new = _compute_vol_percentile(px, window)
+        out_ref, skip_ref = _vol_percentile_join_reference(px, window)
+        assert out_new.sort("ts").equals(out_ref.sort("ts")), (
+            f"vol_percentile 输出位级不等价（window={window}, rows={px.height}）"
+        )
+        assert skip_new.sort("ts").equals(skip_ref.sort("ts")), (
+            f"vol_percentile skip 位级不等价（window={window}, rows={px.height}）"
+        )
+
+    def test_bitwise_random_frames(self):
+        """20 随机帧 × 多窗口：tie/NaN/缺格全覆盖，输出与 skip 双向位级对齐。"""
+        for seed in range(20):
+            n_days = 2 + seed % 9  # 2..10 日：覆盖 n < window 与 n > window
+            n_tods = 1 + seed % 5
+            px = _random_px(seed, n_days, n_tods)
+            for window in (1, 3, 5, 8):
+                self._assert_equal(px, window)
+
+    def test_bitwise_large_frame(self):
+        """大帧对照（120 日 × 240 bar，生产形状的 1/2 时间轴）：参照实现
+        join 中间物 ~1.7M 行仍可在测试内跑完——位级闸门在规模化下成立。"""
+        px = _random_px(seed=99, n_days=120, n_tods=240, drop_frac=0.02)
+        self._assert_equal(px, 5)
+
+    def test_bitwise_all_ties_and_nan_tail(self):
+        """两处极端：全 tie（离散同构日 → 0.5 档位）与 NaN 尾部传播。"""
+        rows: dict[str, list[Any]] = {"asset_id": [], "ts": [], "amount": []}
+        for di in range(6):
+            d = date(2024, 2, di + 1)
+            for ti in range(4):
+                rows["asset_id"].append("SSE:600000")
+                rows["ts"].append(datetime(d.year, d.month, d.day, 9, 31 + ti))
+                rows["amount"].append(float("nan") if (di == 3 and ti >= 1) else 100.0 * (ti + 1))
+        px = pl.DataFrame(rows)
+        for window in (1, 2, 5):
+            self._assert_equal(px, window)
+
+    def test_window_zero_all_skipped(self):
+        """window=0：无前史 → 全部 skip（两实现一致的退化端点）。"""
+        from cquant.datahub.pipelines.l2_indicators import _compute_vol_percentile
+
+        px = _random_px(seed=7, n_days=3, n_tods=3)
+        out_new, skip_new = _compute_vol_percentile(px, 0)
+        out_ref, skip_ref = _vol_percentile_join_reference(px, 0)
+        assert out_new.height == 0 and out_ref.height == 0
+        assert skip_new.sort("ts").equals(skip_ref.sort("ts"))
+
+
 # ── 2. 天眼族 + D1 黄金值（个股级，ifind_vendor）────────────────────────────
 
 

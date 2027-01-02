@@ -19,9 +19,9 @@ Produces real fills with commission, stamp duty, and slippage costs.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
-import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -44,6 +44,14 @@ logger = logging.getLogger(__name__)
 # A-share constants
 _LOT_SIZE = 100
 _TICK_SIZE = Decimal("0.01")
+
+# C2 (fill 拒单可见性): policy_name → tags 汇总用的稳定分类 slug。
+# 精确拒因（suspended / limit_up / …）留在 meta_alert_history 的 message 里。
+_REJECTION_CATEGORIES = {
+    "tradability": "untradable",
+    "T+1": "t_plus_1",
+    "price_validity": "price_validity",
+}
 
 # R1 Rust fill kernel feature flag (default OFF). When enabled, the day loop
 # runs in the Rust kernel (bit-exact port, enforced by
@@ -269,12 +277,18 @@ class AShareFillSimulator:
         adj_type: str = "forward",
         catalog=None,
         max_volume_pct: float = 0.1,
+        run_id: str | None = None,
     ) -> None:
         self._cost_model = cost_model or CostModel.for_cn()
         self._market = market
         self._adj_type = adj_type  # DEPRECATED: stored but unused; raw_close now captures unadjusted price
         self._catalog = catalog
+        self._run_id = run_id
         self._max_volume_pct = max(0.01, min(1.0, max_volume_pct))
+        # C2 (fill 拒单可见性): 拒单内存聚合——(policy_name, reason, asset_id)
+        # → {decision, count, first_date, last_date}；simulate 结束时一次性
+        # 去重落盘（62 日 × 20 资产 × 每日拒单 → ≤ 20·k 行，防刷屏）。
+        self._rejection_agg: dict[tuple[str, str, str], dict] = {}
         # R0-G1 (S15 convergence, R0 decision ①A): the market_calendar rules
         # layer is the ONLY tradability path. Import/config failure must fail
         # loud — the former silent legacy fallback made fills depend on the
@@ -300,22 +314,120 @@ class AShareFillSimulator:
     def _emit_risk_alert(
         self, policy_name: str, decision: str, reason: str, asset_id: str, trade_date: date
     ) -> None:
-        """Emit a risk breach alert to the alert history table."""
-        if not self._catalog:
+        """Record a fill-layer rejection for end-of-run persistence (C2).
+
+        Rejections accumulate in memory and are flushed ONCE at the end of
+        :meth:`simulate` (deduped per ``(run, policy, reason, asset)`` —
+        a 62-day × 20-asset all-rejected run writes ≤ 20·k aggregated rows
+        instead of one row per day per asset) into ``meta_alert_history``,
+        the existing risk-alert channel. Matching semantics are untouched:
+        call sites and timing are exactly as before — only the recording
+        side changed (the former per-event INSERT with a random uuid made
+        ``INSERT OR IGNORE`` dead code and flooded the table).
+
+        Without a catalog (standalone/parity usage) this still aggregates
+        in memory so :attr:`rejection_summary` stays meaningful; the flush
+        is then a no-op.
+        """
+        key = (policy_name, reason, asset_id)
+        entry = self._rejection_agg.get(key)
+        if entry is None:
+            self._rejection_agg[key] = {
+                "decision": decision,
+                "count": 1,
+                "first_date": trade_date,
+                "last_date": trade_date,
+            }
+        else:
+            entry["count"] += 1
+            if trade_date < entry["first_date"]:
+                entry["first_date"] = trade_date
+            if trade_date > entry["last_date"]:
+                entry["last_date"] = trade_date
+
+    def _flush_rejection_alerts(self) -> None:
+        """Write aggregated rejection rows to ``meta_alert_history`` (C2).
+
+        - Dedup / idempotence: ``alert_id`` is a deterministic hash of
+          ``(run_id, policy, reason, asset_id)`` so ``INSERT OR IGNORE``
+          genuinely ignores re-flushes and downstream scans can group by
+          run (the message also carries the run_id when known).
+        - Schema: the channel's existing columns (api_server.
+          alert_checker._ensure_tables DDL); CREATE IF NOT EXISTS covers
+          backtest-only catalogs where the alert side never ran.
+        - G5: flush failures log at error level (never a bare ``pass``) —
+          losing the rejection trace must at least be visible in logs;
+          the run itself is unaffected (alerts are telemetry, not fills).
+        """
+        if not self._rejection_agg or not self._catalog:
             return
-        severity = "critical" if decision == "REJECTED" else "warning"
-        alert_id = f"al_{uuid.uuid4().hex[:10]}"
-        message = f"[{decision}] {policy_name}: {reason} (资产: {asset_id}, 日期: {trade_date})"
+        run_tag = f", run: {self._run_id}" if self._run_id else ""
         try:
             self._catalog.execute(
+                "CREATE TABLE IF NOT EXISTS meta_alert_history ("
+                "alert_id     VARCHAR PRIMARY KEY, "
+                "rule_id      VARCHAR NOT NULL, "
+                "rule_type    VARCHAR NOT NULL, "
+                "severity     VARCHAR DEFAULT 'warning', "
+                "message      VARCHAR NOT NULL, "
+                "triggered_at TIMESTAMP NOT NULL, "
+                "read         BOOLEAN DEFAULT FALSE)"
+            )
+            rows = []
+            for (policy_name, reason, asset_id), entry in self._rejection_agg.items():
+                digest = hashlib.md5(
+                    f"{self._run_id}|{policy_name}|{reason}|{asset_id}".encode()
+                ).hexdigest()[:12]
+                severity = "critical" if entry["decision"] == "REJECTED" else "warning"
+                span = (
+                    f"{entry['first_date']}"
+                    if entry["first_date"] == entry["last_date"]
+                    else f"{entry['first_date']}~{entry['last_date']}"
+                )
+                message = (
+                    f"[{entry['decision']}] {policy_name}: {reason} "
+                    f"(资产: {asset_id}, 日期: {span}, 次数: {entry['count']}{run_tag})"
+                )
+                rows.append((
+                    f"fr_{digest}",
+                    f"risk_{policy_name}",
+                    "risk_breach",
+                    severity,
+                    message,
+                    datetime.now(tz=timezone.utc).isoformat(),
+                    False,
+                ))
+            self._catalog.executemany(
                 "INSERT OR IGNORE INTO meta_alert_history "
                 "(alert_id, rule_id, rule_type, severity, message, triggered_at, read) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [alert_id, f"risk_{policy_name}", "risk_breach", severity, message,
-                 datetime.now(tz=timezone.utc).isoformat(), False],
+                rows,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.error(
+                "Failed to persist %d aggregated fill-rejection alert(s)%s: %s",
+                len(self._rejection_agg),
+                f" for run {self._run_id}" if self._run_id else "",
+                exc,
+                exc_info=True,
+            )
+
+    @property
+    def rejection_summary(self) -> dict:
+        """C2: aggregated rejection counts for the run's tags.
+
+        Returns ``{"events": {category: n_events}, "assets": {category:
+        n_distinct_assets}}`` (empty dicts when nothing was rejected).
+        ``category`` is a stable slug (``untradable`` / ``t_plus_1`` /
+        ``price_validity``); exact reasons live in the alert messages.
+        """
+        events: dict[str, int] = {}
+        assets: dict[str, set[str]] = {}
+        for (policy_name, _reason, asset_id), entry in self._rejection_agg.items():
+            category = _REJECTION_CATEGORIES.get(policy_name, "other")
+            events[category] = events.get(category, 0) + entry["count"]
+            assets.setdefault(category, set()).add(asset_id)
+        return {"events": events, "assets": {k: len(v) for k, v in assets.items()}}
 
     def simulate(
         self,
@@ -364,9 +476,13 @@ class AShareFillSimulator:
         # P2b (2026-10-06): array-backed columnar lookup — same accessor
         # semantics as the legacy dict, algorithm below is unchanged.
         price_lookup = self._build_price_arrays(prices, suspension_col)
-        return self._simulate_impl(
+        result = self._simulate_impl(
             target_weights, price_lookup, initial_cash, cancel_event=cancel_event
         )
+        # C2: 拒单聚合一次性落盘（Rust 内核路径无 Python 回调、聚合恒空，
+        # flush 为 no-op——该路径的拒单可见性限制见任务卡说明）。
+        self._flush_rejection_alerts()
+        return result
 
     def simulate_reference(
         self,

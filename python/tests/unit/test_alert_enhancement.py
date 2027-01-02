@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import pytest
 from unittest.mock import MagicMock, patch
-from datetime import datetime, timezone
-
 
 # ── Test _save_alert with severity ─────────────────────────────────────────────
 
@@ -66,10 +62,9 @@ class TestRuleTypes:
 
 class TestEnsureTables:
     def test_meta_alert_history_ddl_includes_severity(self):
-        from cquant.api_server.alert_checker import _ensure_tables, _alert_tables_ensured
-
         # Reset the global flag to force re-execution
         import cquant.api_server.alert_checker as mod
+        from cquant.api_server.alert_checker import _ensure_tables
         original = mod._alert_tables_ensured
         mod._alert_tables_ensured = False
 
@@ -130,7 +125,7 @@ class TestNotificationChannel:
         assert "dingtalk" in CHANNELS
 
     def test_get_channel_webhook(self):
-        from cquant.api_server.notification_channel import get_channel, WebhookChannel
+        from cquant.api_server.notification_channel import WebhookChannel, get_channel
         ch = get_channel("webhook", {"url": "https://example.com/hook"})
         assert isinstance(ch, WebhookChannel)
         assert ch.url == "https://example.com/hook"
@@ -183,52 +178,69 @@ class TestNotificationChannel:
 # ── Test fill_simulator _emit_risk_alert ──────────────────────────────────────
 
 class TestFillSimulatorRiskAlert:
+    # C2（fill 拒单可见性）后语义：_emit_risk_alert 只做内存聚合，落盘在
+    # _flush_rejection_alerts 一次性批量执行（同 run 同资产同因去重）——
+    # 用例相应改为「emit → flush → 断言批量行」。
+
     def test_emit_risk_alert_with_catalog(self):
-        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
         from datetime import date
+
+        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
 
         mock_catalog = MagicMock()
 
         sim = AShareFillSimulator(catalog=mock_catalog)
         sim._emit_risk_alert("T+1", "REJECTED", "T+1 限制", "000001.SZ", date(2025, 1, 1))
-
-        mock_catalog.execute.assert_called_once()
-        call_args = mock_catalog.execute.call_args[0]
-        params = call_args[1]
-        assert params[2] == "risk_breach"
-        assert params[3] == "critical"  # REJECTED -> critical
-        assert "T+1" in params[4]
+        # 聚合阶段不触库；flush 一次性建表 + 批量写入
+        mock_catalog.execute.assert_not_called()
+        mock_catalog.executemany.assert_not_called()
+        sim._flush_rejection_alerts()
+        mock_catalog.execute.assert_called_once()  # CREATE TABLE IF NOT EXISTS
+        mock_catalog.executemany.assert_called_once()
+        sql, rows = mock_catalog.executemany.call_args[0]
+        assert "meta_alert_history" in sql
+        assert len(rows) == 1  # 去重：单事件单行
+        row = rows[0]
+        assert row[1] == "risk_T+1"
+        assert row[2] == "risk_breach"
+        assert row[3] == "critical"  # REJECTED -> critical
+        assert "T+1" in row[4] and "000001.SZ" in row[4]
 
     def test_emit_risk_alert_clipped_warning(self):
-        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
         from datetime import date
+
+        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
 
         mock_catalog = MagicMock()
 
         sim = AShareFillSimulator(catalog=mock_catalog)
         sim._emit_risk_alert("max_position", "CLIPPED", "仓位限制", "000001.SZ", date(2025, 1, 1))
-
-        params = mock_catalog.execute.call_args[0][1]
-        assert params[3] == "warning"  # CLIPPED -> warning
+        sim._flush_rejection_alerts()
+        row = mock_catalog.executemany.call_args[0][1][0]
+        assert row[3] == "warning"  # CLIPPED -> warning
 
     def test_emit_risk_alert_no_catalog(self):
-        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
         from datetime import date
+
+        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
 
         sim = AShareFillSimulator()
         # Should not raise
         sim._emit_risk_alert("T+1", "REJECTED", "T+1 限制", "000001.SZ", date(2025, 1, 1))
+        sim._flush_rejection_alerts()  # 无 catalog：no-op，同样不 raise
 
     def test_emit_risk_alert_catalog_exception_handled(self):
-        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
         from datetime import date
+
+        from cquant.backtest_vector.fill_simulator import AShareFillSimulator
 
         mock_catalog = MagicMock()
         mock_catalog.execute.side_effect = Exception("DB error")
 
         sim = AShareFillSimulator(catalog=mock_catalog)
-        # Should not raise
         sim._emit_risk_alert("T+1", "REJECTED", "T+1 限制", "000001.SZ", date(2025, 1, 1))
+        # Should not raise（flush 侧 error 日志，G5 可见但不破坏 run）
+        sim._flush_rejection_alerts()
 
 
 # ── Test alert API routes ─────────────────────────────────────────────────────

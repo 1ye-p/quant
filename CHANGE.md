@@ -5,6 +5,21 @@
 
 ---
 
+## [2026-12-29] C2：fill 拒单可见性——引擎 catalog 接线 + 拒单聚合去重留痕 + run tags 汇总（类型: fix / G5 诚实性违例 / 冻结区留痕通道）
+
+- **执行**：backtest-engineer（worktree agent-a5fffb0e232d7821b，基线 main `73d2416`）· 依据任务卡 `docs/plans/2026-12-29-c2-fill-rejection-visibility.md`（ML-1 真数据根因上抛，Lead 裁决=修）
+- **根因（ML-1 实测）**：universe 不对齐时模型 top20 里 155/157 不可交易，fill 层全拒且拒因不可见——`VectorBacktestEngine` 构造 `AShareFillSimulator` 不传 catalog → `_emit_risk_alert` 无 DB 句柄静默 return → `meta_alert_history` 无记录 → 零成交 completed 无痕（「零信号显式化」S1-T5 在 fill 层的对偶缺口）
+- **留痕通道（`fill_simulator.py`，撮合语义零改动——`_emit_risk_alert` 调用点与时机逐字未动，只改记录侧）**：①拒单改内存聚合 `(policy_name, reason, asset_id) → {decision, count, first/last_date}`，`simulate()` 尾部一次性 flush——62 日 × 20 资产 × 每日拒单从逐日逐行刷屏收敛为 ≤ 20·k 聚合行（旧行为随机 uuid 使 `INSERT OR IGNORE` 恒不触发，实为逐事件 INSERT）②alert_id 改为 `(run_id|policy|reason|asset)` 确定性哈希前缀 `fr_`，OR IGNORE 成为真去重（幂等重 flush / 跨 run 可按 run 分组）③message 携带次数+日期跨度+run_id；表缺失时 CREATE IF NOT EXISTS（与 api_server.alert_checker 同 DDL——既有通道既有 schema，非新表）④G5：旧 `except Exception: pass` 吞错改 `logger.error(exc_info=True)`；flush 失败不影响 run（拒单是遥测非成交）⑤新增 `rejection_summary` 属性 → `{events: {category: n}, assets: {category: 去重资产数}}`（category 稳定 slug：untradable/t_plus_1/price_validity；精确拒因在 alert message）；构造器加 `run_id` 可选参数
+- **接线（`engine.py` 装配处）**：`AShareFillSimulator(cost_model, max_volume_pct, catalog=spec.extra.get("catalog"), run_id=run_id)`——run.py 侧 `extra={"catalog": ...}` 自 S 系列即存在，纯消费点接通；`BacktestResult` 新增 `fill_rejection_summary` 字段。另修 `run_engine`（自定义策略路径）漏传 `extra` 的同型缺口
+- **tags 汇总（`run.py::_stamp_fill_rejections`，仿 W1H 盖章模式）**：`fill_rejections: {category: 事件数}` + `fill_rejection_assets: {category: 去重资产数}`（后者即 ML-1 诊断口径「top20 里 155 只不可交易」）；无拒单不盖戳（干净 run 零噪音）；`_run_single` 与 `run_engine` 两持久化路径均在 `_persist_fills` 后盖章
+- **测试（`test_fill_rejection_visibility.py`，先红后绿）**：修前 4/4 FAILED（核心用例在 `meta_alert_history` 查询处即 CatalogException——表从未被建过，正是「无痕」现场取证）；修后 4/4 passed。核心用例经真实装配（Catalog+BacktestRunner+StaticTopN top_n=6，首资产构造每日一字涨停 +10% 整 → rules 层 YIZI_LIMIT 买侧全拒 20 日）断言：run completed + 涨停资产零成交 + alert 表留痕（含资产与 run 追溯）+ 同 run 同资产同因恰 1 行（去重）+ tags 双键汇总；干净 run 用例断言零噪音（无戳、无行）；模拟器单元用例覆盖多日聚合/跨类目/无 catalog no-op
+- **已知边界（本卡不扩）**：①Rust fill 内核路径（`CQUANT_RUST_FILL=1`）与 Rust 引擎（`CQUANT_RUST_ENGINE=1`）内核为纯函数无 Python 回调，拒单不经过 `_emit_risk_alert`——两 flag 默认 OFF，生产默认路径（Python oracle）已全覆盖；内核侧拒单可见性需桥接口变更，属撮合内核域另行立卡②WF 折内 run 的拒单 alert 会落表（catalog 经 `extra` 透传进折），但折级摘要不汇总到 WF 父 run tags（折结果仅提取 metrics，无 per-fold run 行）③前端拒单展示归后续 UX 批（任务卡明示）
+- **全量首跑红 → 根因二次发现（.env 注入链引擎翻转的 app-import 变体，上抛 Lead）**：全量 unit 首跑本卡核心用例红（单独/小组跑恒绿）。二分定位至 `test_backtest_artifacts_smoke.py`（唯一必要条件=其 fixture 链），逐步 import 探针铁证：**`import cquant.api_server.app` → `ensure_env_loaded()`（app.py:70）经 dotenv 调用点发现解析到主检出根的未跟踪 `.env`（本机含 `CQUANT_RUST_ENGINE=1`/`CQUANT_RUST_FILL=1`）→ 任何 import 过 app 的测试文件把整个 pytest 进程翻转成 Rust 引擎+Rust 撮合内核路径**（两 gate 均逐次读 env，进程内持续生效）——A2/R3-P2H「.env 注入链引擎翻转温床」的又一变体，此前无人察觉因无测试断言 Python fill 层专属行为。处置（本卡内）：C2 两个装配用例 `_pin_python_fill_path`（monkeypatch.delenv 双标志，钉死 Python oracle 路径，外层预置双标志下验证仍绿）；**系统性修复（如 tests/conftest.py 进程级钉死或 ensure_env_loaded 测试态隔离）不属本卡冻结区，建议 Lead 另行立卡**
+- **门禁**：`pytest python/tests/unit/test_fill_rejection_visibility.py -q` 4 passed（修前 4 FAILED 先红取证）；W1H fills 邻域（fills_persistence/schema_migration/upsert_batch_equivalence/artifacts_smoke）30 passed；fill 等价+Rust fill parity（test_fill_equivalence/test_rust_fill_parity）50 passed 1 skipped；parity 套件 23 passed 6 xfailed；ruff（CI 口径改动文件）All checks passed；mypy fill_simulator/engine/run 0 issues；**本地 perf-gate**（改动文件全在 perf-gate path 清单，静机错峰跑）：fill_simulator 5000×500 wall 23.29s（峰值 384.5MB，与基线同量级无回归）、backtest 1000×250 维度门禁 wall 4.163s vs 基线 4.561s（**-8.7% PASS**）、引擎循环门禁 wall 3.437s vs 基线 6.004s（**-42.8% PASS**）；既有 `test_alert_enhancement.py::TestFillSimulatorRiskAlert` 四用例同步迁移到「聚合→flush」新语义（原断言锚定逐事件立即写行为——C2 有意变更，属同域测试适配）；全量 unit 复跑结论见下
+- **关联**：任务卡 `docs/plans/2026-12-29-c2-fill-rejection-visibility.md` · ML-1（根因发现，`docs/plans/2026-12-23-ml1-loop-wiring.md`）· W1H（tags 盖章模式先例，`_stamp_run_tags` 邻域）· S1-T5（零信号显式化——本卡为其 fill 层对偶）
+
+---
+
 ## [2026-12-29] W1H：fills_persisted 语义补全——空早退盖章 + fills_count + 前端四态（类型: fix / 冻结区输出通道 + 前端映射）
 
 - **执行**：backtest-engineer（worktree agent-af98358c768e79def，基线 main `5163ecf`）· 依据任务卡 `docs/plans/2026-12-23-w1h-fills-tag-semantics.md`（W1 合并安全审查 MEDIUM 处置）

@@ -298,6 +298,12 @@ class BacktestResult:
     # B2: missing-factor names merged (deduped) across per-rebalance-day
     # snapshots of ``strategy.missing_factors``.
     missing_factors: list[str] = field(default_factory=list)
+    # C2 (fill 拒单可见性): fill 层拒单聚合（AShareFillSimulator.
+    # rejection_summary）——{"events": {category: n}, "assets": {category:
+    # n_distinct}}；空 dict = 无拒单。Runner 落 run tags
+    # （fill_rejections / fill_rejection_assets）；逐拒因明细在
+    # meta_alert_history（引擎装配处传 catalog 后自动留痕）。
+    fill_rejection_summary: dict = field(default_factory=dict)
 
     def to_summary_dict(self) -> dict:
         """返回回测结果的核心指标摘要字典。
@@ -1314,6 +1320,12 @@ class VectorBacktestEngine:
         fill_sim = AShareFillSimulator(
             cost_model=spec.cost_model,
             max_volume_pct=max_volume_pct,
+            # C2 (fill 拒单可见性): catalog 接线——拒单写 meta_alert_history
+            # 的既有通道此前从未接通（构造不传 catalog → 全拒 run 零成交
+            # completed 无痕，ML-1：155/157 不可交易）。撮合语义零改动，
+            # 只接通留痕通道。run.py 侧 extra={"catalog": ...} 已存在。
+            catalog=spec.extra.get("catalog"),
+            run_id=run_id,
         )
         # P5: stage transition + cancel event handed into the fill day loop
         # (same two-purpose checkpoint pattern as the engine day loop).
@@ -1380,6 +1392,7 @@ class VectorBacktestEngine:
             regime_scale_history=regime_scale_history,
             signal_details=signal_detail_log,
             missing_factors=sorted(signal_missing_factors),
+            fill_rejection_summary=fill_sim.rejection_summary,
         )
 
     @staticmethod

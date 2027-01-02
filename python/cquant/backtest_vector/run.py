@@ -790,6 +790,7 @@ class BacktestRunner:
                 raise RuntimeError(result.error)
             self._persist_signals(result, run_id, spec)
             self._persist_fills(result, run_id)
+            self._stamp_fill_rejections(result, run_id)
             self._persist_positions(result, run_id)
             self._persist_signal_details(result, run_id, spec)
             self._persist_rolling_risk_metrics(result, run_id)
@@ -1260,6 +1261,9 @@ class BacktestRunner:
             warmup_days=warmup,
             cancel_event=persist_spec.cancel_event,
             stage_cb=persist_spec.stage_cb,
+            # C2: 自定义策略路径同样接通 fill 拒单留痕通道（与 _run_single
+            # 对齐——此前本路径漏传 extra，拒单在此静默无痕）。
+            extra={"catalog": self._catalog},
         )
 
         run_id: str | None = None
@@ -1270,6 +1274,7 @@ class BacktestRunner:
                 raise RuntimeError(result.error)
             self._persist_signals(result, run_id, persist_spec)
             self._persist_fills(result, run_id)
+            self._stamp_fill_rejections(result, run_id)
             self._persist_positions(result, run_id)
             self._persist_signal_details(result, run_id, persist_spec)
             self._persist_rolling_risk_metrics(result, run_id)
@@ -2211,6 +2216,29 @@ class BacktestRunner:
     def _mark_fills_persist_failure(self, run_id: str, exc: Exception) -> None:
         """Stamp ``fills_persisted=false`` + error summary into the run's tags."""
         self._mark_persist_failure(run_id, exc, "fills_persisted", "fills_error")
+
+    def _stamp_fill_rejections(self, result, run_id: str) -> None:
+        """C2（fill 拒单可见性）: 把 fill 层拒单汇总盖进 run tags。
+
+        来源 ``result.fill_rejection_summary``（引擎侧 AShareFillSimulator
+        聚合，逐拒因明细已由模拟器写 meta_alert_history）。盖章键：
+
+        - ``fill_rejections``: {category: 拒单事件数}（如 {"untradable": 40}）
+        - ``fill_rejection_assets``: {category: 去重资产数}（ML-1 诊断口径：
+          「top20 里 155 只不可交易」）
+
+        无拒单不盖戳（干净 run 零噪音）。盖章失败走 _stamp_run_tags 自身的
+        error 日志——拒单汇总是遥测（明细已在 alert 表），不应影响 run 状态。
+        """
+        summary = getattr(result, "fill_rejection_summary", None) or {}
+        events = summary.get("events") or {}
+        if not events:
+            return
+        updates = {"fill_rejections": events}
+        assets = summary.get("assets") or {}
+        if assets:
+            updates["fill_rejection_assets"] = assets
+        self._stamp_run_tags(run_id, updates)
 
     def _mark_persist_failure(
         self, run_id: str, exc: Exception, flag: str, error_key: str

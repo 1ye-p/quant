@@ -193,6 +193,35 @@ class FeaturesCtxCache:
         self.benchmark_asset_id = benchmark_asset_id
 
 
+# C2H (fill 拒单留痕门控): 拒单写 meta_alert_history 的显式 opt-in 标志。
+# C2 接线曾把 ``extra['catalog']`` 直连 flush——WF refit 折 / 敏感性 grid
+# 等**内部 run**（永不落 gold_backtest_runs）复用 extra.catalog 后向告警
+# 表灌未落盘 run 的 critical 行，污染运维通道。现在只有 runner 侧确认
+# 「本 engine run 将持久化为 run 行」的路径（_run_single / run_engine）
+# 注入此标志；内部 run 诞生处（WalkForwardRefit 折 / GridSearchSensitivity
+# 变体）结构性摘除该标志——不依赖每个调用方记得不设。
+PERSIST_FILL_TRACE_EXTRA_KEY = "persist_fill_trace"
+
+
+def merge_fill_rejection_summaries(summaries: list[dict]) -> dict:
+    """Merge per-run ``fill_rejection_summary`` dicts (C2H 父聚合).
+
+    ``events`` 按因求和（精确）；``assets`` 按因对各 run 的去重资产数求和
+    ——跨 run 重复被拒的资产会重复计数（上界口径；逐 run 明细在各自
+    tags / meta_alert_history）。空输入 / 空字典输入 → 空 dict。
+    """
+    events: dict[str, int] = {}
+    assets: dict[str, int] = {}
+    for summary in summaries:
+        if not summary:
+            continue
+        for cat, n in (summary.get("events") or {}).items():
+            events[cat] = events.get(cat, 0) + int(n)
+        for cat, n in (summary.get("assets") or {}).items():
+            assets[cat] = assets.get(cat, 0) + int(n)
+    return {"events": events, "assets": assets} if events else {}
+
+
 @dataclass
 class BacktestSpec:
     """Full specification for a vectorized backtest run."""
@@ -1324,7 +1353,16 @@ class VectorBacktestEngine:
             # 的既有通道此前从未接通（构造不传 catalog → 全拒 run 零成交
             # completed 无痕，ML-1：155/157 不可交易）。撮合语义零改动，
             # 只接通留痕通道。run.py 侧 extra={"catalog": ...} 已存在。
-            catalog=spec.extra.get("catalog"),
+            # C2H (留痕门控): catalog 不再隐式开启 flush——只有 runner
+            # 侧「将持久化的 run」注入的 persist_fill_trace 标志才接通
+            # （防 WF 折/敏感性 grid 等内部 run 复用 extra.catalog 灌
+            # 未落盘 run 的告警行）；内存聚合（rejection_summary，
+            # 即 result.fill_rejection_summary）不受门控影响。
+            catalog=(
+                spec.extra.get("catalog")
+                if spec.extra.get(PERSIST_FILL_TRACE_EXTRA_KEY)
+                else None
+            ),
             run_id=run_id,
         )
         # P5: stage transition + cancel event handed into the fill day loop

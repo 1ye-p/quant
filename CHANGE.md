@@ -5,6 +5,21 @@
 
 ---
 
+## [2027-01-02] C2H：fill 拒单留痕的门控与通道分离（类型: 加固 / C2 安全审查 MEDIUM 处置）
+
+- **执行**：backtest-engineer（worktree agent-a1965bb88ade68134，基线 main `e9e343f`）· 依据任务卡 `docs/plans/2027-01-02-c2h-trace-gating.md`
+- **根因（C2 安全审查 MEDIUM）**：C2 接线把 `spec.extra['catalog']` 直连拒单 flush 后，WF refit 折（train/test 评估 run）与敏感性 grid 变体等**内部 run**（永不落 gold_backtest_runs）复用 extra.catalog，向 meta_alert_history 灌未落盘 run 的 `risk_breach`+`critical` 行——污染运维告警通道与 alert_status LLM 工具（幽灵 run 不可回查）
+- **门控（opt-in，`engine.py`）**：新增 `PERSIST_FILL_TRACE_EXTRA_KEY='persist_fill_trace'`——fill simulator 装配处 catalog 仅在标志为真时传入；内存聚合（`rejection_summary` → `result.fill_rejection_summary`）不受门控影响（可见性不丢）。runner 侧只对「将持久化的 run」注入标志：`_run_single` / `run_engine` 两路径 `extra={catalog, persist_fill_trace: True}`；WF 父 spec 只带 catalog（折内 run 零写库）。api 侧敏感性 base_spec（routes 两处）本就无标志——零改动即闭流
+- **结构性不变量（内部 run 诞生处摘标志，不依赖调用方自觉）**：`WalkForwardRefit._run_fold` 折 spec 构建 + `GridSearchSensitivity.run()` 入口（覆盖 `_SuiteSensitivity` 子类自建 spec 路径）均摘除标志——即使调用方 base_spec 带标志，内部 run 也不写告警表
+- **父聚合（闭合 C2 风险②「WF 折内不汇总」）**：`engine.py::merge_fill_rejection_summaries`（events 按因求和精确；assets 折间求和上界，口径注释显式）；`FoldResult` 新增 `fill_rejection_summary`（折内 train+test 合并）→ `_run_walk_forward` 聚合各折盖父 run tags（`_stamp_rejection_summary_tags`，与单 run `_stamp_fill_rejections` 共用）；折的持久化 run 行保留自身 tags（折级可见性不回退）。敏感性侧 `SensitivityResult` 新增 `fill_rejection_summary` 并入 `summary()`——经既有 routes 序列化流入工件 JSON（api 零改动）
+- **通道分离（`fill_simulator.py`）**：拒单行 `rule_type='fill_rejection'`（不再冒用 risk_breach）、`rule_id='fill_{policy}'`、severity 对齐——REJECTED→warning（不再冒用 critical）、非 REJECTED（如 CLIPPED）→info；`risk_breach` 通道归还真风控。`alert_checker.RULE_TYPES` 注册 `fill_rejection`（无 checker、只读通道，UI 分桶/alert_status 过滤锚点）
+- **测试（`test_fill_trace_gating.py` 新增，先红后绿）**：修前 6 FAILED（catalog 单独出现即写库 / 内部 run 写库 / 幽灵 run 行+父无聚合 / risk_breach+critical 冒用 / RULE_TYPES 未注册）；修后 7 passed（含 `test_persist_flag_opens_channel` 持久化通道不回退断言）。全部经真实装配（Catalog+Engine/BacktestRunner/WalkForwardRefit/GridSearchSensitivity+真实 FillSimulator；一字涨停合成行情触发真实拒单）。C2 既有两文件适配新通道语义（rule_id=fill_*、severity warning/info、RULE_TYPES 集合）后绿
+- **api 协调接口约定（platform 侧，本卡未跨域改）**：①`meta_alert_history.rule_type='fill_rejection'` 行为回测遥测，建议告警 UI 单独分桶（不进运维 critical 面板）；②`alert_status` LLM 工具可按 `rule_type='fill_rejection'` 过滤/单列；③`POST /alerts/rules` 现会接受创建 fill_rejection 规则（在 RULE_TYPES 内）但无 checker 永不触发——建议 routes 加只读通道 403/400 守卫 + UI 创建下拉排除；④生产库存量 C2 期 `risk_breach`+critical 拒单行如需重分类，一次性迁移归 platform（本卡未碰生产 catalog）
+- **门禁**：三文件 34 passed；WF/敏感性邻域（professional/wf_production_path/walk_forward_backtest/validation_suite/dead_config_honesty/engine_warmup/analysis_pipeline/job_cooperative_cancel/external_indicator_audit）绿；撮合语义零改动（`_emit_risk_alert` 调用点与时机逐字未动，parity 不受影响）；全量 unit + 双门禁见变更报告
+- **关联**：C2（本卡为其安全审查处置）· 任务卡 `docs/plans/2027-01-02-c2h-trace-gating.md`
+
+---
+
 ## [2026-12-29] C2：fill 拒单可见性——引擎 catalog 接线 + 拒单聚合去重留痕 + run tags 汇总（类型: fix / G5 诚实性违例 / 冻结区留痕通道）
 
 - **执行**：backtest-engineer（worktree agent-a5fffb0e232d7821b，基线 main `73d2416`）· 依据任务卡 `docs/plans/2026-12-29-c2-fill-rejection-visibility.md`（ML-1 真数据根因上抛，Lead 裁决=修）

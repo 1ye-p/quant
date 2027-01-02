@@ -9,7 +9,8 @@ ML-1 真数据根因：universe 不对齐时模型 top20 里 155/157 不可交�
 FillSimulator 日循环）断言：
 
 1. 含不可交易标的（一字涨停）的 run 正常 completed，但拒单必须在
-   ``meta_alert_history`` 留痕（既有通道，rule_id=risk_*，消息含资产/run）；
+   ``meta_alert_history`` 留痕（既有通道，C2H 后 rule_id=fill_* /
+   rule_type=fill_rejection，消息含资产/run）；
 2. 去重口径：同 run 同资产同因只留一条（62 日 × 20 资产 × 每日拒单不得
    刷屏）——20 日 × 1 资产 × 每日拒单 → 恰 1 行；
 3. run tags 汇总：``fill_rejections``（按因计数）+ ``fill_rejection_assets``
@@ -195,7 +196,7 @@ class TestFillRejectionVisibility:
 
         # 断言 1：meta_alert_history 留痕（既有通道，含资产 + run 可追溯）
         alerts = cat.query(
-            "SELECT alert_id, rule_id, severity, message FROM meta_alert_history "
+            "SELECT alert_id, rule_id, rule_type, severity, message FROM meta_alert_history "
             "WHERE message LIKE ?",
             [f"%{run_id}%"],
         )
@@ -203,7 +204,11 @@ class TestFillRejectionVisibility:
             "G5 违例：fill 层拒单无痕——零成交 completed run 必须在 "
             "meta_alert_history 留下拒因（含资产与 run 追溯信息）"
         )
-        tradability_rows = alerts.filter(alerts["rule_id"] == "risk_tradability")
+        # C2H（通道分离）: 拒单走 fill_rejection 专用通道（不再冒用
+        # risk_breach），REJECTED 用 warning（不再冒用 critical）。
+        assert set(alerts["rule_type"].to_list()) == {"fill_rejection"}
+        assert set(alerts["severity"].to_list()) <= {"warning", "info"}
+        tradability_rows = alerts.filter(alerts["rule_id"] == "fill_tradability")
         assert not tradability_rows.is_empty()
         assert any(_BAD_ASSET in m for m in tradability_rows["message"].to_list())
 
@@ -320,7 +325,9 @@ class TestFillSimulatorRejectionRecording:
 
         rows = cat.query("SELECT * FROM meta_alert_history")
         assert rows.height == 2, "同资产同因 3 日拒单应聚合为 1 行 + T+1 1 行"
-        trad = rows.filter(rows["rule_id"] == "risk_tradability")
+        # C2H（通道分离）: 拒单行 rule_id=fill_*、rule_type=fill_rejection
+        assert set(rows["rule_type"].to_list()) == {"fill_rejection"}
+        trad = rows.filter(rows["rule_id"] == "fill_tradability")
         assert trad.height == 1
         assert "3" in trad["message"][0], "聚合行应携带发生次数"
 

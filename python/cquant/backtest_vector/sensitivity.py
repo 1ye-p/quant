@@ -8,13 +8,19 @@ from __future__ import annotations
 
 import itertools
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 import numpy as np
 import polars as pl
 
-from cquant.backtest_vector.engine import BacktestResult, BacktestSpec, VectorBacktestEngine
+from cquant.backtest_vector.engine import (
+    PERSIST_FILL_TRACE_EXTRA_KEY,
+    BacktestResult,
+    BacktestSpec,
+    VectorBacktestEngine,
+    merge_fill_rejection_summaries,
+)
 from cquant.core.jobs import JobCancelledError
 
 logger = logging.getLogger(__name__)
@@ -63,6 +69,10 @@ class SensitivityResult:
     robustness_score: float
     # DataFrame with all results
     results_df: pl.DataFrame
+    # C2H (父聚合): 全部变体 run 的 fill 拒单汇总合并（变体是内部 run
+    # ——不写 meta_alert_history，此字段是唯一出口；经 summary() 流入
+    # sensitivity 工件 JSON）。空 dict = 无拒单。
+    fill_rejection_summary: dict = field(default_factory=dict)
 
     def summary(self) -> dict:
         """Return summary statistics of the sensitivity analysis."""
@@ -75,6 +85,9 @@ class SensitivityResult:
             "metric_range": float(
                 self.results_df["primary_metric"].max() - self.results_df["primary_metric"].min()  # type: ignore[arg-type,operator]
             ) if not self.results_df.is_empty() else 0.0,
+            # C2H: 拒单聚合随 summary 落工件（routes 侧零改动接线）
+            "fill_rejections": self.fill_rejection_summary.get("events", {}),
+            "fill_rejection_assets": self.fill_rejection_summary.get("assets", {}),
         }
 
 
@@ -261,16 +274,32 @@ class GridSearchSensitivity:
 
         results = []
         metrics_list = []
+        # C2H: 变体是内部 run（永不落 gold_backtest_runs）——拒单汇总在
+        # 内存聚合进 SensitivityResult.fill_rejection_summary（经 summary()
+        # 流入工件 JSON），不写 meta_alert_history。
+        rejection_summaries: list[dict] = []
 
         for i, params in enumerate(combinations):
             logger.debug("Running combination %d/%d: %s", i + 1, total, params)
 
             try:
                 spec = self._create_spec_with_params(params)
+                # C2H (留痕门控): 结构性摘除留痕标志——在 run() 入口做而
+                # 非 _create_spec_with_params，覆盖子类重写（如 api 侧
+                # _SuiteSensitivity）自建 spec 的路径：变体 run 无论如何
+                # 构建都不写告警表。
+                if PERSIST_FILL_TRACE_EXTRA_KEY in spec.extra:
+                    spec = replace(
+                        spec,
+                        extra={k: v for k, v in spec.extra.items()
+                               if k != PERSIST_FILL_TRACE_EXTRA_KEY},
+                    )
                 result = self._engine.run(spec)
 
                 metrics = self._extract_metrics(result)
                 metrics_list.append(metrics)
+                if getattr(result, "fill_rejection_summary", None):
+                    rejection_summaries.append(result.fill_rejection_summary)
 
                 # Build result row
                 row = {**params, **metrics, "primary_metric": metrics.get(self._primary_metric, 0.0)}
@@ -330,6 +359,7 @@ class GridSearchSensitivity:
             best_metric_value=best_metric_value,
             robustness_score=robustness_score,
             results_df=results_df,
+            fill_rejection_summary=merge_fill_rejection_summaries(rejection_summaries),
         )
 
 

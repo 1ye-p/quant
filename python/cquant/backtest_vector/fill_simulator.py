@@ -378,7 +378,11 @@ class AShareFillSimulator:
                 digest = hashlib.md5(
                     f"{self._run_id}|{policy_name}|{reason}|{asset_id}".encode()
                 ).hexdigest()[:12]
-                severity = "critical" if entry["decision"] == "REJECTED" else "warning"
+                # C2H (severity 对齐): REJECTED 不再冒用 critical——fill 层
+                # 拒单是回测遥测（涨跌停/停牌/T+1 的正常语义），不是运维
+                # critical 事件。REJECTED→warning；非 REJECTED 决策（如
+                # CLIPPED 削减）→info 分级。
+                severity = "warning" if entry["decision"] == "REJECTED" else "info"
                 span = (
                     f"{entry['first_date']}"
                     if entry["first_date"] == entry["last_date"]
@@ -390,8 +394,11 @@ class AShareFillSimulator:
                 )
                 rows.append((
                     f"fr_{digest}",
-                    f"risk_{policy_name}",
-                    "risk_breach",
+                    f"fill_{policy_name}",
+                    # C2H (通道分离): fill 层拒单用专用 rule_type，不再冒用
+                    # risk_breach——运维侧可按通道过滤/分桶；risk_breach
+                    # 归还给真风控（riskguard 拦截）。
+                    "fill_rejection",
                     severity,
                     message,
                     datetime.now(tz=timezone.utc).isoformat(),

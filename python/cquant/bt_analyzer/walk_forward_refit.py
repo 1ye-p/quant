@@ -15,7 +15,13 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from cquant.backtest_vector.engine import BacktestResult, BacktestSpec, VectorBacktestEngine
+from cquant.backtest_vector.engine import (
+    PERSIST_FILL_TRACE_EXTRA_KEY,
+    BacktestResult,
+    BacktestSpec,
+    VectorBacktestEngine,
+    merge_fill_rejection_summaries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +64,11 @@ class FoldResult:
     test_metrics: dict[str, float]
     # Strategy parameters used for this fold
     params: dict[str, Any] = field(default_factory=dict)
+    # C2H (父聚合): 折内 train+test 两个内部 run 的 fill 拒单汇总合并
+    # （{"events": {cat: n}, "assets": {cat: n}}；空 dict = 无拒单）。
+    # 内部 run 不写 meta_alert_history（门控），此字段是拒单可见性的
+    # 唯一出口——runner 聚合各折后盖进 WF 父 run tags。
+    fill_rejection_summary: dict = field(default_factory=dict)
     # Whether the fold completed successfully
     success: bool = True
     error: str | None = None
@@ -325,6 +336,15 @@ class WalkForwardRefit:
             warmup = max(int(getattr(spec, "warmup_days", 0) or 0),
                          int(getattr(spec.strategy, "required_history_days", 0)))
 
+            # C2H (留痕门控): 折内 train/test 是**内部 run**——永不落
+            # gold_backtest_runs，结构性摘除留痕标志（即使调用方
+            # base_spec 带标志也不写告警表）；拒单可见性经 FoldResult.
+            # fill_rejection_summary 聚合到父 run。
+            fold_extra = {
+                k: v for k, v in spec.extra.items()
+                if k != PERSIST_FILL_TRACE_EXTRA_KEY
+            }
+
             # Run training period backtest (for IS metrics)
             train_spec = BacktestSpec(
                 strategy=spec.strategy,
@@ -350,7 +370,7 @@ class WalkForwardRefit:
                 features=spec.features,
                 tags=spec.tags,
                 optimizer=spec.optimizer,
-                extra=spec.extra,
+                extra=fold_extra,
             )
 
             # Run test period backtest (OOS)
@@ -374,7 +394,7 @@ class WalkForwardRefit:
                 features=spec.features,
                 tags=spec.tags,
                 optimizer=spec.optimizer,
-                extra=spec.extra,
+                extra=fold_extra,
             )
 
             # Run both backtests
@@ -385,6 +405,13 @@ class WalkForwardRefit:
             train_metrics = self._extract_metrics(train_result)
             test_metrics = self._extract_metrics(test_result)
 
+            # C2H: 折内两 run 的拒单汇总合并（内部 run 不写告警表的
+            # 替代出口；runner 聚合各折盖父 run tags）。
+            fold_rejection_summary = merge_fill_rejection_summaries([
+                getattr(train_result, "fill_rejection_summary", None) or {},
+                getattr(test_result, "fill_rejection_summary", None) or {},
+            ])
+
             return FoldResult(
                 fold_id=fold_id,
                 train_start=train_start,
@@ -393,6 +420,7 @@ class WalkForwardRefit:
                 test_end=test_end,
                 train_metrics=train_metrics,
                 test_metrics=test_metrics,
+                fill_rejection_summary=fold_rejection_summary,
                 success=True,
             )
 

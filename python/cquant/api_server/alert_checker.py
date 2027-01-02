@@ -19,6 +19,10 @@ RULE_TYPES = {
     "risk_breach": "风控策略拦截交易",
     "news_sentiment": "组合新闻情感恶化",
     "l2_divergence": "L2 主力-价格背离",
+    # C2H（通道分离）: fill 层拒单留痕专用通道——只由回测 fill 模拟器
+    # 写入（rule_id=fill_*），无 checker（不可作为告警规则创建）；注册
+    # 供 UI 分桶/alert_status 过滤锚点。协调细节见 C2H 任务报告。
+    "fill_rejection": "回测 fill 拒单留痕（涨跌停/停牌/T+1，只读通道）",
 }
 
 

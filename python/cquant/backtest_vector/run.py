@@ -20,8 +20,10 @@ import polars as pl
 
 from cquant.backtest_vector.costs import CostModel
 from cquant.backtest_vector.engine import (
+    PERSIST_FILL_TRACE_EXTRA_KEY,
     BacktestSpec,
     VectorBacktestEngine,
+    merge_fill_rejection_summaries,
 )
 from cquant.backtest_vector.strategy import Strategy, StrategyContext
 from cquant.core.types import SignalFrame
@@ -769,7 +771,12 @@ class BacktestRunner:
                 tags=spec.tags,
                 sizer=sizer,
                 risk_policies=risk_policies,
-                extra={"catalog": self._catalog},
+                extra={
+                    "catalog": self._catalog,
+                    # C2H (留痕门控): 本 engine run 将持久化为 run 行——
+                    # 显式 opt-in 拒单留痕（内部 run 不带此标志零写库）。
+                    PERSIST_FILL_TRACE_EXTRA_KEY: True,
+                },
                 random_seed=spec.random_seed,
                 rebalance_frequency=spec.rebalance_frequency,
                 regime_sm=regime_sm,
@@ -841,6 +848,13 @@ class BacktestRunner:
             features=features,
             tags=spec.tags,
             risk_policies=spec.risk_policies,
+            # C2H (留痕门控): WF 父 spec 只带 catalog、**不带** persist_
+            # fill_trace——WalkForwardRefit 的内部折 run（train/test 评估）
+            # 永不落 gold_backtest_runs，不得向 meta_alert_history 灌
+            # 未落盘 run 的告警行。折内拒单经 FoldResult.
+            # fill_rejection_summary 聚合进父 run tags（见下方
+            # _stamp_rejection_summary_tags）。折的持久化 run 由
+            # _run_single(fold_spec) 正常带标志留痕。
             extra={"catalog": self._catalog},
             random_seed=spec.random_seed,
             rebalance_frequency=spec.rebalance_frequency,
@@ -955,6 +969,15 @@ class BacktestRunner:
         run_id = self._persist_walk_forward_result(
             spec, fold_results, aggregated, failed_folds=failed_folds,
         )
+        # C2H (父聚合，闭合 C2 风险②「WF 折内不汇总」): 内部折 run
+        # （train+test 评估）不写告警表后，其拒单汇总聚合进父 run tags——
+        # 研究者在父 run 行即可看到「整个 WF 窗口拒了多少、什么因」，
+        # 不需要逐折翻内部结果。assets 为折间求和上界口径（见
+        # merge_fill_rejection_summaries）。
+        parent_rejections = merge_fill_rejection_summaries(
+            [f.fill_rejection_summary for f in wf_result.folds if f.success]
+        )
+        self._stamp_rejection_summary_tags(parent_rejections, run_id)
         return run_id
 
     @staticmethod
@@ -1263,7 +1286,11 @@ class BacktestRunner:
             stage_cb=persist_spec.stage_cb,
             # C2: 自定义策略路径同样接通 fill 拒单留痕通道（与 _run_single
             # 对齐——此前本路径漏传 extra，拒单在此静默无痕）。
-            extra={"catalog": self._catalog},
+            # C2H: 本路径的 run 同样持久化——带显式留痕标志。
+            extra={
+                "catalog": self._catalog,
+                PERSIST_FILL_TRACE_EXTRA_KEY: True,
+            },
         )
 
         run_id: str | None = None
@@ -2221,17 +2248,23 @@ class BacktestRunner:
         """C2（fill 拒单可见性）: 把 fill 层拒单汇总盖进 run tags。
 
         来源 ``result.fill_rejection_summary``（引擎侧 AShareFillSimulator
-        聚合，逐拒因明细已由模拟器写 meta_alert_history）。盖章键：
+        聚合，逐拒因明细已由模拟器写 meta_alert_history）。盖章键与口径
+        见 :meth:`_stamp_rejection_summary_tags`。
+        """
+        summary = getattr(result, "fill_rejection_summary", None) or {}
+        self._stamp_rejection_summary_tags(summary, run_id)
+
+    def _stamp_rejection_summary_tags(self, summary: dict, run_id: str) -> None:
+        """把拒单汇总 dict 盖进 run tags（C2 单 run / C2H WF 父聚合共用）。
 
         - ``fill_rejections``: {category: 拒单事件数}（如 {"untradable": 40}）
         - ``fill_rejection_assets``: {category: 去重资产数}（ML-1 诊断口径：
-          「top20 里 155 只不可交易」）
+          「top20 里 155 只不可交易」；WF 父聚合时为折间求和上界）
 
         无拒单不盖戳（干净 run 零噪音）。盖章失败走 _stamp_run_tags 自身的
         error 日志——拒单汇总是遥测（明细已在 alert 表），不应影响 run 状态。
         """
-        summary = getattr(result, "fill_rejection_summary", None) or {}
-        events = summary.get("events") or {}
+        events = (summary or {}).get("events") or {}
         if not events:
             return
         updates = {"fill_rejections": events}

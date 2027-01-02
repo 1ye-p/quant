@@ -67,7 +67,10 @@ class TestResolveLabelHorizon:
 
     @pytest.mark.parametrize(
         "name",
-        ["tb_label", "", "ret_5w", "label5", "ret__d", "xsec_rank_d"],
+        # ML-2H 注册表（KNOWN_LABEL_HORIZONS）落地后 tb_label 从「未知样例」
+        # 转为注册命中（=10）——未知样例换真未注册名（测试意图不变：
+        # 后缀约定不可解且不在注册表 → None）。
+        ["custom_alpha_target", "", "ret_5w", "label5", "ret__d", "xsec_rank_d"],
     )
     @pytest.mark.parametrize("resolve", _RESOLVE_IMPLS)
     def test_unknown_returns_none(self, resolve, name: str) -> None:
@@ -148,14 +151,18 @@ class TestValidatePolicy:
         assert _validate_label_horizon_policy("ret_5d", 8) == 8
 
     def test_state_unknown_rejected(self) -> None:
-        """态①：未知标签且未显式 → 拒（CWE-636 收口）。"""
+        """态①：未知标签且未显式 → 拒（CWE-636 收口）。
+
+        tb_label 原 P1 未知样例——ML-2H 注册表落地后命中（=10），
+        换真未注册名（意图不变）。
+        """
         with pytest.raises(ValueError, match="成熟期.*未知"):
-            _validate_label_horizon_policy("tb_label", None)
+            _validate_label_horizon_policy("custom_alpha_target", None)
 
     @pytest.mark.parametrize("bad", [0, -1, -5])
     def test_non_positive_explicit_rejected(self, bad: int) -> None:
         with pytest.raises(ValueError, match="正整数"):
-            _validate_label_horizon_policy("tb_label", bad)
+            _validate_label_horizon_policy("custom_alpha_target", bad)
 
     def test_low_ball_explicit_rejected(self) -> None:
         """显式声明低于已知成熟期 = 低报（放宽守卫）→ 拒。"""
@@ -197,13 +204,18 @@ def _ml_body(**overrides: Any) -> dict:
 
 class TestMlJobsBoundary:
     def test_unknown_label_rejected_422(self, client: TestClient) -> None:
-        resp = client.post("/api/v1/ml/jobs", json=_ml_body(target_name="tb_label"))
+        # tb_label 原未知样例——ML-2H 注册表落地后命中（=10），换真未注册名。
+        resp = client.post(
+            "/api/v1/ml/jobs", json=_ml_body(target_name="custom_alpha_target")
+        )
         assert resp.status_code == 422, resp.text
         assert "成熟期" in resp.json()["detail"]
 
     def test_rejected_job_not_persisted(self, client: TestClient) -> None:
         catalog = app.dependency_overrides[deps.get_catalog]()
-        client.post("/api/v1/ml/jobs", json=_ml_body(target_name="tb_label"))
+        client.post(
+            "/api/v1/ml/jobs", json=_ml_body(target_name="custom_alpha_target")
+        )
         assert catalog.execute.call_count == 0
 
     def test_explicit_horizon_accepted(self, client: TestClient) -> None:
